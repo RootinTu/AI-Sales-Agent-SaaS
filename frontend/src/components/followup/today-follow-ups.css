@@ -4,7 +4,7 @@
 .today-follow-up-title { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
 .today-follow-up-title > svg { flex: 0 0 auto; color: var(--blue-600); }
 .today-follow-up-title h2 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 650; line-height: 1.5; }
-.today-follow-up-demo { color: var(--muted); font-size: 11px; }
+.today-follow-up-demo { color: var(--muted); font-size: 12px; }
 .today-follow-up-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .today-follow-up-summary > span { display: inline-flex; align-items: baseline; gap: 6px; }
 .today-follow-up-summary > span + span { border-left: 1px solid var(--border); padding-left: 16px; }
@@ -25,9 +25,9 @@
 .today-follow-up-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; min-width: 0; font-size: 12px; line-height: 1.5; }
 .today-follow-up-customer { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .today-follow-up-customer svg { flex: 0 0 auto; color: #8794a7; }
-.today-follow-up-source { padding: 1px 6px; color: #667085; background: #f2f4f7; border-radius: 4px; font-size: 10px; font-weight: 500; }
+.today-follow-up-source { padding: 1px 6px; color: #667085; background: #f2f4f7; border-radius: 4px; font-size: 11.5px; font-weight: 500; }
 .today-follow-up-source.source-ai { color: #3155aa; background: #edf3ff; }
-.today-follow-up-due { display: grid; justify-items: end; gap: 6px; font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.today-follow-up-due { display: grid; justify-items: end; gap: 6px; font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .today-follow-up-status { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .today-follow-up-due time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .today-follow-up-list .is-overdue .today-follow-up-status { color: #b42318; }
@@ -48,13 +48,13 @@
   .today-follow-up-title { gap: 7px; }
   .today-follow-up-title h2 { font-size: 14px; }
   .today-follow-up-title > svg { width: 18px; }
-  .today-follow-up-header > .text-link { padding-top: 3px; font-size: 11px; }
+  .today-follow-up-header > .text-link { padding-top: 3px; font-size: 12px; }
   .today-follow-up-list > li { gap: 10px; padding: 0 16px; }
   .today-follow-up-check { align-self: start; margin-top: 20px; }
   .today-follow-up-task { grid-template-columns: minmax(0, 1fr) 14px; gap: 10px 8px; padding: 18px 0; }
   .today-follow-up-main { gap: 7px; }
   .today-follow-up-main > strong { font-size: 13px; }
-  .today-follow-up-meta { font-size: 11px; }
+  .today-follow-up-meta { font-size: 12px; }
   .today-follow-up-due { grid-column: 1; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; white-space: normal; }
   .today-follow-up-chevron { grid-column: 2; grid-row: 1 / 3; }
 }

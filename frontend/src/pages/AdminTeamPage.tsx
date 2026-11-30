@@ -1,8 +1,19 @@
-import { ArrowRight, Buildings, CheckCircle, ClockCounterClockwise, GearSix, ShieldCheck, Sparkle, UsersThree } from '@phosphor-icons/react'
+import { ArrowRight, Buildings, Check, CheckCircle, ClockCounterClockwise, GearSix, Plus, ShieldCheck, Sparkle, UsersThree, X } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { Link } from 'react-router'
-import { getTeam, getTeamTokenBudget, updateTeam, updateTeamTokenBudget, type AdminTeam, type TeamTokenBudget } from '../api/admin-api'
+import { Link, useNavigate } from 'react-router'
+import {
+  createTeam,
+  getTeam,
+  getTeamTokenBudget,
+  updateTeam,
+  updateTeamTokenBudget,
+  type AdminTeam,
+  type CreateTeamInput,
+  type TeamTokenBudget,
+} from '../api/admin-api'
+import * as authApi from '../api/auth-api'
+import { type AuthWorkspace } from '../api/auth-api'
 import { getAiModelStatus } from '../api/ai-settings-api'
 import { formatCompactNumber } from '../components/assistant/assistant-session'
 import { SelectField } from '../components/forms/SelectField'
@@ -21,16 +32,165 @@ const localeOptions = [
   { value: 'en-US', label: 'English (US)' },
 ]
 
+const planOptions = [
+  { value: 'STARTER', label: '标准版（STARTER）' },
+  { value: 'PRO', label: '专业版（PRO）' },
+  { value: 'SVIP', label: '企业 SVIP（全端自主 Agent）' },
+]
+
+const roleLabels: Record<string, string> = {
+  OWNER: '团队所有者',
+  ADMIN: '管理员',
+  MANAGER: '主管',
+  SALES: '销售',
+  VIEWER: '只读成员',
+}
+
 export function AdminTeamPage() {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [createOpen, setCreateOpen] = useState(false)
+  const [workspaceError, setWorkspaceError] = useState('')
   const query = useQuery({ queryKey: ['admin-team'], queryFn: getTeam })
   const budgetQuery = useQuery({ queryKey: ['team-token-budget'], queryFn: getTeamTokenBudget })
   const modelQuery = useQuery({ queryKey: ['ai-model-status'], queryFn: getAiModelStatus })
+  const workspacesQuery = useQuery<AuthWorkspace[]>({
+    queryKey: ['auth-workspaces'],
+    queryFn: () => typeof authApi.getMyWorkspaces === 'function'
+      ? authApi.getMyWorkspaces()
+      : Promise.resolve([]),
+  })
+
+  const switchMutation = useMutation({
+    mutationFn: async ({ organizationId, redirectTo }: { organizationId: string; redirectTo?: string }) => {
+      const nextSession = await authApi.switchWorkspace(organizationId)
+      return { nextSession, redirectTo }
+    },
+    onSuccess: async ({ nextSession, redirectTo }) => {
+      setWorkspaceError('')
+      queryClient.setQueryData(['auth-session'], nextSession)
+      await queryClient.invalidateQueries({
+        predicate: (item) => item.queryKey[0] !== 'auth-session',
+      })
+      if (redirectTo) {
+        navigate(redirectTo)
+      }
+    },
+    onError: (error) => {
+      setWorkspaceError(error instanceof Error ? error.message : '切换团队失败，请稍后重试')
+    },
+  })
+
+  const workspaces = workspacesQuery.data ?? []
 
   return (
     <section className="module-page admin-page">
       <header className="page-heading module-heading">
-        <div><p className="eyebrow">管理员控制台</p><h1>团队管理</h1><p>维护工作区资料、团队 AI Token 总预算、套餐边界与系统运维状态。</p></div>
+        <div>
+          <p className="eyebrow">管理员控制台</p>
+          <h1>团队管理</h1>
+          <p>创建并切换多个独立团队工作区，维护当前团队资料、AI Token 总预算与套餐边界。</p>
+        </div>
+        <div className="page-actions">
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={() => setCreateOpen(true)}
+          >
+            <Plus size={16} aria-hidden />
+            <span>创建新团队</span>
+          </button>
+        </div>
       </header>
+
+      <section className="surface admin-workspaces-card">
+        <div className="panel-header">
+          <div>
+            <h2>我的团队工作区</h2>
+            <p>每个团队的客户、商机、知识库、成员与 AI 配置完全隔离，点击即可切换当前工作区。</p>
+          </div>
+          <span className="count-label">{workspaces.length || 1} 个团队</span>
+        </div>
+        {workspaceError ? <p className="admin-form-error admin-workspace-alert">{workspaceError}</p> : null}
+        {workspacesQuery.isPending ? <div className="audit-state">正在读取团队列表…</div> : null}
+        {!workspacesQuery.isPending && workspaces.length === 0 && query.data ? (
+          <div className="admin-workspace-grid">
+            <article className="admin-workspace-tile is-current">
+              <div className="admin-workspace-tile-top">
+                <span className="workspace-avatar">{query.data.name.slice(0, 1)}</span>
+                <div className="admin-workspace-tile-head">
+                  <strong>{query.data.name}</strong>
+                  <small>{query.data.slug}</small>
+                </div>
+                <span className="admin-plan-pill">{query.data.planCode}</span>
+              </div>
+              <div className="admin-workspace-tile-foot">
+                <span>{query.data.totalMembers} 名成员 · {query.data.timezone}</span>
+                <div className="admin-workspace-tile-actions">
+                  <Link className="button button-secondary admin-workspace-enter-btn" to="/app/admin/members">
+                    管理成员
+                  </Link>
+                </div>
+              </div>
+            </article>
+          </div>
+        ) : null}
+        {workspaces.length > 0 ? (
+          <div className="admin-workspace-grid">
+            {workspaces.map((ws) => {
+              const isCurrent = ws.current || ws.id === query.data?.id
+              const isSwitching = switchMutation.isPending && switchMutation.variables?.organizationId === ws.id
+              const canManageMembers = ws.role === 'OWNER' || ws.role === 'ADMIN'
+              return (
+                <article key={ws.id} className={`admin-workspace-tile${isCurrent ? ' is-current' : ''}`}>
+                  <div className="admin-workspace-tile-top">
+                    <span className="workspace-avatar">{ws.name.slice(0, 1)}</span>
+                    <div className="admin-workspace-tile-head">
+                      <strong>{ws.name}</strong>
+                      <small>{ws.slug}</small>
+                    </div>
+                    <span className="admin-plan-pill">{ws.planCode}</span>
+                  </div>
+                  <div className="admin-workspace-tile-foot">
+                    <span className="admin-workspace-tile-meta">
+                      {roleLabels[ws.role] ?? ws.role} · {ws.totalMembers} 人
+                      {isCurrent ? <em className="admin-workspace-current-dot"><Check size={12} aria-hidden />当前</em> : null}
+                    </span>
+                    <div className="admin-workspace-tile-actions">
+                      {canManageMembers ? (
+                        <button
+                          className="button button-secondary admin-workspace-enter-btn"
+                          type="button"
+                          disabled={switchMutation.isPending}
+                          onClick={() => {
+                            if (isCurrent) {
+                              navigate('/app/admin/members')
+                              return
+                            }
+                            switchMutation.mutate({ organizationId: ws.id, redirectTo: '/app/admin/members' })
+                          }}
+                        >
+                          管理成员
+                        </button>
+                      ) : null}
+                      {!isCurrent ? (
+                        <button
+                          className="button button-secondary admin-workspace-enter-btn"
+                          type="button"
+                          disabled={switchMutation.isPending}
+                          onClick={() => switchMutation.mutate({ organizationId: ws.id })}
+                        >
+                          {isSwitching ? '切换中…' : '进入工作区'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        ) : null}
+      </section>
 
       <section className="admin-metric-grid">
         <Metric icon={UsersThree} label="团队成员" value={query.data?.totalMembers} note="不包含已离开成员" />
@@ -40,14 +200,14 @@ export function AdminTeamPage() {
           icon={Sparkle}
           label="AI Token 总额"
           value={budgetQuery.data?.totalTokens == null ? '未设置' : formatCompactNumber(budgetQuery.data.totalTokens)}
-          note={budgetQuery.data?.unallocatedTokens == null ? '待配置团队总预算' : `剩余待分配 ${formatCompactNumber(budgetQuery.data.unallocatedTokens)}`}
+          note={budgetQuery.data?.unallocatedTokens == null ? '待配置总预算' : `待分配 ${formatCompactNumber(budgetQuery.data.unallocatedTokens)}`}
         />
       </section>
 
       <div className="admin-team-layout">
         <div className="admin-team-primary">
           <section className="surface admin-team-card">
-            <div className="panel-header"><div><h2>团队资料</h2><p>这些信息用于工作区展示和业务时间计算。</p></div><span className="drawer-title-icon"><Buildings size={19} /></span></div>
+            <div className="panel-header"><div><h2>当前团队资料</h2><p>这些信息用于工作区展示和业务时间计算。</p></div><span className="drawer-title-icon"><Buildings size={19} /></span></div>
             {query.isPending ? <div className="audit-state">正在读取团队配置…</div> : null}
             {query.isError ? <div className="audit-state is-error">{query.error.message}</div> : null}
             {query.data ? <TeamSettingsForm key={query.data.updatedAt} team={query.data} /> : null}
@@ -67,9 +227,9 @@ export function AdminTeamPage() {
         <aside className="admin-team-rail">
           <section className="surface admin-policy-card">
             <h2>权限边界与套餐</h2>
-            <div><ShieldCheck size={18} /><span><strong>团队所有者</strong><small>可以任命管理员、管理所有成员与团队配置。</small></span></div>
+            <div><ShieldCheck size={18} /><span><strong>团队所有者</strong><small>可以创建团队、任命管理员、管理所有成员与团队配置。</small></span></div>
             <div><ShieldCheck size={18} /><span><strong>管理员</strong><small>可以管理普通成员，但不能修改所有者或其他管理员。</small></span></div>
-            <div><UsersThree size={18} /><span><strong>业务角色</strong><small>主管、销售和只读成员不会看到管理员入口。</small></span></div>
+            <div><UsersThree size={18} /><span><strong>多团队隔离</strong><small>同一账号可加入多个团队，点击左侧工作区菜单或本页列表即可无缝切换。</small></span></div>
             <div><ShieldCheck size={18} /><span><strong>自主 Agent 模式权限</strong><small>{query.data?.planCode === 'SVIP' ? '当前为企业 SVIP 团队，Web 端与桌面客户端均可切换至自主 Agent 独立空间。' : '轻辅助模式全员可用；多步推理与上下文记忆的自主 Agent 独立空间仅向桌面客户端与企业 SVIP 团队开放。'}</small></span></div>
           </section>
 
@@ -90,7 +250,145 @@ export function AdminTeamPage() {
           </section>
         </aside>
       </div>
+
+      {createOpen ? (
+        <CreateTeamModal
+          defaultPlanCode={query.data?.planCode === 'SVIP' ? 'SVIP' : 'STARTER'}
+          onClose={() => setCreateOpen(false)}
+          onCreated={async (createdTeam, switchNow) => {
+            setCreateOpen(false)
+            if (switchNow && typeof authApi.switchWorkspace === 'function') {
+              await switchMutation.mutateAsync({ organizationId: createdTeam.id })
+              return
+            }
+            await queryClient.invalidateQueries({ queryKey: ['auth-workspaces'] })
+          }}
+        />
+      ) : null}
     </section>
+  )
+}
+
+function CreateTeamModal({
+  defaultPlanCode,
+  onClose,
+  onCreated,
+}: {
+  defaultPlanCode: 'STARTER' | 'PRO' | 'SVIP'
+  onClose: () => void
+  onCreated: (team: AdminTeam, switchNow: boolean) => Promise<void>
+}) {
+  const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
+  const [timezone, setTimezone] = useState('Asia/Shanghai')
+  const [locale, setLocale] = useState('zh-CN')
+  const [planCode, setPlanCode] = useState<'STARTER' | 'PRO' | 'SVIP'>(defaultPlanCode)
+  const [switchImmediately, setSwitchImmediately] = useState(true)
+
+  const mutation = useMutation({
+    mutationFn: () => {
+      const payload: CreateTeamInput = {
+        name: name.trim(),
+        timezone,
+        locale,
+        planCode,
+      }
+      if (slug.trim()) {
+        payload.slug = slug.trim().toLowerCase()
+      }
+      return createTeam(payload)
+    },
+    onSuccess: async (createdTeam) => {
+      await onCreated(createdTeam, switchImmediately)
+    },
+  })
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!name.trim()) return
+    mutation.mutate()
+  }
+
+  return (
+    <div className="admin-modal-backdrop" role="presentation" onClick={onClose}>
+      <section
+        className="admin-modal admin-team-create-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-team-modal-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div>
+            <h2 id="create-team-modal-title">创建新团队工作区</h2>
+            <p>您将成为新团队的所有者（OWNER），拥有完全独立的客户、知识库与成员空间。</p>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="关闭创建团队弹窗">
+            <X size={18} />
+          </button>
+        </header>
+
+        <form className="admin-team-form admin-team-create-form" onSubmit={handleSubmit}>
+          <label>
+            <span>团队名称</span>
+            <input
+              required
+              autoFocus
+              maxLength={200}
+              placeholder="例如：华东大区销售团队 / 和成科技营销部"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label>
+            <span>工作区标识（可选）</span>
+            <input
+              maxLength={64}
+              placeholder="留空自动生成；支持小写字母、数字和连字符，如 east-china-sales"
+              value={slug}
+              onChange={(event) => setSlug(event.target.value)}
+            />
+            <small>用于唯一识别租户工作区，创建后不可修改。</small>
+          </label>
+          <div className="admin-team-create-row">
+            <div className="admin-form-field">
+              <span>业务时区</span>
+              <SelectField value={timezone} onChange={setTimezone} ariaLabel="新团队业务时区" options={timezoneOptions} />
+            </div>
+            <div className="admin-form-field">
+              <span>默认语言</span>
+              <SelectField value={locale} onChange={setLocale} ariaLabel="新团队默认语言" options={localeOptions} />
+            </div>
+          </div>
+          <div className="admin-form-field">
+            <span>团队套餐</span>
+            <SelectField
+              value={planCode}
+              onChange={(val) => setPlanCode(val as 'STARTER' | 'PRO' | 'SVIP')}
+              ariaLabel="新团队套餐"
+              options={planOptions}
+            />
+          </div>
+          <label className="admin-team-switch-check">
+            <input
+              type="checkbox"
+              checked={switchImmediately}
+              onChange={(event) => setSwitchImmediately(event.target.checked)}
+            />
+            <span>创建完成后立即切换进入该团队工作区</span>
+          </label>
+          {mutation.isError ? <p className="admin-form-error">{mutation.error.message}</p> : null}
+          <div className="settings-form-actions">
+            <button className="button button-secondary" type="button" onClick={onClose} disabled={mutation.isPending}>
+              取消
+            </button>
+            <button className="button button-primary" type="submit" disabled={mutation.isPending || !name.trim()}>
+              {mutation.isPending ? '创建中…' : '创建团队'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
   )
 }
 
@@ -101,7 +399,22 @@ function TeamSettingsForm({ team }: { team: AdminTeam }) {
   const [locale, setLocale] = useState(team.locale)
   const mutation = useMutation({
     mutationFn: () => updateTeam({ name: name.trim(), timezone, locale }),
-    onSuccess: (updatedTeam) => queryClient.setQueryData(['admin-team'], updatedTeam),
+    onSuccess: async (updatedTeam) => {
+      queryClient.setQueryData(['admin-team'], updatedTeam)
+      queryClient.setQueryData(['auth-session'], (prev: authApi.AuthSession | undefined) => (
+        prev ? { ...prev, organizationName: updatedTeam.name } : prev
+      ))
+      await queryClient.invalidateQueries({ queryKey: ['auth-workspaces'] })
+      if (typeof authApi.switchWorkspace === 'function') {
+        try {
+          const refreshed = await authApi.switchWorkspace(updatedTeam.id)
+          queryClient.setQueryData(['auth-session'], refreshed)
+        }
+        catch {
+          // 若当前环境未启用会话刷新则保留已更新的本地名称。
+        }
+      }
+    },
   })
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -116,7 +429,7 @@ function TeamSettingsForm({ team }: { team: AdminTeam }) {
       <div className="admin-form-field"><span>业务时区</span><SelectField value={timezone} onChange={setTimezone} ariaLabel="业务时区" options={timezoneOptions} /><small>影响日报边界、跟进时间和数据统计，不依赖服务器所在国家。</small></div>
       <div className="admin-form-field"><span>默认语言</span><SelectField value={locale} onChange={setLocale} ariaLabel="默认语言" options={localeOptions} /></div>
       {mutation.isError ? <p className="admin-form-error">{mutation.error.message}</p> : null}
-      <div className="settings-form-actions"><span className="model-test-result">{mutation.isSuccess ? '团队配置已保存。重新登录后侧栏名称会同步更新。' : `当前套餐：${team.planCode}`}</span><button className="button button-primary" type="submit" disabled={mutation.isPending || !name.trim()}>{mutation.isPending ? '保存中…' : '保存团队设置'}</button></div>
+      <div className="settings-form-actions"><span className="model-test-result">{mutation.isSuccess ? '团队配置已保存，侧栏工作区名称已同步更新。' : `当前套餐：${team.planCode}`}</span><button className="button button-primary" type="submit" disabled={mutation.isPending || !name.trim()}>{mutation.isPending ? '保存中…' : '保存团队设置'}</button></div>
     </form>
   )
 }

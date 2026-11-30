@@ -19,11 +19,11 @@
 .commercial-table tr:last-child td { border-bottom: 0; }
 .commercial-table td:first-child { max-width: 320px; overflow-wrap: anywhere; }
 .commercial-table td strong, .commercial-table td small { display: block; }
-.commercial-table td small { color: #75829a; margin-top: 5px; font-size: 11px; }
+.commercial-table td small { color: #75829a; margin-top: 5px; font-size: 12px; }
 .commercial-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .commercial-link { background: none; border: 0; padding: 0; cursor: pointer; color: #2458dc; font: inherit; text-align: left; text-decoration: none; overflow-wrap: anywhere; }
 .commercial-link:hover { text-decoration: underline; }
-.commercial-status { display: inline-flex; white-space: nowrap; border-radius: 4px; padding: 3px 7px; background: #eef2f7; color: #59677d; font-size: 11px; font-weight: 600; }
+.commercial-status { display: inline-flex; white-space: nowrap; border-radius: 4px; padding: 3px 7px; background: #eef2f7; color: #59677d; font-size: 12px; font-weight: 600; }
 .commercial-status.status-issued, .commercial-status.status-pending, .commercial-status.status-partial { background: #fff5dd; color: #88630c; }
 .commercial-status.status-accepted, .commercial-status.status-signed, .commercial-status.status-paid, .commercial-status.status-completed, .commercial-status.status-sent { background: #e7f6ee; color: #17764b; }
 .commercial-status.status-overdue, .commercial-status.status-rejected, .commercial-status.status-failed, .commercial-status.status-unknown { background: #fff0ef; color: #b83e32; }
@@ -73,7 +73,7 @@
 .commercial-facts dd { margin: 0; overflow-wrap: anywhere; }
 .commercial-history { padding: 0; list-style: none; margin: 0; font-size: 13px; }
 .commercial-history li { border-left: 2px solid #e0e7f1; padding: 0 0 18px 14px; }
-.commercial-history small { display: block; color: #7d8ba1; margin-top: 6px; font-size: 11px; }
+.commercial-history small { display: block; color: #7d8ba1; margin-top: 6px; font-size: 12px; }
 .commercial-terms { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.8; }
 .commercial-file { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border: 1px dashed #c5d4e8; padding: 16px; border-radius: 6px; }
 .commercial-file span { overflow-wrap: anywhere; font-size: 13px; }

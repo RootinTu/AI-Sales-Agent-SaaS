@@ -1,9 +1,13 @@
 package com.yourcompany.salesagent.auth.api;
 
+import java.util.List;
+
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -23,6 +27,19 @@ public class AuthController {
 	@GetMapping("/session")
 	AuthSessionResponse session(Authentication authentication) {
 		return AuthSessionResponse.from((AuthPrincipal) authentication.getPrincipal());
+	}
+
+	@GetMapping("/workspaces")
+	List<AuthWorkspaceResponse> workspaces(Authentication authentication) {
+		return authService.listWorkspaces((AuthPrincipal) authentication.getPrincipal());
+	}
+
+	@PostMapping("/switch-workspace")
+	AuthTokenResponse switchWorkspace(
+			Authentication authentication,
+			@Valid @RequestBody SwitchWorkspaceRequest request) {
+		var principal = (AuthPrincipal) authentication.getPrincipal();
+		return AuthTokenResponse.from(authService.switchWorkspace(principal, request.organizationId()));
 	}
 
 	@PostMapping("/logout")

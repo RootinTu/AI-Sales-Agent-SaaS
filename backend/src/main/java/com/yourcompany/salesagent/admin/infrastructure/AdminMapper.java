@@ -25,6 +25,23 @@ public interface AdminMapper {
 
 	long countEmail(@Param("email") String email);
 
+	UUID selectUserIdByEmail(@Param("email") String email);
+
+	long countOrganizationMemberByUser(
+			@Param("organizationId") UUID organizationId,
+			@Param("userId") UUID userId);
+
+	long countTeamSlug(@Param("slug") String slug);
+
+	int insertTeam(
+			@Param("organizationId") UUID organizationId,
+			@Param("slug") String slug,
+			@Param("name") String name,
+			@Param("timezone") String timezone,
+			@Param("locale") String locale,
+			@Param("planCode") String planCode,
+			@Param("now") Instant now);
+
 	int insertUser(
 			@Param("userId") UUID userId,
 			@Param("email") String email,

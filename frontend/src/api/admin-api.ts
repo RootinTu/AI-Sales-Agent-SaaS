@@ -73,6 +73,14 @@ export interface UpdateTeamInput {
   locale: string
 }
 
+export interface CreateTeamInput {
+  name: string
+  slug?: string
+  timezone: string
+  locale: string
+  planCode?: 'STARTER' | 'PRO' | 'SVIP'
+}
+
 export function getMembers(query: MemberQuery) {
   const params = new URLSearchParams({
     keyword: query.keyword,
@@ -162,6 +170,13 @@ export function revokeMemberSessions(memberId: string) {
 
 export function getTeam() {
   return getJson<AdminTeam>('/api/v1/admin/team')
+}
+
+export function createTeam(input: CreateTeamInput) {
+  return requestJson<AdminTeam>('/api/v1/admin/teams', {
+    method: 'POST',
+    data: input,
+  })
 }
 
 export function updateTeam(input: UpdateTeamInput) {

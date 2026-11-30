@@ -85,7 +85,7 @@ export function LoginPage() {
         <div className="login-trust-list" aria-label="产品能力">
           <span><CheckCircle size={17} weight="fill" />对话与客户资料统一沉淀</span>
           <span><CheckCircle size={17} weight="fill" />敏感动作经过人工审批</span>
-          <span><CheckCircle size={17} weight="fill" />每次 Agent 运行全程可追溯</span>
+          <span><CheckCircle size={17} weight="fill" />每次工作流运行全程可追溯</span>
         </div>
 
         <p className="login-story-footer">企业数据仅在授权工作区内使用</p>

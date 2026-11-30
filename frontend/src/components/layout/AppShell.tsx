@@ -6,6 +6,7 @@ import {
   CaretDown,
   ChatCircleText,
   ChartLineUp,
+  Check,
   CheckSquareOffset,
   GearSix,
   EnvelopeSimple,
@@ -13,6 +14,7 @@ import {
   List,
   Lock,
   MagnifyingGlass,
+  Plus,
   Robot,
   SignOut,
   SquaresFour,
@@ -32,7 +34,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentType } from 're
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getPendingApprovals } from '../../api/approvals-api'
-import { logout } from '../../api/auth-api'
+import * as authApi from '../../api/auth-api'
+import { logout, type AuthWorkspace } from '../../api/auth-api'
 import * as mcpChatApi from '../../api/mcp-chat-api'
 import { isDesktopClient, type AssistantCapabilities } from '../../api/mcp-chat-api'
 import { useAuth } from '../../auth/use-auth'
@@ -61,7 +64,7 @@ const workNavigation: NavItem[] = [
 const insightNavigation: NavItem[] = [
   { to: '/app/mcp', label: 'MCP 助手', icon: ChatCircleText },
   { to: '/app/knowledge', label: '企业知识库', icon: BookOpen },
-  { to: '/app/agent-runs', label: 'Agent 运行', icon: Robot },
+  { to: '/app/agent-runs', label: '工作流', icon: Robot },
   { to: '/app/forecast', label: '销售预测', icon: PresentationChart },
   { to: '/app/analytics', label: '效果分析', icon: ChartLineUp },
   { to: '/app/settings', label: '设置', icon: GearSix },
@@ -108,26 +111,67 @@ function NavigationGroup({
   )
 }
 
+const workspaceRoleLabels: Record<string, string> = {
+  OWNER: '所有者',
+  ADMIN: '管理员',
+  MANAGER: '主管',
+  SALES: '销售',
+  VIEWER: '只读',
+  GUEST: '只读浏览',
+}
+
 function Sidebar({
   open,
   onClose,
+  organizationId,
   organizationName,
   displayName,
   email,
   role,
+  workspaces,
+  switchingWorkspaceId,
+  onSwitchWorkspace,
+  onManageTeams,
   onLogout,
   logoutPending,
 }: {
   open: boolean
   onClose: () => void
+  organizationId: string
   organizationName: string
   displayName: string
   email: string
   role: string
+  workspaces: AuthWorkspace[]
+  switchingWorkspaceId: string | null
+  onSwitchWorkspace: (targetOrganizationId: string) => void
+  onManageTeams: () => void
   onLogout: () => void
   logoutPending: boolean
 }) {
-  const roleLabel = role === 'GUEST' ? '只读浏览' : role === 'OWNER' ? '所有者' : role === 'ADMIN' ? '管理员' : '销售成员'
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
+  const switcherRef = useRef<HTMLDivElement>(null)
+  const guestMode = role === 'GUEST'
+  const canManageTeams = role === 'OWNER' || role === 'ADMIN'
+  const roleLabel = workspaceRoleLabels[role] ?? '销售成员'
+
+  useEffect(() => {
+    if (!workspaceMenuOpen) return
+    function handleOutside(event: MouseEvent) {
+      if (switcherRef.current && !switcherRef.current.contains(event.target as Node)) {
+        setWorkspaceMenuOpen(false)
+      }
+    }
+    function handleEsc(event: KeyboardEvent) {
+      if (event.key === 'Escape') setWorkspaceMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleEsc)
+    }
+  }, [workspaceMenuOpen])
 
   return (
     <aside className={`app-sidebar${open ? ' is-open' : ''}`} aria-label="应用导航">
@@ -138,14 +182,94 @@ function Sidebar({
         </button>
       </div>
 
-      <button className="workspace-switcher" type="button" disabled title="多工作区即将开放">
-        <span className="workspace-avatar">{organizationName.slice(0, 1)}</span>
-        <span>
-          <small>当前工作区</small>
-          <strong>{organizationName}</strong>
-        </span>
-        <CaretDown size={14} aria-hidden />
-      </button>
+      <div className="workspace-switcher-wrap" ref={switcherRef}>
+        <button
+          className={`workspace-switcher${workspaceMenuOpen ? ' is-open' : ''}`}
+          type="button"
+          disabled={guestMode || Boolean(switchingWorkspaceId)}
+          aria-expanded={!guestMode && workspaceMenuOpen}
+          aria-haspopup={guestMode ? undefined : 'menu'}
+          title={guestMode ? '登录后可切换或创建团队工作区' : '点击切换工作区或管理团队'}
+          onClick={() => {
+            if (!guestMode) setWorkspaceMenuOpen((prev) => !prev)
+          }}
+        >
+          <span className="workspace-avatar">{organizationName.slice(0, 1)}</span>
+          <span>
+            <small>{workspaces.length > 1 ? `工作区 · ${workspaces.length} 个团队` : '当前工作区'}</small>
+            <strong>{switchingWorkspaceId ? '正在切换工作区…' : organizationName}</strong>
+          </span>
+          <CaretDown size={14} aria-hidden />
+        </button>
+
+        {!guestMode && workspaceMenuOpen ? (
+          <div className="workspace-menu" role="menu" aria-label="切换团队工作区">
+            <div className="workspace-menu-head">
+              <span>我的团队工作区</span>
+              <small>{workspaces.length || 1} 个</small>
+            </div>
+            <div className="workspace-menu-list">
+              {(workspaces.length > 0 ? workspaces : [{
+                id: organizationId,
+                slug: '',
+                name: organizationName,
+                role,
+                planCode: '',
+                timezone: '',
+                locale: '',
+                totalMembers: 0,
+                activeMembers: 0,
+                current: true,
+                createdAt: '',
+              }]).map((ws) => {
+                const active = ws.id === organizationId || ws.current
+                return (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={`workspace-menu-item${active ? ' is-active' : ''}`}
+                    disabled={Boolean(switchingWorkspaceId)}
+                    onClick={() => {
+                      setWorkspaceMenuOpen(false)
+                      if (!active) onSwitchWorkspace(ws.id)
+                    }}
+                  >
+                    <span className="workspace-menu-avatar">{ws.name.slice(0, 1)}</span>
+                    <span className="workspace-menu-copy">
+                      <strong>{ws.name}</strong>
+                      <small>
+                        {workspaceRoleLabels[ws.role] ?? ws.role}
+                        {ws.planCode ? ` · ${ws.planCode}` : ''}
+                        {ws.totalMembers > 0 ? ` · ${ws.totalMembers} 人` : ''}
+                      </small>
+                    </span>
+                    {active ? <Check size={14} className="workspace-menu-check" aria-hidden /> : null}
+                  </button>
+                )
+              })}
+            </div>
+            {canManageTeams ? (
+              <div className="workspace-menu-footer">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="workspace-menu-manage"
+                  onClick={() => {
+                    setWorkspaceMenuOpen(false)
+                    onManageTeams()
+                    onClose()
+                  }}
+                >
+                  <Plus size={14} aria-hidden />
+                  <span>创建新团队 / 管理全部团队</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       <div className="sidebar-navigation">
         <NavigationGroup label="销售工作" items={workNavigation} onNavigate={onClose} />
@@ -239,6 +363,31 @@ export function AppShell() {
         agentCapabilities: [],
       }),
     enabled: !guestMode,
+  })
+  const workspacesQuery = useQuery<AuthWorkspace[]>({
+    queryKey: ['auth-workspaces', session.userId],
+    queryFn: () => typeof authApi.getMyWorkspaces === 'function'
+      ? authApi.getMyWorkspaces()
+      : Promise.resolve([]),
+    enabled: !guestMode,
+    staleTime: 60_000,
+  })
+  const switchWorkspaceMutation = useMutation({
+    mutationFn: (targetOrganizationId: string) => authApi.switchWorkspace(targetOrganizationId),
+    onSuccess: async (nextSession) => {
+      queryClient.setQueryData(['auth-session'], nextSession)
+      await queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== 'auth-session',
+      })
+      const nextIsAdmin = nextSession.role === 'OWNER' || nextSession.role === 'ADMIN'
+      if (!nextIsAdmin && (location.pathname.startsWith('/app/admin') || location.pathname.startsWith('/app/audit-logs'))) {
+        navigate('/app/today', { replace: true })
+      }
+      setSidebarOpen(false)
+    },
+    onError: (error) => {
+      setAgentNotice(error instanceof Error ? error.message : '切换工作区失败，请稍后重试')
+    },
   })
   const logoutMutation = useMutation({
     mutationFn: logout,
@@ -389,10 +538,15 @@ export function AppShell() {
           <Sidebar
             open={sidebarOpen}
             onClose={() => setSidebarOpen(false)}
+            organizationId={session.organizationId}
             organizationName={session.organizationName}
             displayName={session.displayName}
             email={session.email}
             role={session.role}
+            workspaces={workspacesQuery.data ?? []}
+            switchingWorkspaceId={switchWorkspaceMutation.isPending ? (switchWorkspaceMutation.variables ?? null) : null}
+            onSwitchWorkspace={(targetId) => switchWorkspaceMutation.mutate(targetId)}
+            onManageTeams={() => navigate('/app/admin/team')}
             onLogout={exitSession}
             logoutPending={logoutMutation.isPending}
           />

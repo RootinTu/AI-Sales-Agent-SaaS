@@ -29,7 +29,7 @@ export const featureGuides: FeatureGuide[] = [
       { title: '先看今天的工作量', target: '.metric-strip', description: '查看我的今日到期、已逾期、待人工审批和累计已完成跟进。点击指标进入对应功能；未获取的数据以 — 显示。', result: '知道应该优先看客户跟进，还是先处理人工审批。' },
       { title: '处理我的跟进待办', target: '.priority-panel', description: '按计划时间查看任务、关联客户和任务来源，点击任务进入详情。有编辑权限时，可点击勾选按钮完成任务。', result: '把客户信号转成可执行的下一步工作。' },
       { title: '检查需要确认的动作', target: '.review-panel', description: '查看 AI 建议的客户和动作摘要，点击“打开审批中心”处理。发送邮件等外部动作需要先核对内容再批准。', result: '明确哪些事项需要人工决策。' },
-      { title: '追踪最近执行情况', target: '.runs-panel', description: '对照运行名称、处理范围和结果状态，点击“运行记录”进入 Agent 运行页查看具体步骤。', result: '从工作台继续追查一次分析或动作生成的结果。' },
+      { title: '追踪最近执行情况', target: '.runs-panel', description: '对照运行名称、处理范围和结果状态，点击“运行记录”进入工作流页查看具体步骤。', result: '从工作台继续追查一次分析或动作生成的结果。' },
       { title: '搜索功能与查看提醒', target: '.app-topbar', description: '使用顶部搜索或 Ctrl / Command + K 查找客户、邮件、报价等功能。通知铃铛汇总待审批和跟进提醒，点击提醒可进入对应任务。', result: '从任意页面快速找到功能和待办。' },
     ],
   },
@@ -164,10 +164,10 @@ export const featureGuides: FeatureGuide[] = [
     ],
   },
   {
-    id: 'agent-runs', title: 'Agent 运行与问题追踪', heading: 'Agent 运行', path: '/app/agent-runs', group: 'AI 与协作',
-    summary: '从一次运行追踪模型分析、业务步骤、审批与最终结果。', prerequisite: '先导入客户聊天并触发分析，或通过 MCP 运行客户跟进 Agent。', guestNote: '可查看模拟运行和步骤；触发真实运行需登录。',
+    id: 'agent-runs', title: '工作流与问题追踪', heading: '工作流', path: '/app/agent-runs', group: 'AI 与协作',
+    summary: '从一次运行追踪模型分析、业务步骤、审批与最终结果。', prerequisite: '先导入客户聊天并触发分析，或通过 MCP 运行客户跟进工作流。', guestNote: '可查看模拟运行和步骤；触发真实运行需登录。',
     steps: [
-      { title: '先看运行指标', target: '[aria-label="Agent 运行指标"]', description: '查看今日运行、处理客户、待审批和失败数量。待审批不是失败，它表示动作在等待人工决定。', result: '分清待处理状态与执行异常。' },
+      { title: '先看运行指标', target: '[aria-label="工作流运行指标"]', description: '查看今日运行、处理客户、待审批和失败数量。待审批不是失败，它表示动作在等待人工决定。', result: '分清待处理状态与执行异常。' },
       { title: '选择要追查的运行', target: '.run-history-panel', description: '点击一条运行记录，核对名称、状态、时间和触发方式。由 MCP 触发的运行也会标识来源。', result: '定位到本次操作对应的记录。' },
       { title: '按步骤查看执行过程', target: ['.execution-flow', '.run-detail-panel'], description: '对照每一步的状态和耗时，确认分析或工具执行在哪一步结束。如果出现失败，结合客户记录核查，不要直接重复外部发送。', result: '缩小需要排查的环节。' },
       { title: '把运行结果接回业务', target: ['.run-facts', '.run-detail-panel'], description: '核对处理范围、客户数量、待审批数和运行摘要。需要人工确认的动作进入审批页，成功产生的跟进任务进入跟进队列。', result: '完成从分析到人工确认再到业务记录的追踪。' },
@@ -231,7 +231,7 @@ export const featureGuides: FeatureGuide[] = [
       { title: '确定要查的操作', target: '.audit-filters', description: '先按关键词搜索，再用动作类型、资源类型和结果筛选。尽量从明确的客户、操作者或操作时间开始。', result: '将日志范围缩小到相关事件。' },
       { title: '核对日志记录', target: '.audit-table-wrap', description: '逐项核对时间、操作者、动作、目标资源和执行结果。失败日志表示该次操作未按预期完成，需要结合业务页面核查。', result: '找到可追踪的操作记录。' },
       { title: '分页查看历史', target: '.table-pagination', description: '使用分页读取更早记录，调整筛选后从第一页重新查看。查无记录时检查关键词与筛选范围。', result: '完整查看符合条件的记录。' },
-      { title: '结合业务与运行记录排查', target: '.audit-panel', description: '日志用于追踪操作，Agent 运行用于查看分析步骤，客户互动用于核对真实沟通。对照这些记录确认最终结果后再决定是否重试。', result: '把操作日志和业务结果联系起来。' },
+      { title: '结合业务与运行记录排查', target: '.audit-panel', description: '日志用于追踪操作，工作流用于查看分析步骤，客户互动用于核对真实沟通。对照这些记录确认最终结果后再决定是否重试。', result: '把操作日志和业务结果联系起来。' },
     ],
   },
 ]

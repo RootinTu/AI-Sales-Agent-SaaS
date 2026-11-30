@@ -58,14 +58,16 @@ pnpm dev
 
 打开 `http://localhost:5173`。开发服务器会把 `/api` 和 `/actuator` 代理到 `http://localhost:8080`。
 
-首次启动会创建演示工作区和本地账号：
+首次本地启动（`DEMO_SEED_ENABLED=true`）会初始化演示工作区，默认可先使用登录页的**只读游客模式**体验，或使用普通销售权限的本地演示账号登录：
 
 ```text
-邮箱：chen.mo@demo.local
+邮箱：li.xin@demo.local（角色：SALES，仅业务操作权限，无管理员权限）
 密码：Demo@123456
 ```
 
-另外两个演示账号为 `li.xin@demo.local` 和 `wang.ning@demo.local`，初始密码相同。可通过 `DEMO_LOGIN_PASSWORD` 修改初始密码。部署到正式环境时请设置 `DEMO_SEED_ENABLED=false`，并通过正式的管理员流程创建账号。
+另一个同权限的普通销售演示账号为 `wang.ning@demo.local`，初始密码相同，可通过 `DEMO_LOGIN_PASSWORD` 覆盖。本地开发环境默认初始化的团队所有者账号仅用于本机调试，**切勿在公开或线上环境暴露高权限账号与默认密码**；部署到正式环境时请设置 `DEMO_SEED_ENABLED=false`，并通过正式的管理员流程创建账号与工作区。
+
+系统支持多团队工作区隔离（可在左侧工作区切换器与「团队管理」中创建、切换团队，并在「成员管理」中跨团队复用同事账号）；应用界面也已支持桌面客户端（Tauri）与独立「自主 Agent」工作空间。
 
 认证采用 JWT 双令牌：Access Token 默认有效 15 分钟，请求时通过 `Authorization: Bearer` 发送；Refresh Token 随登录会话保存并在每次刷新时轮换。生产环境必须配置固定的 `AUTH_JWT_SIGNING_KEY`，可使用 `openssl rand -base64 32` 生成。更换签名密钥会使现有登录全部失效。
 

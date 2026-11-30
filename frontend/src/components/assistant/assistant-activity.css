@@ -55,7 +55,7 @@
   padding: 1px 6px;
   border-radius: 4px;
   background: #f1f5f9;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   line-height: 1.65;
   white-space: nowrap;
@@ -79,7 +79,7 @@
   border-top: 1px solid #e5edf7;
   padding-top: 8px;
   color: #64748b;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .mcp-activity-details > summary {
@@ -99,4 +99,4 @@
 .mcp-activity-details strong { color: #475569; }
 .mcp-activity-details dl { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 4px 8px; margin: 6px 0 0; }
 .mcp-activity-details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.mcp-activity-details code { font-size: 11px; }
+.mcp-activity-details code { font-size: 12px; }

@@ -225,6 +225,59 @@ class AdminServiceTests {
 				.isInstanceOf(AdminValidationException.class);
 	}
 
+	@Test
+	void createsNewTeamAndAssignsCreatorAsOwner() {
+		var mapper = mock(AdminMapper.class);
+		var actor = principal("OWNER", OWNER_MEMBER_ID);
+		when(mapper.countTeamSlug("east-sales")).thenReturn(0L);
+		when(mapper.selectTeam(any())).thenAnswer(invocation -> new com.yourcompany.salesagent.admin.infrastructure.AdminTeamRow(
+				invocation.getArgument(0), "east-sales", "华东大区销售团队", "Asia/Shanghai", "zh-CN", "SVIP", "ACTIVE",
+				1L, 1L, 1L, NOW, NOW));
+
+		var created = service(mapper).createTeam(
+				actor,
+				new com.yourcompany.salesagent.admin.api.AdminTeamCreateRequest(
+						"华东大区销售团队", "east-sales", "Asia/Shanghai", "zh-CN", "SVIP"));
+
+		assertThat(created.slug()).isEqualTo("east-sales");
+		assertThat(created.name()).isEqualTo("华东大区销售团队");
+		assertThat(created.planCode()).isEqualTo("SVIP");
+		verify(mapper).insertTeam(any(), eq("east-sales"), eq("华东大区销售团队"), eq("Asia/Shanghai"), eq("zh-CN"), eq("SVIP"), eq(NOW));
+		verify(mapper).insertMember(any(), eq(created.id()), eq(actor.userId()), eq(MemberRole.OWNER), eq(NOW));
+	}
+
+	@Test
+	void rejectsDuplicateTeamSlugWhenCreatingTeam() {
+		var mapper = mock(AdminMapper.class);
+		when(mapper.countTeamSlug("demo-sales")).thenReturn(1L);
+
+		assertThatThrownBy(() -> service(mapper).createTeam(
+				principal("OWNER", OWNER_MEMBER_ID),
+				new com.yourcompany.salesagent.admin.api.AdminTeamCreateRequest(
+						"重复标识团队", "demo-sales", "Asia/Shanghai", "zh-CN", "STARTER")))
+				.isInstanceOf(AdminValidationException.class)
+				.hasMessageContaining("工作区标识已被占用");
+	}
+
+	@Test
+	void addsExistingUserToCurrentTeamWithoutRecreatingAccount() {
+		var mapper = mock(AdminMapper.class);
+		var existingUserId = UUID.fromString("10000000-0000-0000-0000-000000000088");
+		when(mapper.selectUserIdByEmail("existing@example.com")).thenReturn(existingUserId);
+		when(mapper.countOrganizationMemberByUser(ORGANIZATION_ID, existingUserId)).thenReturn(0L);
+		when(mapper.selectMember(eq(ORGANIZATION_ID), any()))
+				.thenAnswer(invocation -> member(invocation.getArgument(1), existingUserId, MemberRole.SALES, MemberStatus.ACTIVE));
+
+		var created = service(mapper).createMember(
+				principal("OWNER", OWNER_MEMBER_ID),
+				new com.yourcompany.salesagent.admin.api.AdminMemberCreateRequest(
+						"已有同事", "existing@example.com", MemberRole.SALES, "InitialPass123"));
+
+		assertThat(created.userId()).isEqualTo(existingUserId);
+		verify(mapper).insertMember(any(), eq(ORGANIZATION_ID), eq(existingUserId), eq(MemberRole.SALES), eq(NOW));
+		verify(mapper, org.mockito.Mockito.never()).insertUser(any(), any(), any(), any(), any());
+	}
+
 	private static AdminService service(AdminMapper mapper) {
 		return new AdminService(mapper, new BCryptPasswordEncoder(4), Clock.fixed(NOW, ZoneOffset.UTC));
 	}

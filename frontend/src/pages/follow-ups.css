@@ -10,9 +10,9 @@
 .follow-up-task-main { display: grid; min-width: 0; gap: 6px; }
 .follow-up-title { padding: 0; color: var(--ink); border: 0; background: none; text-align: left; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; cursor: pointer; }
 .follow-up-title:hover { color: var(--blue-700); }
-.follow-up-task-main small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.follow-up-source, .follow-up-owner { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.follow-up-due { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; }
+.follow-up-task-main small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.follow-up-source, .follow-up-owner { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.follow-up-due { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 .follow-up-due svg { flex: 0 0 auto; }
 .follow-up-due.is-overdue { color: #b91c1c; }
 .follow-up-task .task-check { position: static; }
@@ -41,9 +41,9 @@
 .follow-up-dialog .follow-up-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; padding: 2px 0; }
 .follow-up-toggle > span { display: grid; gap: 6px; }
 .follow-up-toggle strong { font-size: 13px; color: var(--ink); }
-.follow-up-toggle small { color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.5; }
+.follow-up-toggle small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
 .follow-up-toggle input { width: 17px; height: 17px; flex: 0 0 auto; accent-color: var(--blue-600); }
-.follow-up-rule-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.follow-up-rule-note { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .follow-up-rule-note svg { flex: 0 0 auto; margin-top: 2px; }
 .follow-up-rule-last { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 12px; }
 .follow-up-rule-last > span, .follow-up-context { color: var(--muted); font-size: 12px; }

@@ -109,6 +109,14 @@ public class AdminController {
 		return adminService.getTeam(principal(authentication));
 	}
 
+	@PostMapping("/teams")
+	public ResponseEntity<AdminTeamResponse> createTeam(
+			Authentication authentication,
+			@Valid @RequestBody AdminTeamCreateRequest request) {
+		var team = adminService.createTeam(principal(authentication), request);
+		return ResponseEntity.created(URI.create("/api/v1/admin/teams/" + team.id())).body(team);
+	}
+
 	@PutMapping("/team")
 	public AdminTeamResponse updateTeam(
 			Authentication authentication,

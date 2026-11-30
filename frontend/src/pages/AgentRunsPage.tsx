@@ -48,14 +48,14 @@ export function AgentRunsPage() {
   return (
     <section className="module-page">
       <DemoPageHeader
-        title="Agent 运行"
-        description="追踪每次运行的输入、步骤、模型分析与业务结果。"
+        title="工作流"
+        description="追踪每次工作流运行的输入、步骤、模型分析与业务结果。"
         actions={(
           <button
             className="button button-primary"
             type="button"
             disabled={isGuest || createMutation.isPending}
-            title={isGuest ? '游客模式不能触发 Agent' : undefined}
+            title={isGuest ? '游客模式不能触发工作流' : undefined}
             onClick={() => createMutation.mutate()}
           >
             <ArrowClockwise size={16} />{createMutation.isPending ? '运行中…' : '新建运行'}
@@ -63,7 +63,7 @@ export function AgentRunsPage() {
         )}
       />
 
-      <div className="module-stat-grid" aria-label="Agent 运行指标">
+      <div className="module-stat-grid" aria-label="工作流运行指标">
         <div><span>今日运行</span><strong>{stats.todayRuns}</strong><small>手动、助手和自动跟进触发</small></div>
         <div><span>处理客户</span><strong>{stats.handledCustomers}</strong><small>最近运行累计</small></div>
         <div><span>待审批建议</span><strong>{stats.pendingApprovals}</strong><small>审批后进入跟进任务</small></div>
@@ -119,7 +119,7 @@ export function AgentRunsPage() {
               </dl>
             </>
           ) : (
-            <div className="approval-empty"><Robot size={24} /><strong>还没有 Agent 数据</strong><span>先导入聊天记录，再触发客户跟进建议 Agent。</span></div>
+            <div className="approval-empty"><Robot size={24} /><strong>还没有工作流运行数据</strong><span>先导入聊天记录，再点击“新建运行”触发客户跟进工作流。</span></div>
           )}
         </section>
       </div>

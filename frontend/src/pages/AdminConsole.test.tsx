@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createTeam,
   getMembers,
   getTeam,
   getTeamTokenBudget,
@@ -12,6 +13,7 @@ import {
   updateMemberTokenQuota,
   updateTeamTokenBudget,
 } from '../api/admin-api'
+import { getMyWorkspaces, switchWorkspace } from '../api/auth-api'
 import { getAiModelStatus } from '../api/ai-settings-api'
 import { getAuditEvents } from '../api/audit-logs-api'
 import { AdminMembersPage } from './AdminMembersPage'
@@ -32,7 +34,13 @@ vi.mock('../api/admin-api', () => ({
   resetMemberPassword: vi.fn(),
   revokeMemberSessions: vi.fn(),
   getTeam: vi.fn(),
+  createTeam: vi.fn(),
   updateTeam: vi.fn(),
+}))
+
+vi.mock('../api/auth-api', () => ({
+  getMyWorkspaces: vi.fn(),
+  switchWorkspace: vi.fn(),
 }))
 
 vi.mock('../api/ai-settings-api', () => ({
@@ -80,6 +88,58 @@ describe('Admin Console Enhancements', () => {
       totalTokens: 200_000,
       allocatedTokens: 50_000,
       unallocatedTokens: 150_000,
+    })
+    vi.mocked(getMyWorkspaces).mockResolvedValue([
+      {
+        id: 'org-1',
+        slug: 'demo-sales',
+        name: '演示销售团队',
+        role: 'OWNER',
+        planCode: 'SVIP',
+        timezone: 'Asia/Shanghai',
+        locale: 'zh-CN',
+        totalMembers: 4,
+        activeMembers: 4,
+        current: true,
+        createdAt: '2026-09-01T08:00:00Z',
+      },
+      {
+        id: 'org-2',
+        slug: 'east-sales',
+        name: '华东大区销售团队',
+        role: 'OWNER',
+        planCode: 'SVIP',
+        timezone: 'Asia/Shanghai',
+        locale: 'zh-CN',
+        totalMembers: 2,
+        activeMembers: 2,
+        current: false,
+        createdAt: '2026-11-10T08:00:00Z',
+      },
+    ])
+    vi.mocked(createTeam).mockResolvedValue({
+      id: 'org-3',
+      slug: 'north-sales',
+      name: '华北大区团队',
+      timezone: 'Asia/Shanghai',
+      locale: 'zh-CN',
+      planCode: 'SVIP',
+      status: 'ACTIVE',
+      totalMembers: 1,
+      activeMembers: 1,
+      adminMembers: 1,
+      createdAt: '2026-11-30T08:00:00Z',
+      updatedAt: '2026-11-30T08:00:00Z',
+    })
+    vi.mocked(switchWorkspace).mockResolvedValue({
+      userId: 'user-1',
+      memberId: 'member-new',
+      organizationId: 'org-3',
+      email: 'owner@example.test',
+      displayName: '团队所有者',
+      organizationName: '华北大区团队',
+      role: 'OWNER',
+      expiresAt: '2026-12-30T08:00:00Z',
     })
     vi.mocked(updateMemberTokenQuota).mockResolvedValue({
       id: 'member-2',
@@ -202,6 +262,28 @@ describe('Admin Console Enhancements', () => {
     await waitFor(() => expect(updateTeamTokenBudget).toHaveBeenCalledWith(500000))
     expect(await screen.findByText('团队 Token 总额已更新。')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /成员管理与额度分配/ })).toHaveAttribute('href', '/app/admin/members')
+  })
+
+  it('团队管理支持查看多团队工作区、一键切换与创建新团队', async () => {
+    const user = userEvent.setup()
+    wrap(<AdminTeamPage />)
+
+    expect(await screen.findByText('华东大区销售团队')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '进入工作区' }))
+    await waitFor(() => expect(switchWorkspace).toHaveBeenCalledWith('org-2'))
+
+    await user.click(screen.getByRole('button', { name: '创建新团队' }))
+    await user.type(screen.getByPlaceholderText(/华东大区销售团队/), '华北大区团队')
+    await user.type(screen.getByPlaceholderText(/留空自动生成/), 'north-sales')
+    await user.click(screen.getByRole('button', { name: '创建团队' }))
+
+    await waitFor(() => expect(createTeam).toHaveBeenCalledWith(expect.objectContaining({
+      name: '华北大区团队',
+      slug: 'north-sales',
+      timezone: 'Asia/Shanghai',
+      locale: 'zh-CN',
+    })))
+    await waitFor(() => expect(switchWorkspace).toHaveBeenCalledWith('org-3'))
   })
 
   it('日志管理支持仅看失败快捷筛选和导出 CSV', async () => {

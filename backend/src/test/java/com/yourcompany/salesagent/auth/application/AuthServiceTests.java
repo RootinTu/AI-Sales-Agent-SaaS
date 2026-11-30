@@ -12,17 +12,21 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
+import com.yourcompany.salesagent.admin.application.AdminValidationException;
 import com.yourcompany.salesagent.auth.domain.AuthSession;
 import com.yourcompany.salesagent.auth.infrastructure.AuthAccountRow;
 import com.yourcompany.salesagent.auth.infrastructure.AuthMapper;
 import com.yourcompany.salesagent.auth.infrastructure.AuthSessionMapper;
 import com.yourcompany.salesagent.auth.infrastructure.AuthSessionRow;
+import com.yourcompany.salesagent.auth.infrastructure.AuthWorkspaceRow;
+import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.auth.security.JwtTokenService;
 
 class AuthServiceTests {
@@ -142,6 +146,58 @@ class AuthServiceTests {
 				"chen.mo@demo.local", "wrong-password", false, null, "127.0.0.1"))
 				.isInstanceOf(LoginLockedException.class);
 		verify(authMapper).recordLoginFailure(USER_ID, 5, NOW.plus(Duration.ofMinutes(15)));
+	}
+
+	@Test
+	void listsWorkspacesAndSwitchesActiveSessionToAnotherOrganization() {
+		var authMapper = mock(AuthMapper.class);
+		var sessionMapper = mock(AuthSessionMapper.class);
+		var tokenService = mock(JwtTokenService.class);
+		var targetOrgId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+		var targetMemberId = UUID.fromString("20000000-0000-0000-0000-000000000002");
+		var expiresAt = NOW.plus(Duration.ofDays(7));
+		var currentPrincipal = new AuthPrincipal(
+				SESSION_ID, USER_ID, ORGANIZATION_ID, MEMBER_ID,
+				"chen.mo@demo.local", "陈默", "演示销售团队", "OWNER", expiresAt);
+		when(authMapper.selectUserWorkspaces(USER_ID)).thenReturn(List.of(
+				new AuthWorkspaceRow(ORGANIZATION_ID, "demo-sales", "演示销售团队", "OWNER", "STARTER", "Asia/Shanghai", "zh-CN", 4, 4, NOW),
+				new AuthWorkspaceRow(targetOrgId, "east-sales", "华东大区销售团队", "OWNER", "SVIP", "Asia/Shanghai", "zh-CN", 2, 2, NOW)));
+		when(authMapper.selectActiveMembership(USER_ID, targetOrgId)).thenReturn(new AuthAccountRow(
+				USER_ID, "chen.mo@demo.local", "陈默", "", 0, null, targetMemberId, targetOrgId, "华东大区销售团队", "OWNER"));
+		when(tokenService.issueAccessToken(any()))
+				.thenReturn(new JwtTokenService.IssuedToken("switched-access.jwt", NOW.plus(Duration.ofMinutes(15))));
+		when(tokenService.issueRefreshToken(SESSION_ID, USER_ID, expiresAt))
+				.thenReturn(new JwtTokenService.IssuedToken("switched-refresh.jwt", expiresAt));
+		when(authMapper.switchSessionOrganization(
+				SESSION_ID, USER_ID, targetOrgId, targetMemberId, AuthService.hashToken("switched-refresh.jwt"), NOW))
+				.thenReturn(1);
+		var service = service(authMapper, sessionMapper, new BCryptPasswordEncoder(4), tokenService);
+
+		var workspaces = service.listWorkspaces(currentPrincipal);
+		assertThat(workspaces).hasSize(2);
+		assertThat(workspaces.get(0).current()).isTrue();
+		assertThat(workspaces.get(1).current()).isFalse();
+
+		var switched = service.switchWorkspace(currentPrincipal, targetOrgId);
+		assertThat(switched.principal().organizationId()).isEqualTo(targetOrgId);
+		assertThat(switched.principal().organizationName()).isEqualTo("华东大区销售团队");
+		assertThat(switched.accessToken()).isEqualTo("switched-access.jwt");
+		verify(authMapper).switchSessionOrganization(
+				SESSION_ID, USER_ID, targetOrgId, targetMemberId, AuthService.hashToken("switched-refresh.jwt"), NOW);
+	}
+
+	@Test
+	void rejectsSwitchingToUnauthorizedOrganization() {
+		var authMapper = mock(AuthMapper.class);
+		var targetOrgId = UUID.fromString("00000000-0000-0000-0000-000000000099");
+		var currentPrincipal = new AuthPrincipal(
+				SESSION_ID, USER_ID, ORGANIZATION_ID, MEMBER_ID,
+				"chen.mo@demo.local", "陈默", "演示销售团队", "OWNER", NOW.plus(Duration.ofDays(1)));
+		var service = service(authMapper, mock(AuthSessionMapper.class), new BCryptPasswordEncoder(4), mock(JwtTokenService.class));
+
+		assertThatThrownBy(() -> service.switchWorkspace(currentPrincipal, targetOrgId))
+				.isInstanceOf(AdminValidationException.class)
+				.hasMessageContaining("没有访问该团队工作区的权限");
 	}
 
 	private static AuthService service(

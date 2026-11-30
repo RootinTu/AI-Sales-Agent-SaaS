@@ -104,7 +104,7 @@ export function TodayPage() {
           <section className="surface runs-panel">
             <div className="panel-header">
               <div>
-                <h2>最近 Agent 运行</h2>
+                <h2>最近工作流运行</h2>
                 <p>查看客户分析、动作生成与执行结果</p>
               </div>
               <Link className="text-link" to="/app/agent-runs">

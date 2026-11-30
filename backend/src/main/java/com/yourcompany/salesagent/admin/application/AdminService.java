@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -16,6 +17,7 @@ import com.yourcompany.salesagent.admin.api.AdminMemberCreateRequest;
 import com.yourcompany.salesagent.admin.api.AdminMemberPasswordResetRequest;
 import com.yourcompany.salesagent.admin.api.AdminMemberResponse;
 import com.yourcompany.salesagent.admin.api.AdminMemberUpdateRequest;
+import com.yourcompany.salesagent.admin.api.AdminTeamCreateRequest;
 import com.yourcompany.salesagent.admin.api.AdminTeamResponse;
 import com.yourcompany.salesagent.admin.api.AdminTeamUpdateRequest;
 import com.yourcompany.salesagent.admin.api.MemberTokenQuotaRequest;
@@ -34,6 +36,8 @@ public class AdminService {
 			MemberRole.ADMIN, MemberRole.MANAGER, MemberRole.SALES, MemberRole.VIEWER);
 	private static final Set<MemberStatus> ASSIGNABLE_STATUSES = Set.of(
 			MemberStatus.ACTIVE, MemberStatus.SUSPENDED, MemberStatus.LEFT);
+	private static final Set<String> ALLOWED_PLAN_CODES = Set.of("STARTER", "PRO", "SVIP");
+	private static final Pattern TEAM_SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$");
 
 	private final AdminMapper adminMapper;
 	private final PasswordEncoder passwordEncoder;
@@ -63,13 +67,21 @@ public class AdminService {
 	public AdminMemberResponse createMember(AuthPrincipal actor, AdminMemberCreateRequest request) {
 		validateAssignableRole(actor, request.role());
 		var email = request.email().strip().toLowerCase(Locale.ROOT);
+		var now = clock.instant();
+		var memberId = UUID.randomUUID();
+		var existingUserId = adminMapper.selectUserIdByEmail(email);
+		if (existingUserId != null) {
+			if (adminMapper.countOrganizationMemberByUser(actor.organizationId(), existingUserId) > 0) {
+				throw new AdminValidationException("该邮箱已是当前团队成员");
+			}
+			adminMapper.insertMember(memberId, actor.organizationId(), existingUserId, request.role(), now);
+			return AdminMemberResponse.from(requireMember(actor.organizationId(), memberId));
+		}
 		if (adminMapper.countEmail(email) > 0) {
 			throw new AdminValidationException("该邮箱已被其他账号使用");
 		}
 
-		var now = clock.instant();
 		var userId = UUID.randomUUID();
-		var memberId = UUID.randomUUID();
 		adminMapper.insertUser(userId, email, request.displayName().strip(), "local-" + userId, now);
 		adminMapper.insertCredential(userId, passwordEncoder.encode(request.initialPassword()), now);
 		adminMapper.insertMember(memberId, actor.organizationId(), userId, request.role(), now);
@@ -253,6 +265,58 @@ public class AdminService {
 			throw new AdminResourceNotFoundException("当前团队不存在");
 		}
 		return AdminTeamResponse.from(team);
+	}
+
+	@Transactional
+	public AdminTeamResponse createTeam(AuthPrincipal actor, AdminTeamCreateRequest request) {
+		try {
+			java.time.ZoneId.of(request.timezone());
+		}
+		catch (java.time.DateTimeException exception) {
+			throw new AdminValidationException("请输入有效的 IANA 时区，例如 Asia/Shanghai");
+		}
+		var name = request.name().strip();
+		var slug = resolveTeamSlug(request.slug(), name);
+		if (adminMapper.countTeamSlug(slug) > 0) {
+			throw new AdminValidationException("该工作区标识已被占用，请更换其他标识");
+		}
+		var planCode = StringUtils.hasText(request.planCode())
+				? request.planCode().strip().toUpperCase(Locale.ROOT)
+				: "STARTER";
+		if (!ALLOWED_PLAN_CODES.contains(planCode)) {
+			throw new AdminValidationException("仅支持 STARTER、PRO 或 SVIP 套餐");
+		}
+
+		var now = clock.instant();
+		var organizationId = UUID.randomUUID();
+		var ownerMemberId = UUID.randomUUID();
+		adminMapper.insertTeam(organizationId, slug, name, request.timezone(), request.locale(), planCode, now);
+		adminMapper.insertMember(ownerMemberId, organizationId, actor.userId(), MemberRole.OWNER, now);
+		var created = adminMapper.selectTeam(organizationId);
+		if (created == null) {
+			throw new AdminResourceNotFoundException("新团队创建后未能读取，请重试");
+		}
+		return AdminTeamResponse.from(created);
+	}
+
+	private String resolveTeamSlug(String rawSlug, String teamName) {
+		if (StringUtils.hasText(rawSlug)) {
+			var normalized = rawSlug.strip().toLowerCase(Locale.ROOT);
+			if (!TEAM_SLUG_PATTERN.matcher(normalized).matches()) {
+				throw new AdminValidationException("工作区标识需为 3-64 位小写字母、数字或连字符，且以字母或数字开头和结尾");
+			}
+			return normalized;
+		}
+		var ascii = teamName.toLowerCase(Locale.ROOT)
+				.replaceAll("[^a-z0-9]+", "-")
+				.replaceAll("^-+|-+$", "");
+		var suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6);
+		var prefix = ascii.isEmpty() ? "team" : ascii.substring(0, Math.min(ascii.length(), 40)).replaceAll("-+$", "");
+		if (prefix.isEmpty()) {
+			prefix = "team";
+		}
+		var candidate = prefix + "-" + suffix;
+		return candidate.length() > 64 ? candidate.substring(0, 64).replaceAll("-+$", "a") : candidate;
 	}
 
 	@Transactional

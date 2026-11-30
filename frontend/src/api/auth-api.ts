@@ -1,4 +1,4 @@
-import { clearAuthTokens, saveAuthTokens, type AuthTokens } from '../auth/auth-token-storage'
+import { clearAuthTokens, replaceAuthTokens, saveAuthTokens, type AuthTokens } from '../auth/auth-token-storage'
 import { encryptPasswordIfAvailable } from '../auth/password-transport'
 import { getJson, requestJson } from './axios-client'
 
@@ -11,6 +11,20 @@ export interface AuthSession {
   organizationName: string
   role: string
   expiresAt: string
+}
+
+export interface AuthWorkspace {
+  id: string
+  slug: string
+  name: string
+  role: string
+  planCode: string
+  timezone: string
+  locale: string
+  totalMembers: number
+  activeMembers: number
+  current: boolean
+  createdAt: string
 }
 
 export interface LoginInput {
@@ -26,6 +40,19 @@ interface AuthTokenResponse extends AuthTokens {
 
 export async function getAuthSession() {
   return getJson<AuthSession>('/api/v1/auth/session')
+}
+
+export async function getMyWorkspaces() {
+  return getJson<AuthWorkspace[]>('/api/v1/auth/workspaces')
+}
+
+export async function switchWorkspace(organizationId: string) {
+  const result = await requestJson<AuthTokenResponse>('/api/v1/auth/switch-workspace', {
+    method: 'POST',
+    data: { organizationId },
+  })
+  replaceAuthTokens(result)
+  return result.session
 }
 
 export async function login(input: LoginInput) {

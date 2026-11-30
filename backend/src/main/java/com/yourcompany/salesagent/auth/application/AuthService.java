@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -15,6 +16,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.yourcompany.salesagent.admin.application.AdminValidationException;
+import com.yourcompany.salesagent.auth.api.AuthWorkspaceResponse;
 import com.yourcompany.salesagent.auth.domain.AuthSession;
 import com.yourcompany.salesagent.auth.infrastructure.AuthAccountRow;
 import com.yourcompany.salesagent.auth.infrastructure.AuthMapper;
@@ -123,6 +126,34 @@ public class AuthService {
 		catch (JwtTokenException exception) {
 			throw new InvalidRefreshTokenException();
 		}
+	}
+
+	@Transactional(readOnly = true)
+	public List<AuthWorkspaceResponse> listWorkspaces(AuthPrincipal principal) {
+		return authMapper.selectUserWorkspaces(principal.userId()).stream()
+				.map(row -> AuthWorkspaceResponse.from(row, principal.organizationId()))
+				.toList();
+	}
+
+	@Transactional
+	public AuthTokenPair switchWorkspace(AuthPrincipal principal, UUID targetOrganizationId) {
+		var membership = authMapper.selectActiveMembership(principal.userId(), targetOrganizationId);
+		if (membership == null) {
+			throw new AdminValidationException("您没有访问该团队工作区的权限，或该团队已停用");
+		}
+		var now = clock.instant();
+		var nextPrincipal = toPrincipal(membership, principal.sessionId(), principal.expiresAt());
+		var tokenPair = issueTokens(nextPrincipal);
+		if (authMapper.switchSessionOrganization(
+				principal.sessionId(),
+				principal.userId(),
+				membership.organizationId(),
+				membership.memberId(),
+				hashToken(tokenPair.refreshToken()),
+				now) == 0) {
+			throw new InvalidRefreshTokenException();
+		}
+		return tokenPair;
 	}
 
 	@Transactional

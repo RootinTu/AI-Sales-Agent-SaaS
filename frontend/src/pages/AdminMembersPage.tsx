@@ -1,6 +1,7 @@
-import { Key, MagnifyingGlass, Plus, ShieldCheck, SignOut, Sparkle, UserCircle, X } from '@phosphor-icons/react'
+import { Buildings, Key, MagnifyingGlass, Plus, ShieldCheck, SignOut, Sparkle, UserCircle, X } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useMemo, useState } from 'react'
+import { Link } from 'react-router'
 import {
   createMember,
   getMembers,
@@ -74,8 +75,15 @@ export function AdminMembersPage() {
   return (
     <section className="module-page admin-page">
       <header className="page-heading module-heading">
-        <div><p className="eyebrow">管理员控制台</p><h1>成员管理</h1><p>添加团队成员、分配角色与 AI Token 额度，并执行重置密码或强制下线等安全运维操作。</p></div>
-        <div className="page-actions"><button className="button button-primary" type="button" onClick={() => setEditor('create')}><Plus size={16} />添加成员</button></div>
+        <div>
+          <p className="eyebrow">管理员控制台{session.organizationName ? ` · ${session.organizationName}` : ''}</p>
+          <h1>成员管理</h1>
+          <p>管理当前团队的成员账号、角色权限与 AI Token 额度，支持跨团队复用已有同事邮箱加入。</p>
+        </div>
+        <div className="page-actions">
+          <Link className="button button-secondary" to="/app/admin/team"><Buildings size={16} />切换 / 管理团队</Link>
+          <button className="button button-primary" type="button" onClick={() => setEditor('create')}><Plus size={16} />添加成员</button>
+        </div>
       </header>
 
       <section className="surface admin-summary-strip">
@@ -213,6 +221,7 @@ function MemberEditor({
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['admin-members'] })
       await queryClient.invalidateQueries({ queryKey: ['admin-team'] })
+      await queryClient.invalidateQueries({ queryKey: ['auth-workspaces'] })
       onClose()
     },
   })
@@ -263,7 +272,7 @@ function MemberEditor({
   return (
     <div className="admin-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="member-editor-title">
-        <header><span className="drawer-title-icon"><UserCircle size={20} /></span><div><h2 id="member-editor-title">{member ? `管理成员 · ${member.displayName}` : '添加成员'}</h2><p>{member ? '修改成员职责、配置 AI Token 额度或执行账号安全操作。' : '创建可直接登录的团队账号。'}</p></div><button className="icon-button" type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button></header>
+        <header><span className="drawer-title-icon"><UserCircle size={20} /></span><div><h2 id="member-editor-title">{member ? `管理成员 · ${member.displayName}` : '添加团队成员'}</h2><p>{member ? '修改成员职责、配置 AI Token 额度或执行账号安全操作。' : '输入新邮箱创建账号，或输入已有同事邮箱直接拉入当前团队。'}</p></div><button className="icon-button" type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button></header>
 
         <form onSubmit={submit}>
           <label><span>姓名</span><input required maxLength={120} disabled={!canManageAccount} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
@@ -272,7 +281,7 @@ function MemberEditor({
             <>
               <div className="admin-form-field"><span>角色</span><SelectField value={role} onChange={(value) => setRole(value as MemberRole)} ariaLabel="成员角色" options={roleOptions} /></div>
               {member ? <div className="admin-form-field"><span>账号状态</span><SelectField value={status} onChange={(value) => setStatus(value as MemberStatus)} ariaLabel="账号状态" options={statusOptions.filter((option) => option.value)} /></div> : (
-                <label><span>初始密码</span><input required type="password" minLength={10} maxLength={72} autoComplete="new-password" value={initialPassword} onChange={(event) => setInitialPassword(event.target.value)} placeholder="至少 10 位，包含大小写字母和数字" /><small>密码仅用于首次登录，服务端只保存 BCrypt 摘要。</small></label>
+                <label><span>初始密码</span><input required type="password" minLength={10} maxLength={72} autoComplete="new-password" value={initialPassword} onChange={(event) => setInitialPassword(event.target.value)} placeholder="至少 10 位，包含大小写字母和数字" /><small>仅新账号生效；若该邮箱已在其他团队注册，将直接加入当前团队并保留其原登录密码。</small></label>
               )}
             </>
           ) : (

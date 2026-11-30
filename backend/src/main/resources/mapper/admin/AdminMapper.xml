@@ -121,6 +121,29 @@
         SELECT count(*) FROM app_user WHERE lower(email) = lower(#{email})
     </select>
 
+    <select id="selectUserIdByEmail" resultType="java.util.UUID">
+        SELECT id FROM app_user WHERE lower(email) = lower(#{email}) LIMIT 1
+    </select>
+
+    <select id="countOrganizationMemberByUser" resultType="long">
+        SELECT count(*)
+        FROM organization_member
+        WHERE organization_id = #{organizationId}
+          AND user_id = #{userId}
+    </select>
+
+    <select id="countTeamSlug" resultType="long">
+        SELECT count(*) FROM organization WHERE lower(slug) = lower(#{slug})
+    </select>
+
+    <insert id="insertTeam">
+        INSERT INTO organization (
+            id, slug, name, timezone, locale, plan_code, status, settings, created_at, updated_at
+        ) VALUES (
+            #{organizationId}, #{slug}, #{name}, #{timezone}, #{locale}, #{planCode}, 'ACTIVE', '{}'::jsonb, #{now}, #{now}
+        )
+    </insert>
+
     <insert id="insertUser">
         INSERT INTO app_user (
             id, email, display_name, auth_provider, auth_subject, status, locale, created_at, updated_at
