@@ -286,6 +286,15 @@ describe('Admin Console Enhancements', () => {
     await waitFor(() => expect(switchWorkspace).toHaveBeenCalledWith('org-3'))
   })
 
+  it('多团队列表接口 404 时立即降级展示当前工作区而不卡在加载态', async () => {
+    vi.mocked(getMyWorkspaces).mockRejectedValueOnce(new Error('404 Not Found'))
+    wrap(<AdminTeamPage />)
+
+    expect(await screen.findByText(/当前仅展示本工作区/)).toBeInTheDocument()
+    expect(screen.getByText('演示销售团队')).toBeInTheDocument()
+    expect(screen.queryByText('正在读取团队列表…')).not.toBeInTheDocument()
+  })
+
   it('日志管理支持仅看失败快捷筛选和导出 CSV', async () => {
     const user = userEvent.setup()
     const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock')

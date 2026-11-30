@@ -897,3 +897,296 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==========================================================================
+   P0 Layout, Overflow & Responsive Density Fixes
+   ========================================================================== */
+
+/* P0-9: Compact sidebar density so all navigation groups (including Admin) fit 860-900px viewports */
+.workspace-switcher {
+  min-height: 46px;
+  margin: 10px 10px 6px;
+  padding: 6px 9px;
+}
+
+.sidebar-navigation {
+  padding: 2px 10px 10px;
+}
+
+.navigation-group + .navigation-group {
+  margin-top: 10px;
+}
+
+.navigation-label {
+  margin: 0 8px 3px;
+}
+
+.navigation-list {
+  gap: 1px;
+}
+
+.navigation-item {
+  min-height: 31px;
+  padding: 0 9px;
+  gap: 9px;
+  font-size: 13px;
+}
+
+.sidebar-footer {
+  min-height: 50px;
+  padding: 8px 12px;
+}
+
+/* P0-1: Graceful fallback banner when workspaces API is unavailable */
+.admin-workspace-fallback-note {
+  margin: 12px 18px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+}
+
+/* P0-2: Prevent Customers table horizontal overflow at 1440px by truncating long next-action sentences */
+.customers-table {
+  min-width: 780px;
+}
+
+.customers-table th,
+.customers-table td {
+  padding: 0 11px;
+}
+
+.customers-table .action-copy {
+  display: inline-block;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* P0-3: Forecast responsive layout & fluid KPI figures (prevent 1180px overflow & 938px clipping) */
+.forecast-summary > section > strong {
+  font-size: clamp(19px, 1.8vw, 26px);
+  white-space: nowrap;
+}
+
+.forecast-summary dd {
+  font-size: clamp(14.5px, 1.25vw, 17px);
+  white-space: nowrap;
+}
+
+.forecast-summary dl div {
+  min-width: 0;
+  padding: 15px 14px;
+}
+
+.forecast-summary dl small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.forecast-table {
+  min-width: 680px;
+}
+
+@media (max-width: 1240px) {
+  .forecast-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1120px) {
+  .forecast-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .forecast-summary > section {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .forecast-summary dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .forecast-summary dl div + div {
+    border-left: 0;
+  }
+
+  .forecast-summary dl div:nth-child(even) {
+    border-left: 1px solid var(--border);
+  }
+
+  .forecast-summary dl div:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* P0-4: Prevent Opportunities toolbar heading vertical collapse & tighten Kanban scroll */
+.module-toolbar {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.module-toolbar > div:first-child {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+
+.module-toolbar h2 {
+  white-space: nowrap;
+}
+
+.toolbar-controls {
+  flex-wrap: wrap;
+}
+
+.pipeline-board {
+  min-height: 320px;
+  scroll-snap-type: x proximity;
+}
+
+.pipeline-board.opportunity-live-board {
+  grid-auto-columns: minmax(216px, 248px);
+}
+
+.pipeline-column {
+  min-width: 216px;
+  scroll-snap-align: start;
+}
+
+/* P0-5: Fix MCP Assistant 901-1080px occluded left rail & bottom composer clipping */
+@media (min-width: 901px) and (max-width: 1080px) {
+  .mcp-page {
+    overflow: hidden;
+  }
+
+  .mcp-layout {
+    grid-template-columns: 204px minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .mcp-history-panel {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .mcp-empty-history {
+    display: grid;
+  }
+
+  .mcp-history-list {
+    max-height: none;
+  }
+
+  .mcp-chat-panel {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .app-shell:has(.mcp-page) {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .app-main:has(.mcp-page) {
+    overflow: visible;
+    padding-bottom: 24px;
+  }
+
+  .mcp-chat-panel {
+    min-height: 520px;
+    max-height: calc(100dvh - 108px);
+  }
+}
+
+/* P0-6: Prevent Analytics bar chart right-edge clipping & table overflow at medium widths */
+.chart-panel,
+.bar-chart {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bar-chart {
+  padding-inline: 14px;
+}
+
+.analytics-table-panel .workspace-table {
+  min-width: 620px;
+}
+
+.chart-bars {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(4px, 1vw, 20px);
+  padding: 0 6px;
+}
+
+.chart-bar-item {
+  min-width: 0;
+}
+
+.chart-bar-item small {
+  white-space: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* P0-7: Prevent Workflow (Agent Runs) split-pane horizontal overflow below 1160px */
+.runs-layout {
+  grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.22fr);
+}
+
+.execution-flow strong {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 1160px) {
+  .runs-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* P0-8: Flexible Audit Logs filter bar (single line at 1440px, clean wrap at narrow desktop, no stretched button or clipped select) */
+.audit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.audit-filters .audit-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  height: 36px;
+}
+
+.audit-filters .select-field {
+  flex: 0 1 144px;
+  min-width: 120px;
+}
+
+.audit-filters .audit-quick-filter {
+  flex: 0 0 auto;
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .audit-filters .audit-search,
+  .audit-filters .select-field,
+  .audit-filters .audit-quick-filter {
+    flex: 1 1 100%;
+  }
+}

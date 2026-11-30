@@ -59,6 +59,7 @@ export function AdminTeamPage() {
     queryFn: () => typeof authApi.getMyWorkspaces === 'function'
       ? authApi.getMyWorkspaces()
       : Promise.resolve([]),
+    retry: false,
   })
 
   const switchMutation = useMutation({
@@ -112,8 +113,13 @@ export function AdminTeamPage() {
           <span className="count-label">{workspaces.length || 1} 个团队</span>
         </div>
         {workspaceError ? <p className="admin-form-error admin-workspace-alert">{workspaceError}</p> : null}
-        {workspacesQuery.isPending ? <div className="audit-state">正在读取团队列表…</div> : null}
-        {!workspacesQuery.isPending && workspaces.length === 0 && query.data ? (
+        {workspacesQuery.isError ? (
+          <p className="admin-workspace-fallback-note" role="status">
+            当前仅展示本工作区（后端多团队接口尚未就绪，重启服务端后自动加载全部团队列表）。
+          </p>
+        ) : null}
+        {workspacesQuery.isPending && !workspacesQuery.isError ? <div className="audit-state">正在读取团队列表…</div> : null}
+        {(!workspacesQuery.isPending || workspacesQuery.isError) && workspaces.length === 0 && query.data ? (
           <div className="admin-workspace-grid">
             <article className="admin-workspace-tile is-current">
               <div className="admin-workspace-tile-top">

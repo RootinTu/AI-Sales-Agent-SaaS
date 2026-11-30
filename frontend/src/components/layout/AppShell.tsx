@@ -370,6 +370,7 @@ export function AppShell() {
       ? authApi.getMyWorkspaces()
       : Promise.resolve([]),
     enabled: !guestMode,
+    retry: false,
     staleTime: 60_000,
   })
   const switchWorkspaceMutation = useMutation({

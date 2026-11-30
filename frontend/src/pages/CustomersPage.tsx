@@ -194,7 +194,11 @@ export function CustomersPage() {
                       <td>{formatCurrency(customer.estimatedValue)}</td>
                       <td className="muted-cell">{formatRelativeTime(customer.lastInteractionAt)}</td>
                       <td>{customer.ownerName ?? '暂未分配'}</td>
-                      <td><span className="action-copy">{customer.nextAction ?? '尚未设置'}</span></td>
+                      <td>
+                        <span className="action-copy" title={customer.nextAction ?? '尚未设置'}>
+                          {customer.nextAction ?? '尚未设置'}
+                        </span>
+                      </td>
                       <td><button className="table-action-button" type="button" onClick={() => openEditor(customer)} aria-label={`${readOnly ? '查看' : '编辑'} ${customer.name}`}>{readOnly ? <Eye size={15} /> : <PencilSimple size={15} />}</button></td>
                     </tr>
                   ))}
