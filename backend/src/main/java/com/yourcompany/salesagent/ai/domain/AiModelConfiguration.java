@@ -48,6 +48,15 @@ public class AiModelConfiguration {
 	@TableField(value = "agent_available_models", updateStrategy = FieldStrategy.ALWAYS)
 	private String agentAvailableModels;
 
+	@TableField(value = "encrypted_agent_access_key", updateStrategy = FieldStrategy.ALWAYS)
+	private String encryptedAgentAccessKey;
+
+	@TableField(value = "encrypted_agent_secret_key", updateStrategy = FieldStrategy.ALWAYS)
+	private String encryptedAgentSecretKey;
+
+	@TableField(value = "agent_models_synced_at", updateStrategy = FieldStrategy.ALWAYS)
+	private Instant agentModelsSyncedAt;
+
 	@TableField(value = "agent_afp_baseline_5h", updateStrategy = FieldStrategy.ALWAYS)
 	private BigDecimal agentAfpBaseline5h;
 
@@ -168,11 +177,34 @@ public class AiModelConfiguration {
 		this.agentBaseUrl = null;
 		this.encryptedAgentApiKey = null;
 		this.agentAvailableModels = null;
+		this.encryptedAgentAccessKey = null;
+		this.encryptedAgentSecretKey = null;
+		this.agentModelsSyncedAt = null;
 		this.agentAfpBaseline5h = null;
 		this.agentAfpBaseline7d = null;
 		this.agentAfpBaseline30d = null;
 		this.agentAfpCalibratedAt = null;
 		this.updatedAt = now;
+	}
+
+	public void updateAgentControlPlaneCredentials(
+			String encryptedAgentAccessKey,
+			String encryptedAgentSecretKey,
+			Instant now) {
+		this.encryptedAgentAccessKey = encryptedAgentAccessKey;
+		this.encryptedAgentSecretKey = encryptedAgentSecretKey;
+		this.updatedAt = now;
+	}
+
+	public void updateAgentSyncedModels(String agentAvailableModels, Instant syncedAt, Instant now) {
+		this.agentAvailableModels = agentAvailableModels;
+		this.agentModelsSyncedAt = syncedAt;
+		this.updatedAt = now;
+	}
+
+	public boolean hasAgentControlPlaneCredentials() {
+		return StringUtils.hasText(encryptedAgentAccessKey)
+				&& StringUtils.hasText(encryptedAgentSecretKey);
 	}
 
 	public void updateAgentAfpCalibration(
@@ -205,6 +237,9 @@ public class AiModelConfiguration {
 	public String getAgentBaseUrl() { return agentBaseUrl; }
 	public String getEncryptedAgentApiKey() { return encryptedAgentApiKey; }
 	public String getAgentAvailableModels() { return agentAvailableModels; }
+	public String getEncryptedAgentAccessKey() { return encryptedAgentAccessKey; }
+	public String getEncryptedAgentSecretKey() { return encryptedAgentSecretKey; }
+	public Instant getAgentModelsSyncedAt() { return agentModelsSyncedAt; }
 	public BigDecimal getAgentAfpBaseline5h() { return agentAfpBaseline5h; }
 	public BigDecimal getAgentAfpBaseline7d() { return agentAfpBaseline7d; }
 	public BigDecimal getAgentAfpBaseline30d() { return agentAfpBaseline30d; }

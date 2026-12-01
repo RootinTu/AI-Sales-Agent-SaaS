@@ -373,4 +373,101 @@ class AiModelServiceTests {
 		assertThat(calibrated.usage().agent().last30DaysAfp()).isEqualTo(97.5);
 		assertThat(calibrated.usage().agent().totalEstimatedAfp()).isEqualTo(97.5);
 	}
+
+	@Test
+	void syncsVolcengineAgentPlanModelsUsingEncryptedAkSk() {
+		var mapper = mock(AiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var syncClient = mock(com.yourcompany.salesagent.ai.infrastructure.AgentModelCatalogSyncClient.class);
+		var existing = AiModelConfiguration.create(
+				organizationId,
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"enc-qwen",
+				clock.instant());
+		when(mapper.selectById(organizationId)).thenReturn(existing);
+		when(cipher.encrypt(organizationId, "ark-plan-key")).thenReturn("enc-ark-key");
+		when(cipher.encrypt(organizationId, "AKLT-demo")).thenReturn("enc-ak");
+		when(cipher.encrypt(organizationId, "SK-demo")).thenReturn("enc-sk");
+		when(cipher.decrypt(organizationId, "enc-qwen")).thenReturn("sk-qwen");
+		when(cipher.decrypt(organizationId, "enc-ark-key")).thenReturn("ark-plan-key");
+		when(cipher.decrypt(organizationId, "enc-ak")).thenReturn("AKLT-demo");
+		when(cipher.decrypt(organizationId, "enc-sk")).thenReturn("SK-demo");
+		when(syncClient.fetchVolcengineAgentPlanModels(
+				"https://ark.cn-beijing.volces.com/api/plan/v3", "AKLT-demo", "SK-demo"))
+				.thenReturn(List.of("doubao-seed-2.1-pro", "deepseek-v4.1-flash-economy", "glm-5.4"));
+
+		var service = new AiModelService(
+				mock(AiOrchestrationClient.class),
+				mapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock,
+				syncClient);
+
+		var saved = service.update(organizationId, new AiModelUpdateRequest(
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				null,
+				true,
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"ark-plan-key",
+				null,
+				"AKLT-demo",
+				"SK-demo"));
+
+		assertThat(saved.agent().controlPlaneCredentialsConfigured()).isTrue();
+
+		var synced = service.syncAgentModels(organizationId, null);
+		assertThat(synced.source()).isEqualTo("VOLCENGINE_OPENAPI");
+		assertThat(synced.syncedCount()).isEqualTo(3);
+		assertThat(synced.models()).containsExactly("doubao-seed-2.1-pro", "deepseek-v4.1-flash-economy", "glm-5.4");
+		assertThat(synced.syncedAt()).isEqualTo(clock.instant());
+		assertThat(synced.status().agent().modelsSyncedAt()).isEqualTo(clock.instant());
+	}
+
+	@Test
+	void rejectsVolcengineSyncWhenControlPlaneCredentialsMissing() {
+		var mapper = mock(AiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var syncClient = mock(com.yourcompany.salesagent.ai.infrastructure.AgentModelCatalogSyncClient.class);
+		var existing = AiModelConfiguration.create(
+				organizationId,
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"enc-qwen",
+				clock.instant());
+		existing.updateAgentConfiguration(
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"enc-ark-key",
+				null,
+				clock.instant());
+		when(mapper.selectById(organizationId)).thenReturn(existing);
+
+		var service = new AiModelService(
+				mock(AiOrchestrationClient.class),
+				mapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock,
+				syncClient);
+
+		assertThatThrownBy(() -> service.syncAgentModels(organizationId, null))
+				.isInstanceOf(AiModelConfigurationException.class)
+				.hasMessageContaining("AccessKey ID");
+	}
 }

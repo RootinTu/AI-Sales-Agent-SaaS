@@ -22,7 +22,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { getAgentRuns, getAgentRunSteps, type AgentRunPage } from '../api/agent-runs-api'
-import { calibrateAgentAfp, getAiModelStatus, type AiModelStatus } from '../api/ai-settings-api'
+import { calibrateAgentAfp, getAiModelStatus, syncAgentModels, type AiModelStatus } from '../api/ai-settings-api'
 import * as mcpChatApi from '../api/mcp-chat-api'
 import { isDesktopClient, type AssistantCapabilities, type AssistantStorageMode } from '../api/mcp-chat-api'
 import { useAuth, useIsGuest } from '../auth/use-auth'
@@ -799,6 +799,16 @@ function AgentUsageDashboard({
       setCalibrating(false)
     },
   })
+  const modelSyncMutation = useMutation({
+    mutationFn: syncAgentModels,
+    onSuccess: (result) => {
+      queryClient.setQueryData(['ai-model-status'], result.status)
+    },
+  })
+  const canAutoSyncModels = Boolean(
+    status?.agent?.ready
+    && (!isArk || status?.agent?.controlPlaneCredentialsConfigured),
+  )
 
   function openCalibration() {
     setCal5h(fiveHourAfp > 0 ? String(fiveHourAfp) : '')
@@ -1007,10 +1017,38 @@ function AgentUsageDashboard({
           <section className="surface agent-usage-card">
             <div className="agent-usage-card-head">
               <div>
-                <small>点击可一键切换当前对话模型</small>
+                <small>
+                  点击可一键切换当前对话模型
+                  {status?.agent?.modelsSyncedAt ? ` · 上次同步 ${formatTime(status.agent.modelsSyncedAt)}` : ''}
+                </small>
                 <h2>可用模型分级与抵扣系数</h2>
               </div>
+              {status?.agent?.ready ? (
+                canAutoSyncModels ? (
+                  <button
+                    type="button"
+                    className="compact-button"
+                    disabled={modelSyncMutation.isPending}
+                    onClick={() => modelSyncMutation.mutate()}
+                  >
+                    {modelSyncMutation.isPending ? '正在同步…' : '同步模型列表'}
+                  </button>
+                ) : (
+                  <Link to="/app/settings#model" className="compact-button">
+                    配置 AK/SK 自动同步
+                  </Link>
+                )
+              ) : null}
             </div>
+            {modelSyncMutation.isSuccess ? (
+              <p className="agent-afp-calibration-note" role="status">
+                已从{isArk ? '火山方舟控制面' : '上游接口'}同步 {modelSyncMutation.data.syncedCount} 个可用模型。
+              </p>
+            ) : modelSyncMutation.isError ? (
+              <p className="agent-afp-calibration-error" role="alert">
+                {modelSyncMutation.error.message}
+              </p>
+            ) : null}
             {groupedModels.length === 0 ? (
               <div className="approval-empty">
                 <Sparkle size={22} />

@@ -202,4 +202,118 @@ describe('SettingsPage', () => {
     await user.click(modelForm.getByRole('button', { name: '测试 Agent 连接' }))
     expect(await modelForm.findByText(/Agent 连接成功 · doubao-seed-2\.1-pro · 412 ms/)).toBeInTheDocument()
   }, 15000)
+
+  it('配置火山引擎 AK/SK 后可一键从控制面自动同步模型列表', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = fetchRequestUrl(input)
+      const method = fetchRequestMethod(input, init)
+      if (url.endsWith('/api/v1/ai/model') && method === 'PUT') {
+        return new Response(JSON.stringify({
+          provider: 'QWEN',
+          model: 'qwen4-max',
+          embeddingModel: 'qwen3.7-text-embedding-flash',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          apiKeyConfigured: true,
+          ready: true,
+          status: 'READY',
+          agent: {
+            enabled: true,
+            provider: 'VOLCENGINE_ARK',
+            model: 'doubao-seed-2.1-pro',
+            baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+            apiKeyConfigured: true,
+            ready: true,
+            status: 'READY',
+            availableModels: ['doubao-seed-2.1-pro'],
+            controlPlaneCredentialsConfigured: true,
+            modelsSyncedAt: null,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/ai/model/agent/sync-models') && method === 'POST') {
+        return new Response(JSON.stringify({
+          provider: 'VOLCENGINE_ARK',
+          source: 'VOLCENGINE_OPENAPI',
+          syncedCount: 2,
+          models: ['doubao-seed-2.1-pro', 'glm-5.4'],
+          syncedAt: '2026-12-01T06:00:00Z',
+          status: {
+            provider: 'QWEN',
+            model: 'qwen4-max',
+            embeddingModel: 'qwen3.7-text-embedding-flash',
+            baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+            apiKeyConfigured: true,
+            ready: true,
+            status: 'READY',
+            agent: {
+              enabled: true,
+              provider: 'VOLCENGINE_ARK',
+              model: 'doubao-seed-2.1-pro',
+              baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+              apiKeyConfigured: true,
+              ready: true,
+              status: 'READY',
+              availableModels: ['doubao-seed-2.1-pro', 'glm-5.4'],
+              controlPlaneCredentialsConfigured: true,
+              modelsSyncedAt: '2026-12-01T06:00:00Z',
+            },
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/ai/model')) {
+        return new Response(JSON.stringify({
+          provider: 'QWEN',
+          model: 'qwen4-max',
+          embeddingModel: 'qwen3.7-text-embedding-flash',
+          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          apiKeyConfigured: true,
+          ready: true,
+          status: 'READY',
+          agent: {
+            enabled: true,
+            provider: 'VOLCENGINE_ARK',
+            model: 'doubao-seed-2.1-pro',
+            baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+            apiKeyConfigured: true,
+            ready: true,
+            status: 'READY',
+            availableModels: ['doubao-seed-2.1-pro'],
+            controlPlaneCredentialsConfigured: false,
+            modelsSyncedAt: null,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/email/settings')) {
+        return new Response(JSON.stringify({ host: null, port: null, username: null, fromAddress: null, smtpAuth: true, starttlsEnabled: true, starttlsRequired: false, passwordConfigured: false, ready: false, status: 'MISSING_CONFIGURATION' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ service: 'sales-agent', status: 'UP', timestamp: '2026-08-25T08:00:00Z' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const user = userEvent.setup()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SettingsPage />
+      </QueryClientProvider>,
+    )
+
+    const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')!
+    const modelForm = within(modelSection)
+
+    await user.type(await modelForm.findByLabelText('火山引擎 AccessKey ID'), 'AKLT-test')
+    await user.type(modelForm.getByLabelText('火山引擎 SecretAccessKey'), 'SK-test')
+    await user.click(modelForm.getByRole('button', { name: '保存配置' }))
+
+    expect(await modelForm.findByText('配置已加密保存。')).toBeInTheDocument()
+    const syncButton = modelForm.getByRole('button', { name: '同步模型列表' })
+    expect(syncButton).toBeEnabled()
+    await user.click(syncButton)
+
+    expect(await modelForm.findByText('已自动同步 2 个可用模型')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([input, init]) => (
+      fetchRequestUrl(input).endsWith('/api/v1/ai/model/agent/sync-models')
+      && fetchRequestMethod(input, init) === 'POST'
+    ))).toBe(true)
+  }, 15000)
 })

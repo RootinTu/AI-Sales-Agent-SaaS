@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getAgentRuns, getAgentRunSteps } from '../api/agent-runs-api'
-import { calibrateAgentAfp, getAiModelStatus } from '../api/ai-settings-api'
+import { calibrateAgentAfp, getAiModelStatus, syncAgentModels } from '../api/ai-settings-api'
 import { getMcpCapabilities, getMcpConversations, getMcpMessages, isDesktopClient, streamMcpChatMessage } from '../api/mcp-chat-api'
 import { AgentWorkspacePage } from './AgentWorkspacePage'
 
@@ -25,6 +25,7 @@ vi.mock('../api/mcp-chat-api', () => ({
 vi.mock('../api/ai-settings-api', () => ({
   getAiModelStatus: vi.fn(),
   calibrateAgentAfp: vi.fn(),
+  syncAgentModels: vi.fn(),
 }))
 
 vi.mock('../api/agent-runs-api', () => ({
@@ -409,5 +410,76 @@ describe('AgentWorkspacePage', () => {
     // 本地会话应立即出现在左侧会话列表中，并带删除按钮
     expect(await screen.findByRole('button', { name: /^帮我梳理本地草稿/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '删除会话 帮我梳理本地草稿' })).toBeInTheDocument()
+  })
+
+  it('模型与额度页支持一键从火山方舟控制面同步可用模型列表', async () => {
+    vi.mocked(isDesktopClient).mockReturnValue(true)
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'ENTERPRISE',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'AGENT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['多步规划与工具链编排'],
+    })
+    vi.mocked(getAiModelStatus).mockResolvedValue({
+      provider: 'QWEN',
+      model: 'qwen4-max',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      apiKeyConfigured: true,
+      ready: true,
+      status: 'READY',
+      agent: {
+        enabled: true,
+        provider: 'VOLCENGINE_ARK',
+        model: 'doubao-seed-2.1-pro',
+        baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+        apiKeyConfigured: true,
+        ready: true,
+        status: 'READY',
+        availableModels: ['doubao-seed-2.1-pro'],
+        controlPlaneCredentialsConfigured: true,
+        modelsSyncedAt: null,
+      },
+    })
+    vi.mocked(syncAgentModels).mockResolvedValue({
+      provider: 'VOLCENGINE_ARK',
+      source: 'VOLCENGINE_OPENAPI',
+      syncedCount: 2,
+      models: ['doubao-seed-2.1-pro', 'glm-5.4'],
+      syncedAt: '2026-12-01T06:00:00Z',
+      status: {
+        provider: 'QWEN',
+        model: 'qwen4-max',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiKeyConfigured: true,
+        ready: true,
+        status: 'READY',
+        agent: {
+          enabled: true,
+          provider: 'VOLCENGINE_ARK',
+          model: 'doubao-seed-2.1-pro',
+          baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+          apiKeyConfigured: true,
+          ready: true,
+          status: 'READY',
+          availableModels: ['doubao-seed-2.1-pro', 'glm-5.4'],
+          controlPlaneCredentialsConfigured: true,
+          modelsSyncedAt: '2026-12-01T06:00:00Z',
+        },
+      },
+    })
+
+    const user = userEvent.setup()
+    mountAgentWorkspace()
+
+    await user.click(await screen.findByRole('button', { name: '通道与用量' }))
+    await user.click(await screen.findByRole('button', { name: '同步模型列表' }))
+
+    expect(syncAgentModels).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('已从火山方舟控制面同步 2 个可用模型。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /glm-5\.4/ })).toBeInTheDocument()
   })
 })

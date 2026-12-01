@@ -1,17 +1,21 @@
 import { CheckCircle, Database, EnvelopeSimple, WarningCircle } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
-import { getAiModelStatus, saveAiModelConfiguration, testAgentModelConnection, testAiModelConnection, type AiModelProvider, type AiModelStatus } from '../api/ai-settings-api'
+import {
+  getAiModelStatus,
+  saveAiModelConfiguration,
+  syncAgentModels,
+  testAgentModelConnection,
+  testAiModelConnection,
+  type AiModelProvider,
+  type AiModelStatus,
+} from '../api/ai-settings-api'
 import { getEmailSettingsStatus, saveEmailSettings, testEmailSettingsConnection, type EmailSettingsStatus } from '../api/email-settings-api'
 import { getSystemHealth } from '../api/system-api'
 import { SelectField } from '../components/forms/SelectField'
 import { useIsGuest } from '../auth/use-auth'
 import { MailAccountSettings } from '../components/mail/MailAccountSettings'
-import {
-  DEFAULT_AGENT_MODEL,
-  formatAfpValue,
-  VOLCENGINE_AGENT_PRESET_MODELS,
-} from '../components/assistant/agent-model-catalog'
+import { formatAfpValue } from '../components/assistant/agent-model-catalog'
 
 interface AiModelSettingsFormProps {
   status?: AiModelStatus
@@ -36,21 +40,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   OPENAI_COMPATIBLE: 'OpenAI 兼容',
 }
 
-function formatModelList(models?: string[]) {
-  return models && models.length > 0 ? models.join(', ') : ''
-}
-
-function parseModelList(raw: string) {
-  return Array.from(
-    new Set(
-      raw
-        .split(/[,;\n\r]+/)
-        .map((item) => item.trim())
-        .filter(Boolean),
-    ),
-  )
-}
-
 function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
   const queryClient = useQueryClient()
   const [provider, setProvider] = useState<AiModelProvider>(status?.provider ?? 'QWEN')
@@ -65,12 +54,17 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
   const [agentModel, setAgentModel] = useState(status?.agent?.model ?? '')
   const [agentBaseUrl, setAgentBaseUrl] = useState(status?.agent?.baseUrl ?? PROVIDER_DEFAULT_BASE_URLS.VOLCENGINE_ARK)
   const [agentApiKey, setAgentApiKey] = useState('')
-  const [agentAvailableModelsInput, setAgentAvailableModelsInput] = useState(
-    formatModelList(status?.agent?.availableModels),
-  )
+  const [agentAccessKey, setAgentAccessKey] = useState('')
+  const [agentSecretKey, setAgentSecretKey] = useState('')
 
   const modelTest = useMutation({ mutationFn: testAiModelConnection })
   const agentTest = useMutation({ mutationFn: testAgentModelConnection })
+  const agentModelSync = useMutation({
+    mutationFn: syncAgentModels,
+    onSuccess: (result) => {
+      queryClient.setQueryData(['ai-model-status'], result.status)
+    },
+  })
   const modelSave = useMutation({
     mutationFn: saveAiModelConfiguration,
     onSuccess: (savedStatus) => {
@@ -80,13 +74,13 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
       if (savedStatus.agent?.provider) setAgentProvider(savedStatus.agent.provider)
       if (savedStatus.agent?.model !== undefined) setAgentModel(savedStatus.agent.model)
       if (savedStatus.agent?.baseUrl) setAgentBaseUrl(savedStatus.agent.baseUrl)
-      if (savedStatus.agent?.availableModels) {
-        setAgentAvailableModelsInput(formatModelList(savedStatus.agent.availableModels))
-      }
       setApiKey('')
       setAgentApiKey('')
+      setAgentAccessKey('')
+      setAgentSecretKey('')
       modelTest.reset()
       agentTest.reset()
+      agentModelSync.reset()
     },
   })
 
@@ -122,9 +116,9 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
       payload.agentProvider = agentProvider
       payload.agentModel = agentModel.trim()
       payload.agentBaseUrl = agentBaseUrl.trim()
-      const parsedModels = parseModelList(agentAvailableModelsInput)
-      if (parsedModels.length > 0) payload.agentAvailableModels = parsedModels
       if (agentApiKey.trim()) payload.agentApiKey = agentApiKey.trim()
+      if (agentAccessKey.trim()) payload.agentAccessKey = agentAccessKey.trim()
+      if (agentSecretKey.trim()) payload.agentSecretKey = agentSecretKey.trim()
     } else if (initialAgentEnabled) {
       payload.agentEnabled = false
     }
@@ -164,44 +158,71 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
             <label><span>Agent 模型名称</span><input aria-label="Agent 模型名称" type="text" required maxLength={120} value={agentModel} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentModel(event.target.value)} placeholder="推荐默认：doubao-seed-2.1-pro（进阶 2.5x）" /><small>推荐主模型 doubao-seed-2.1-pro（2.5x），极速档可选 doubao-seed-2.0-mini（0.25x），标准档可选 doubao-seed-2.1-lite（0.5x）。</small></label>
             <label><span>Agent API Key</span><input aria-label="Agent API Key" type="password" maxLength={500} autoComplete="new-password" value={agentApiKey} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentApiKey(event.target.value)} placeholder={status?.agent?.apiKeyConfigured ? '已加密保存，留空表示不修改' : '请输入 Agent Plan 专属 API Key'} /><small>{status?.agent?.apiKeyConfigured ? '密钥已加密保存，留空不覆盖。' : '数据库仅保存 AES-GCM 密文，与默认通道密钥隔离。'}</small></label>
             <label><span>Agent API 地址</span><input aria-label="Agent API 地址" type="url" required maxLength={500} value={agentBaseUrl} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentBaseUrl(event.target.value)} placeholder="https://ark.cn-beijing.volces.com/api/plan/v3" /><small>仅接受 HTTPS 地址；火山方舟 Agent Plan 勿填按量端点 /api/v3。</small></label>
-            <label className="field-span-2">
-              <span className="settings-label-row">
-                <span>可选切换模型列表（用于 Agent 对话框左下角一键选模型）</span>
-                {agentProvider === 'VOLCENGINE_ARK' ? (
-                  <button
-                    type="button"
-                    className="compact-button"
+            {agentProvider === 'VOLCENGINE_ARK' ? (
+              <>
+                <label>
+                  <span>火山引擎 AccessKey ID（AK）</span>
+                  <input
+                    aria-label="火山引擎 AccessKey ID"
+                    type="password"
+                    maxLength={500}
+                    autoComplete="new-password"
+                    value={agentAccessKey}
                     disabled={isGuest || modelSave.isPending}
-                    onClick={() => {
-                      setAgentAvailableModelsInput(VOLCENGINE_AGENT_PRESET_MODELS.join(', '))
-                      if (!agentModel.trim()) setAgentModel(DEFAULT_AGENT_MODEL)
-                    }}
-                  >
-                    填入全部 13 个方舟分级模型
-                  </button>
-                ) : null}
-              </span>
-              <input
-                aria-label="Agent 可选模型列表"
-                type="text"
-                maxLength={1000}
-                value={agentAvailableModelsInput}
-                disabled={isGuest || modelSave.isPending}
-                onChange={(event) => setAgentAvailableModelsInput(event.target.value)}
-                placeholder="多个模型用英文逗号分隔，例如：doubao-seed-2.0-mini, doubao-seed-2.1-lite, doubao-seed-2.1-pro, deepseek-v4-pro"
-              />
-              <small>默认包含方舟极速（0.25x）、标准（0.5x）、进阶（2x~8x）共 13 个在售语言模型，默认主模型为 doubao-seed-2.1-pro（2.5x）；对话界面将按分级分组展示。</small>
-            </label>
+                    onChange={(event) => setAgentAccessKey(event.target.value)}
+                    placeholder={status?.agent?.controlPlaneCredentialsConfigured ? '已加密保存，留空表示不修改' : '用于控制面自动拉取方舟模型列表'}
+                  />
+                  <small>火山引擎控制台「访问控制 → API 密钥」获取，需具备方舟只读权限（ArkReadOnlyAccess）。</small>
+                </label>
+                <label>
+                  <span>火山引擎 SecretAccessKey（SK）</span>
+                  <input
+                    aria-label="火山引擎 SecretAccessKey"
+                    type="password"
+                    maxLength={500}
+                    autoComplete="new-password"
+                    value={agentSecretKey}
+                    disabled={isGuest || modelSave.isPending}
+                    onChange={(event) => setAgentSecretKey(event.target.value)}
+                    placeholder={status?.agent?.controlPlaneCredentialsConfigured ? '已加密保存，留空表示不修改' : '请输入火山引擎 SecretAccessKey'}
+                  />
+                  <small>仅用于 Signature V4 签名调用 ListArkAgentPlanModel，数据库只保存 AES-GCM 密文。</small>
+                </label>
+              </>
+            ) : null}
             <div className="settings-subpanel-actions field-span-2">
-              <span className={`model-test-result${agentTest.isError ? ' is-error' : ''}`} role="status">
-                {agentTest.isSuccess
-                  ? `Agent 连接成功 · ${agentTest.data.model} · ${agentTest.data.latencyMs} ms`
-                  : agentTest.isError
-                    ? agentTest.error.message
-                    : status?.agent?.ready
-                      ? `当前独立通道已就绪：${PROVIDER_LABELS[status.agent.provider] ?? status.agent.provider} / ${status.agent.model}`
-                      : '保存配置后可点击右侧测试自主 Agent 专用通道。'}
+              <span className={`model-test-result${agentTest.isError || agentModelSync.isError ? ' is-error' : ''}`} role="status">
+                {agentModelSync.isSuccess
+                  ? `已自动同步 ${agentModelSync.data.syncedCount} 个可用模型`
+                  : agentModelSync.isError
+                    ? agentModelSync.error.message
+                    : agentTest.isSuccess
+                      ? `Agent 连接成功 · ${agentTest.data.model} · ${agentTest.data.latencyMs} ms`
+                      : agentTest.isError
+                        ? agentTest.error.message
+                        : status?.agent?.ready
+                          ? `当前独立通道已就绪：${PROVIDER_LABELS[status.agent.provider] ?? status.agent.provider} / ${status.agent.model}${status.agent.availableModels?.length ? `（已加载 ${status.agent.availableModels.length} 个模型）` : ''}`
+                          : '保存配置后可点击右侧同步模型列表或测试自主 Agent 专用通道。'}
               </span>
+              <button
+                className="button button-secondary"
+                type="button"
+                disabled={
+                  isGuest
+                  || !status?.agent?.ready
+                  || (status?.agent?.provider === 'VOLCENGINE_ARK' && !status?.agent?.controlPlaneCredentialsConfigured)
+                  || agentModelSync.isPending
+                  || modelSave.isPending
+                }
+                title={
+                  status?.agent?.provider === 'VOLCENGINE_ARK' && !status?.agent?.controlPlaneCredentialsConfigured
+                    ? '请先填写并保存火山引擎 AK/SK'
+                    : undefined
+                }
+                onClick={() => agentModelSync.mutate()}
+              >
+                {agentModelSync.isPending ? '正在同步模型…' : '同步模型列表'}
+              </button>
               <button className="button button-secondary" type="button" disabled={isGuest || !status?.agent?.ready || agentTest.isPending || modelSave.isPending} onClick={() => agentTest.mutate()}>
                 {agentTest.isPending ? '正在测试 Agent…' : '测试 Agent 连接'}
               </button>

@@ -60,6 +60,14 @@ public class AiModelController {
 		return modelService.testAgentConnection(organizationId(authentication));
 	}
 
+	@PostMapping("/agent/sync-models")
+	public AiAgentModelSyncResponse syncAgentModels(Authentication authentication) {
+		UUID memberId = authentication != null && authentication.getPrincipal() instanceof AuthPrincipal principal
+				? principal.memberId()
+				: null;
+		return modelService.syncAgentModels(organizationId(authentication), memberId);
+	}
+
 	@PutMapping("/agent/afp-calibration")
 	public AiModelStatusResponse calibrateAgentAfp(
 			Authentication authentication,

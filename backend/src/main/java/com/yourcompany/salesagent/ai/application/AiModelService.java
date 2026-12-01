@@ -12,20 +12,24 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import com.yourcompany.salesagent.ai.api.AiAgentAfpCalibrationRequest;
 import com.yourcompany.salesagent.ai.api.AiAgentModelStatusResponse;
+import com.yourcompany.salesagent.ai.api.AiAgentModelSyncResponse;
 import com.yourcompany.salesagent.ai.api.AiModelStatusResponse;
 import com.yourcompany.salesagent.ai.api.AiModelTestResponse;
 import com.yourcompany.salesagent.ai.api.AiModelUpdateRequest;
 import com.yourcompany.salesagent.ai.api.AiModelUsageResponse;
 import com.yourcompany.salesagent.ai.domain.AiModelConfiguration;
+import com.yourcompany.salesagent.ai.infrastructure.AgentModelCatalogSyncClient;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelConfigurationMapper;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelDefaultsProperties;
 import com.yourcompany.salesagent.ai.infrastructure.AiOrchestrationClient;
+import com.yourcompany.salesagent.ai.infrastructure.HttpAgentModelCatalogSyncClient;
 import com.yourcompany.salesagent.ai.infrastructure.ModelCallMapper;
 import com.yourcompany.salesagent.ai.infrastructure.ModelUsageSummaryRow;
 import com.yourcompany.salesagent.shared.security.SecretCipher;
@@ -94,6 +98,7 @@ public class AiModelService {
 	private final SecretCipher secretCipher;
 	private final AiModelDefaultsProperties properties;
 	private final Clock clock;
+	private final AgentModelCatalogSyncClient catalogSyncClient;
 
 	public AiModelService(
 			AiOrchestrationClient modelClient,
@@ -102,12 +107,26 @@ public class AiModelService {
 			SecretCipher secretCipher,
 			AiModelDefaultsProperties properties,
 			Clock clock) {
+		this(modelClient, configurationMapper, modelCallMapper, secretCipher, properties, clock,
+				new HttpAgentModelCatalogSyncClient(clock));
+	}
+
+	@Autowired
+	public AiModelService(
+			AiOrchestrationClient modelClient,
+			AiModelConfigurationMapper configurationMapper,
+			ModelCallMapper modelCallMapper,
+			SecretCipher secretCipher,
+			AiModelDefaultsProperties properties,
+			Clock clock,
+			AgentModelCatalogSyncClient catalogSyncClient) {
 		this.modelClient = modelClient;
 		this.configurationMapper = configurationMapper;
 		this.modelCallMapper = modelCallMapper;
 		this.secretCipher = secretCipher;
 		this.properties = properties;
 		this.clock = clock;
+		this.catalogSyncClient = catalogSyncClient;
 	}
 
 	@Transactional(readOnly = true)
@@ -239,6 +258,20 @@ public class AiModelService {
 					encryptedAgentKey,
 					serializedAvailableModels,
 					now);
+			var hasNewAk = StringUtils.hasText(request.agentAccessKey());
+			var hasNewSk = StringUtils.hasText(request.agentSecretKey());
+			if (hasNewAk || hasNewSk) {
+				var encryptedAk = hasNewAk
+						? secretCipher.encrypt(organizationId, request.agentAccessKey().strip())
+						: configuration.getEncryptedAgentAccessKey();
+				var encryptedSk = hasNewSk
+						? secretCipher.encrypt(organizationId, request.agentSecretKey().strip())
+						: configuration.getEncryptedAgentSecretKey();
+				if (!StringUtils.hasText(encryptedAk) || !StringUtils.hasText(encryptedSk)) {
+					throw new AiModelConfigurationException("配置火山引擎控制面凭证时，请同时填写 AccessKey ID 和 SecretAccessKey");
+				}
+				configuration.updateAgentControlPlaneCredentials(encryptedAk, encryptedSk, now);
+			}
 		}
 		else if (Boolean.FALSE.equals(request.agentEnabled())) {
 			configuration.clearAgentConfiguration(now);
@@ -266,6 +299,64 @@ public class AiModelService {
 			throw new AiModelNotConfiguredException("尚未配置自主 Agent 专用模型，请先开启并保存配置。");
 		}
 		return executeConnectionTest(decryptAgentConfiguration(organizationId, stored));
+	}
+
+	/**
+	 * 从上游自动同步自主 Agent 可用模型列表：
+	 * - 火山引擎方舟 Agent Plan：通过控制面 OpenAPI（ListArkAgentPlanModel + Signature V4）拉取套餐最新可用模型；
+	 * - 其他 OpenAI 兼容 / 百炼渠道：通过数据面 GET /models 拉取可用模型。
+	 */
+	@Transactional
+	public AiAgentModelSyncResponse syncAgentModels(UUID organizationId, UUID memberId) {
+		var configuration = configurationMapper.selectById(organizationId);
+		if (configuration == null || !configuration.hasCustomAgentConfiguration()) {
+			throw new AiModelNotConfiguredException("尚未启用自主 Agent 专用通道，请先在「设置 → AI 模型」开启并保存配置。");
+		}
+		var provider = StringUtils.hasText(configuration.getAgentProvider())
+				? configuration.getAgentProvider().strip()
+				: DEFAULT_AGENT_PROVIDER;
+		List<String> fetchedModels;
+		String source;
+		if (DEFAULT_AGENT_PROVIDER.equals(provider)) {
+			if (!configuration.hasAgentControlPlaneCredentials()) {
+				throw new AiModelConfigurationException(
+						"请先在「设置 → AI 模型」中填写并保存火山引擎 AccessKey ID（AK）和 SecretAccessKey（SK），再自动同步方舟模型列表。");
+			}
+			String accessKey;
+			String secretKey;
+			try {
+				accessKey = secretCipher.decrypt(organizationId, configuration.getEncryptedAgentAccessKey());
+				secretKey = secretCipher.decrypt(organizationId, configuration.getEncryptedAgentSecretKey());
+			}
+			catch (SecretEncryptionException exception) {
+				throw new AiModelConfigurationException("服务器加密主密钥不可用，无法解密已保存的火山引擎 AK/SK。", exception);
+			}
+			fetchedModels = catalogSyncClient.fetchVolcengineAgentPlanModels(
+					configuration.getAgentBaseUrl(),
+					accessKey,
+					secretKey);
+			source = "VOLCENGINE_OPENAPI";
+		}
+		else {
+			var runtime = decryptAgentConfiguration(organizationId, configuration);
+			fetchedModels = catalogSyncClient.fetchOpenAiCompatibleModels(runtime.baseUrl(), runtime.apiKey());
+			source = "OPENAI_MODELS_API";
+		}
+		if (fetchedModels == null || fetchedModels.isEmpty()) {
+			throw new AiModelConnectionException("上游未返回可用模型，请确认当前账号已开通对应套餐或拥有模型查看权限。");
+		}
+		var now = clock.instant();
+		var serialized = serializeAvailableModels(configuration.getAgentModelName(), fetchedModels);
+		configuration.updateAgentSyncedModels(serialized, now, now);
+		configurationMapper.updateById(configuration);
+		var resolvedModels = resolveAvailableAgentModels(configuration);
+		return new AiAgentModelSyncResponse(
+				provider,
+				source,
+				resolvedModels.size(),
+				resolvedModels,
+				now,
+				status(organizationId, memberId));
 	}
 
 	private AiModelTestResponse executeConnectionTest(AiModelRuntimeConfiguration configuration) {
@@ -470,7 +561,9 @@ public class AiModelService {
 				false,
 				false,
 				"INHERIT_DEFAULT",
-				List.of());
+				List.of(),
+				false,
+				null);
 	}
 
 	private AiAgentModelStatusResponse agentStatus(UUID organizationId, AiModelConfiguration configuration) {
@@ -478,6 +571,9 @@ public class AiModelService {
 			return defaultAgentStatus();
 		}
 		var ready = canDecrypt(organizationId, configuration.getEncryptedAgentApiKey());
+		var controlPlaneConfigured = configuration.hasAgentControlPlaneCredentials()
+				&& canDecrypt(organizationId, configuration.getEncryptedAgentAccessKey())
+				&& canDecrypt(organizationId, configuration.getEncryptedAgentSecretKey());
 		return new AiAgentModelStatusResponse(
 				true,
 				StringUtils.hasText(configuration.getAgentProvider()) ? configuration.getAgentProvider() : DEFAULT_AGENT_PROVIDER,
@@ -486,7 +582,9 @@ public class AiModelService {
 				true,
 				ready,
 				ready ? "READY" : "ENCRYPTION_KEY_UNAVAILABLE",
-				resolveAvailableAgentModels(configuration));
+				resolveAvailableAgentModels(configuration),
+				controlPlaneConfigured,
+				configuration.getAgentModelsSyncedAt());
 	}
 
 	private List<String> resolveAvailableAgentModels(AiModelConfiguration configuration) {

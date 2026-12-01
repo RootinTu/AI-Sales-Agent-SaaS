@@ -13,6 +13,8 @@ export interface AiAgentModelStatus {
   ready: boolean
   status: AiAgentModelStatusCode
   availableModels?: string[]
+  controlPlaneCredentialsConfigured?: boolean
+  modelsSyncedAt?: string | null
 }
 
 export interface AiModelUsageBreakdownItem {
@@ -98,6 +100,8 @@ export interface AiModelUpdateInput {
   agentBaseUrl?: string
   agentApiKey?: string
   agentAvailableModels?: string[]
+  agentAccessKey?: string
+  agentSecretKey?: string
 }
 
 export function getAiModelStatus() {
@@ -123,6 +127,19 @@ export interface AiAgentAfpCalibrationInput {
 
 export function testAgentModelConnection() {
   return requestJson<AiModelTestResult>('/api/v1/ai/model/agent/test', { method: 'POST' })
+}
+
+export interface AiAgentModelSyncResult {
+  provider: AiModelProvider | string
+  source: string
+  syncedCount: number
+  models: string[]
+  syncedAt: string
+  status: AiModelStatus
+}
+
+export function syncAgentModels() {
+  return requestJson<AiAgentModelSyncResult>('/api/v1/ai/model/agent/sync-models', { method: 'POST' })
 }
 
 export function calibrateAgentAfp(input: AiAgentAfpCalibrationInput) {
