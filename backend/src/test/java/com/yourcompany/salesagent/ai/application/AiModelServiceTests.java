@@ -470,4 +470,45 @@ class AiModelServiceTests {
 				.isInstanceOf(AiModelConfigurationException.class)
 				.hasMessageContaining("AccessKey ID");
 	}
+
+	@Test
+	void defaultsKnowledgeEmbeddingToDoubaoVisionWhenVolcengineAgentChannelIsActive() {
+		var mapper = mock(AiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var existing = AiModelConfiguration.create(
+				organizationId,
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"enc-qwen",
+				clock.instant());
+		existing.updateAgentConfiguration(
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"enc-ark-key",
+				"doubao-seed-2.1-pro,doubao-embedding-vision-251215",
+				clock.instant());
+		when(mapper.selectById(organizationId)).thenReturn(existing);
+		when(cipher.decrypt(organizationId, "enc-qwen")).thenReturn("sk-qwen");
+		when(cipher.decrypt(organizationId, "enc-ark-key")).thenReturn("ark-plan-key");
+
+		var service = new AiModelService(
+				mock(AiOrchestrationClient.class),
+				mapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock);
+
+		var embeddingConfig = service.findEmbeddingRuntimeConfiguration(organizationId).orElseThrow();
+		assertThat(embeddingConfig.provider()).isEqualTo("VOLCENGINE_ARK");
+		assertThat(embeddingConfig.embeddingModel()).isEqualTo("doubao-embedding-vision-251215");
+		assertThat(embeddingConfig.baseUrl()).isEqualTo("https://ark.cn-beijing.volces.com/api/plan/v3");
+		assertThat(embeddingConfig.apiKey()).isEqualTo("ark-plan-key");
+		assertThat(service.usesIndependentAgentEmbedding(organizationId)).isTrue();
+		assertThat(service.status(organizationId).agent().embeddingModel()).isEqualTo("doubao-embedding-vision-251215");
+	}
 }

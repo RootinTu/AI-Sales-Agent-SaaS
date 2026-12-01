@@ -140,6 +140,7 @@ public interface ModelCallMapper {
 			       quota.embedding_allocated_tokens,
 			       COALESCE(SUM(CASE WHEN model_usage.status = 'SUCCEEDED'
 			                              AND model_usage.purpose = 'KNOWLEDGE_EMBEDDING'
+			                              AND model_usage.provider <> 'VOLCENGINE_ARK'
 			                         THEN COALESCE(model_usage.input_tokens, 0) + COALESCE(model_usage.output_tokens, 0)
 			                         ELSE 0 END), 0)::bigint AS embedding_used_tokens,
 			       budget.embedding_total_tokens AS team_embedding_budget_tokens

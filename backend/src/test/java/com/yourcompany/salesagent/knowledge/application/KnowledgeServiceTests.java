@@ -207,4 +207,34 @@ class KnowledgeServiceTests {
 				&& call.inputSnapshot().containsKey("vectorDbMs")
 				&& call.inputSnapshot().containsKey("adjacentDbMs")));
 	}
+
+	@Test
+	void usesDoubaoEmbeddingAndSkipsQwenEmbeddingQuotaWhenAgentChannelIsActive() {
+		var doubaoConfig = new AiModelRuntimeConfiguration(
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"doubao-embedding-vision",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"ark-plan-key");
+		when(models.usesIndependentAgentEmbedding(org)).thenReturn(true);
+		when(models.findEmbeddingRuntimeConfiguration(org)).thenReturn(Optional.of(doubaoConfig));
+		when(python.prepareKnowledgeSearch(eq("客户返点规则"), eq(doubaoConfig), eq(1024)))
+				.thenReturn(new PythonAiClient.PythonSearchTerms(
+						"客户 | 返点",
+						List.of(0.5, 0.5),
+						"doubao-embedding-vision",
+						new PythonAiClient.PythonUsage(12, 0, 12, 0L),
+						null));
+		when(mapper.selectVectorCandidates(org, member, "[0.5,0.5]", "doubao-embedding-vision", null))
+				.thenReturn(List.of());
+		when(mapper.selectCandidates(org, member, "客户 | 返点", null)).thenReturn(List.of());
+
+		service.ask(actor("SALES"), new KnowledgeQueryRequest("客户返点规则", null));
+
+		verify(models, never()).requireAvailableEmbeddingQuota(org, member);
+		verify(recorder).record(argThat(call -> "KNOWLEDGE_EMBEDDING".equals(call.purpose())
+				&& "VOLCENGINE_ARK".equals(call.provider())
+				&& "doubao-embedding-vision".equals(call.model())
+				&& call.usage().totalTokens() == 12));
+	}
 }

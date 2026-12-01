@@ -15,6 +15,7 @@ export interface AiAgentModelStatus {
   availableModels?: string[]
   controlPlaneCredentialsConfigured?: boolean
   modelsSyncedAt?: string | null
+  embeddingModel?: string | null
 }
 
 export interface AiModelUsageBreakdownItem {

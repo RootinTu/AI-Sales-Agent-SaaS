@@ -305,3 +305,71 @@ def test_rank_candidates_enforces_per_document_cap_and_includes_adjacent_chunk()
     assert "d2" in doc_ids
     assert "d3" in doc_ids
     assert any(s.id == "d1-c1" for s in sources)
+
+
+def test_doubao_embedding_vision_uses_multimodal_endpoint_and_mrl_normalization(monkeypatch):
+    from app.features.knowledge.embeddings import embed_texts, is_ark_multimodal_embedding, resolve_batch_size
+    from app.features.knowledge.schemas import EmbeddingConfiguration
+
+    doubao = EmbeddingConfiguration(
+        api_key="ark-plan-key",
+        base_url="https://ark.cn-beijing.volces.com/api/plan/v3",
+        model="doubao-embedding-vision",
+        dimensions=64,
+    )
+    assert is_ark_multimodal_embedding(doubao) is True
+    assert resolve_batch_size(doubao) == 1
+
+    calls: list[tuple[str, dict]] = []
+
+    class FakeResponse:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    class FakeHttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict):
+            assert url == "https://ark.cn-beijing.volces.com/api/plan/v3/embeddings/multimodal"
+            assert headers["Authorization"] == "Bearer ark-plan-key"
+            assert json["model"] == "doubao-embedding-vision"
+            assert isinstance(json["input"], list) and len(json["input"]) == 1
+            assert json["input"][0]["type"] == "text"
+            calls.append((url, json))
+            if len(calls) == 1:
+                # 兼容方舟原始对象格式 data: { embedding: [...] } 且维度大于目标值时 MRL 截断并 L2 归一化
+                return FakeResponse(200, {
+                    "data": {"embedding": [3.0, 4.0] + [0.0] * 62 + [9.0] * 64},
+                    "usage": {"prompt_tokens": 10, "total_tokens": 10},
+                })
+            # 兼容数组格式 data: [{ embedding: [...] }]
+            return FakeResponse(200, {
+                "data": [{"index": 0, "embedding": [0.1] * 64}],
+                "usage": {"prompt_tokens": 12, "total_tokens": 12},
+            })
+
+    monkeypatch.setattr("app.features.knowledge.embeddings._create_http_client", lambda: FakeHttpClient())
+
+    result = asyncio.run(embed_texts(["第一段文本", "第二段文本"], doubao))
+    assert len(calls) == 2
+    assert len(result.vectors) == 2
+    assert len(result.vectors[0]) == 64
+    assert result.vectors[0][0] == pytest.approx(0.6)
+    assert result.vectors[0][1] == pytest.approx(0.8)
+    assert result.vectors[1] == [0.1] * 64
+    assert result.usage is not None
+    assert result.usage.input_tokens == 22
+    assert result.usage.total_tokens == 22

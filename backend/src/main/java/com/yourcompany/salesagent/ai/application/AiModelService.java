@@ -40,6 +40,7 @@ public class AiModelService {
 	public static final String DEFAULT_AGENT_PROVIDER = "VOLCENGINE_ARK";
 	public static final String DEFAULT_AGENT_BASE_URL = "https://ark.cn-beijing.volces.com/api/plan/v3";
 	public static final String DEFAULT_AGENT_MODEL = "doubao-seed-2.1-pro";
+	public static final String DEFAULT_VOLCENGINE_EMBEDDING_MODEL = "doubao-embedding-vision";
 	public static final double DEFAULT_AGENT_5H_AFP_LIMIT = 2000.0;
 	public static final double DEFAULT_AGENT_7D_AFP_LIMIT = 7000.0;
 	public static final double DEFAULT_AGENT_30D_AFP_LIMIT = 20000.0;
@@ -476,6 +477,49 @@ public class AiModelService {
 		}
 	}
 
+	/**
+	 * 获取知识库入库、补齐与检索实际生效的向量模型运行时配置。
+	 * 当组织已启用火山引擎方舟（VOLCENGINE_ARK）自主 Agent 独立通道且密钥可用时，
+	 * 默认优先使用豆包向量模型（doubao-embedding-vision，走 Agent Plan 0.5x AFP）；
+	 * 否则平滑回退到默认主通道的向量模型配置（如百炼 qwen3.7-text-embedding-flash）。
+	 */
+	@Transactional(readOnly = true)
+	public Optional<AiModelRuntimeConfiguration> findEmbeddingRuntimeConfiguration(UUID organizationId) {
+		var configuration = configurationMapper.selectById(organizationId);
+		if (configuration == null) {
+			return Optional.empty();
+		}
+		var agentEmbeddingModel = resolveAgentEmbeddingModel(configuration);
+		if (agentEmbeddingModel != null) {
+			try {
+				var agentApiKey = secretCipher.decrypt(organizationId, configuration.getEncryptedAgentApiKey());
+				var provider = StringUtils.hasText(configuration.getAgentProvider())
+						? configuration.getAgentProvider().strip()
+						: DEFAULT_AGENT_PROVIDER;
+				return Optional.of(new AiModelRuntimeConfiguration(
+						provider,
+						configuration.getAgentModelName(),
+						agentEmbeddingModel,
+						configuration.getAgentBaseUrl(),
+						agentApiKey));
+			}
+			catch (SecretEncryptionException ignored) {
+				// 独立通道密钥暂不可用时平滑回退默认通道
+			}
+		}
+		return findRuntimeConfiguration(organizationId);
+	}
+
+	@Transactional(readOnly = true)
+	public boolean usesIndependentAgentEmbedding(UUID organizationId) {
+		var configuration = configurationMapper.selectById(organizationId);
+		if (configuration == null) {
+			return false;
+		}
+		return resolveAgentEmbeddingModel(configuration) != null
+				&& canDecrypt(organizationId, configuration.getEncryptedAgentApiKey());
+	}
+
 	public int defaultEmbeddingDimensions() {
 		return properties.embeddingDimensions();
 	}
@@ -541,10 +585,11 @@ public class AiModelService {
 			var resolvedModel = StringUtils.hasText(modelOverride)
 					? modelOverride.strip()
 					: configuration.getAgentModelName();
+			var agentEmbeddingModel = resolveAgentEmbeddingModel(configuration);
 			return new AiModelRuntimeConfiguration(
 					provider,
 					resolvedModel,
-					effectiveEmbeddingModel(configuration.getEmbeddingModel()),
+					agentEmbeddingModel != null ? agentEmbeddingModel : effectiveEmbeddingModel(configuration.getEmbeddingModel()),
 					configuration.getAgentBaseUrl(),
 					agentApiKey);
 		}
@@ -564,6 +609,7 @@ public class AiModelService {
 				"INHERIT_DEFAULT",
 				List.of(),
 				false,
+				null,
 				null);
 	}
 
@@ -585,7 +631,34 @@ public class AiModelService {
 				ready ? "READY" : "ENCRYPTION_KEY_UNAVAILABLE",
 				resolveAvailableAgentModels(configuration),
 				controlPlaneConfigured,
-				configuration.getAgentModelsSyncedAt());
+				configuration.getAgentModelsSyncedAt(),
+				ready ? resolveAgentEmbeddingModel(configuration) : null);
+	}
+
+	private String resolveAgentEmbeddingModel(AiModelConfiguration configuration) {
+		if (configuration == null || !configuration.hasCustomAgentConfiguration()) {
+			return null;
+		}
+		var provider = StringUtils.hasText(configuration.getAgentProvider())
+				? configuration.getAgentProvider().strip()
+				: DEFAULT_AGENT_PROVIDER;
+		if (!DEFAULT_AGENT_PROVIDER.equalsIgnoreCase(provider)) {
+			return null;
+		}
+		var available = resolveAvailableAgentModels(configuration);
+		for (var modelId : available) {
+			var lower = modelId.toLowerCase(Locale.ROOT);
+			if (lower.contains("embedding-vision")) {
+				return modelId;
+			}
+		}
+		for (var modelId : available) {
+			var lower = modelId.toLowerCase(Locale.ROOT);
+			if (lower.contains("doubao-embedding")) {
+				return modelId;
+			}
+		}
+		return DEFAULT_VOLCENGINE_EMBEDDING_MODEL;
 	}
 
 	private List<String> resolveAvailableAgentModels(AiModelConfiguration configuration) {

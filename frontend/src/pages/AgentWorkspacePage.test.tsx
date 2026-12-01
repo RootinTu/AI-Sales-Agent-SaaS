@@ -447,8 +447,8 @@ describe('AgentWorkspacePage', () => {
     vi.mocked(syncAgentModels).mockResolvedValue({
       provider: 'VOLCENGINE_ARK',
       source: 'VOLCENGINE_OPENAPI',
-      syncedCount: 4,
-      models: ['doubao-seed-2.1-pro', 'glm-5.4', 'doubao-seedream-5.0-lite', 'doubao-seedance-2.0-fast'],
+      syncedCount: 5,
+      models: ['doubao-seed-2.1-pro', 'glm-5.4', 'doubao-seedream-5.0-lite', 'doubao-seedance-2.0-fast', 'doubao-embedding-vision'],
       syncedAt: '2026-12-01T06:00:00Z',
       status: {
         provider: 'QWEN',
@@ -465,9 +465,10 @@ describe('AgentWorkspacePage', () => {
           apiKeyConfigured: true,
           ready: true,
           status: 'READY',
-          availableModels: ['doubao-seed-2.1-pro', 'glm-5.4', 'doubao-seedream-5.0-lite', 'doubao-seedance-2.0-fast'],
+          availableModels: ['doubao-seed-2.1-pro', 'glm-5.4', 'doubao-seedream-5.0-lite', 'doubao-seedance-2.0-fast', 'doubao-embedding-vision'],
           controlPlaneCredentialsConfigured: true,
           modelsSyncedAt: '2026-12-01T06:00:00Z',
+          embeddingModel: 'doubao-embedding-vision',
         },
       },
     })
@@ -479,11 +480,13 @@ describe('AgentWorkspacePage', () => {
     await user.click(await screen.findByRole('button', { name: '同步模型列表' }))
 
     expect(syncAgentModels).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText('已从火山方舟控制面同步 4 个可用模型。')).toBeInTheDocument()
+    expect(await screen.findByText('已从火山方舟控制面同步 5 个可用模型。')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /glm-5\.4/ })).toBeInTheDocument()
-    // 多模态模型按类别分组并以只读徽章展示，不可误选为文本对话模型
+    // 多模态模型按类别分组并以只读徽章展示，不可误选为文本对话模型；默认豆包向量带「默认向量」标识
     expect(screen.getByText('图像生成与编辑')).toBeInTheDocument()
     expect(screen.getByText('视频生成')).toBeInTheDocument()
+    expect(screen.getByText('向量与检索（Embedding）')).toBeInTheDocument()
+    expect(screen.getByText('默认向量')).toBeInTheDocument()
     expect(screen.getByText('doubao-seedream-5.0-lite')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /doubao-seedream-5\.0-lite/ })).not.toBeInTheDocument()
   })

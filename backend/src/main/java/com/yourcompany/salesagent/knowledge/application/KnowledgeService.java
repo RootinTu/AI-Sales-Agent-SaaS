@@ -51,7 +51,7 @@ public class KnowledgeService {
 	}
 	public KnowledgeDocumentResponse upload(AuthPrincipal actor, KnowledgeDocumentRequest input, MultipartFile file) {
 		requireWriter(actor);
-		models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
+		requireEmbeddingQuotaIfNeeded(actor);
 		validateFilename(file.getOriginalFilename());
 		var row = transactions.execute(tx -> {
 			var uploaded = files.upload(actor, null, file);
@@ -63,7 +63,7 @@ public class KnowledgeService {
 	}
 	public KnowledgeDocumentResponse createText(AuthPrincipal actor, KnowledgeTextRequest request) {
 		requireWriter(actor);
-		models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
+		requireEmbeddingQuotaIfNeeded(actor);
 		var row = transactions.execute(tx -> {
 			var filename = request.metadata().title().substring(0, Math.min(request.metadata().title().length(), 240)) + ".txt";
 			var file = files.uploadContent(actor, null, filename, "text/plain", request.content().getBytes(StandardCharsets.UTF_8));
@@ -91,7 +91,7 @@ public class KnowledgeService {
 		return "PROCESSING".equals(Objects.requireNonNull(row).getStatus()) ? process(actor, row) : response(actor, row);
 	}
 	public KnowledgeDocumentResponse reprocess(AuthPrincipal actor, UUID id, long version, MultipartFile replacement) {
-		models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
+		requireEmbeddingQuotaIfNeeded(actor);
 		if (replacement != null) validateFilename(replacement.getOriginalFilename());
 		var row = transactions.execute(tx -> {
 			var current = requireManage(actor, id);
@@ -120,7 +120,8 @@ public class KnowledgeService {
 		if (!"OWNER".equals(actor.role()) && !"ADMIN".equals(actor.role())) {
 			throw new AccessDeniedException("只有管理员可以批量补齐知识库向量索引");
 		}
-		var configuration = models.requireRuntimeConfiguration(actor.organizationId());
+		var configuration = models.findEmbeddingRuntimeConfiguration(actor.organizationId())
+				.orElseGet(() -> models.requireRuntimeConfiguration(actor.organizationId()));
 		var pending = mapper.selectDocumentsNeedingEmbedding(
 				actor.organizationId(), actor.memberId(), configuration.embeddingModel(), 20);
 		int processed = 0, succeeded = 0, failed = 0;
@@ -147,23 +148,24 @@ public class KnowledgeService {
 
 	public KnowledgeAnswerResponse ask(AuthPrincipal actor, KnowledgeQueryRequest request) {
 		models.requireAvailableTokenQuota(actor.organizationId(), actor.memberId());
-		models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
+		requireEmbeddingQuotaIfNeeded(actor);
 		if (request.documentId() != null) require(actor, request.documentId(), false);
 		var configuration = models.requireRuntimeConfiguration(actor.organizationId(), actor.memberId());
+		var embeddingConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId()).orElse(configuration);
 		var merged = new LinkedHashMap<UUID, MergedCandidate>();
 		var searchStarted = clock.instant();
 		long embedMs = 0L, vectorDbMs = 0L, lexicalDbMs = 0L, adjacentDbMs = 0L;
 		try {
-			var prepared = python.prepareKnowledgeSearch(request.question(), configuration, models.defaultEmbeddingDimensions());
+			var prepared = python.prepareKnowledgeSearch(request.question(), embeddingConfig, models.defaultEmbeddingDimensions());
 			embedMs = Math.max(0L, clock.millis() - searchStarted.toEpochMilli());
 			if (prepared.embeddingUsage() != null) {
-				recordEmbedding(actor, configuration,
-						prepared.embeddingModel() != null ? prepared.embeddingModel() : configuration.embeddingModel(),
+				recordEmbedding(actor, embeddingConfig,
+						prepared.embeddingModel() != null ? prepared.embeddingModel() : embeddingConfig.embeddingModel(),
 						prepared.embeddingUsage(), searchStarted, "KNOWLEDGE_QUERY_EMBED");
 			}
 			var queryVector = formatVectorLiteral(prepared.queryEmbedding());
 			if (queryVector != null) {
-				var embeddingModel = prepared.embeddingModel() != null ? prepared.embeddingModel() : configuration.embeddingModel();
+				var embeddingModel = prepared.embeddingModel() != null ? prepared.embeddingModel() : embeddingConfig.embeddingModel();
 				var vecStart = clock.millis();
 				var vectorHits = mapper.selectVectorCandidates(
 						actor.organizationId(), actor.memberId(), queryVector, embeddingModel, request.documentId());
@@ -274,9 +276,15 @@ public class KnowledgeService {
 		if (mapper.beginProcessing(actor.organizationId(), row.getId(), fileId, version, clock.instant()) != 1) throw conflict();
 		mapper.deleteChunks(actor.organizationId(), row.getId());
 	}
+	private void requireEmbeddingQuotaIfNeeded(AuthPrincipal actor) {
+		if (!models.usesIndependentAgentEmbedding(actor.organizationId())) {
+			models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
+		}
+	}
 	private KnowledgeDocumentResponse process(AuthPrincipal actor, KnowledgeDocumentRow snapshot) {
 		PythonAiClient.PythonDocument parsed;
-		var optionalConfig = models.findRuntimeConfiguration(actor.organizationId()).orElse(null);
+		var optionalConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId())
+				.orElseGet(() -> models.findRuntimeConfiguration(actor.organizationId()).orElse(null));
 		var started = clock.instant();
 		try {
 			var file = files.requireActive(actor.organizationId(), snapshot.getFileId());

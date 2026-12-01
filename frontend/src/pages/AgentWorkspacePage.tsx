@@ -1086,13 +1086,17 @@ function AgentUsageDashboard({
                         const isSelected = group.chatCapable && item.id === activeModel
                         const tagText = item.afpCoeff != null ? formatAfpCoeff(item.afpCoeff) : item.badgeLabel
                         if (!group.chatCapable) {
+                          const isActiveEmbedding = group.tier === 'EMBEDDING'
+                            && Boolean(status?.agent?.embeddingModel)
+                            && item.id === status?.agent?.embeddingModel
                           return (
                             <span
                               key={item.id}
-                              className="agent-tier-chip is-readonly"
-                              title={item.summary}
+                              className={`agent-tier-chip is-readonly${isActiveEmbedding ? ' is-selected' : ''}`}
+                              title={isActiveEmbedding ? `${item.summary}（当前知识库默认向量模型）` : item.summary}
                             >
                               <span>{item.id}</span>
+                              {isActiveEmbedding ? <em>默认向量</em> : null}
                               {tagText ? <em className="is-modality">{tagText}</em> : null}
                             </span>
                           )
