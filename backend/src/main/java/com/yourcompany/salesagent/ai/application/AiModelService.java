@@ -70,11 +70,13 @@ public class AiModelService {
 	 */
 	private static final Map<String, Double> ARK_TEXT_AFP_COEFFICIENTS = Map.ofEntries(
 			Map.entry("doubao-seed-2.0-mini", 0.25),
+			Map.entry("doubao-seed-2.0-lite", 0.5),
 			Map.entry("deepseek-v4-flash", 0.5),
 			Map.entry("glm-5.3-flash", 0.5),
 			Map.entry("doubao-seed-2.1-lite", 0.5),
 			Map.entry("deepseek-v4.1-flash-economy", 2.0),
 			Map.entry("doubao-seed-evolving", 2.5),
+			Map.entry("doubao-seed-2.0-pro", 2.5),
 			Map.entry("doubao-seed-2.1-pro", 2.5),
 			Map.entry("deepseek-v4.1-flash", 2.5),
 			Map.entry("glm-5.3", 4.5),
@@ -772,12 +774,16 @@ public class AiModelService {
 			return null;
 		}
 		var normalized = model.strip().toLowerCase(Locale.ROOT);
-		var exact = ARK_TEXT_AFP_COEFFICIENTS.get(normalized);
-		if (exact != null) {
-			return exact;
+		var withoutDate = normalized.replaceAll("-(?:20\\d{6}|\\d{6})$", "");
+		var dotted = withoutDate.replaceAll("(\\d)-(\\d)", "$1.$2");
+		for (var candidate : List.of(normalized, withoutDate, dotted)) {
+			var exact = ARK_TEXT_AFP_COEFFICIENTS.get(candidate);
+			if (exact != null) {
+				return exact;
+			}
 		}
 		for (var entry : ARK_TEXT_AFP_COEFFICIENTS.entrySet()) {
-			if (normalized.startsWith(entry.getKey())) {
+			if (dotted.startsWith(entry.getKey())) {
 				return entry.getValue();
 			}
 		}

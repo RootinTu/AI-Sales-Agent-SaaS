@@ -59,8 +59,9 @@ class VolcengineSignerV4Tests {
 				  "ResponseMetadata": { "Action": "ListArkAgentPlanModel" },
 				  "Result": {
 				    "Datas": [
-				      { "ModelID": "doubao-seed-2.1-pro" },
+				      { "ModelID": "doubao-seed-2.1-pro", "Status": "active" },
 				      { "ModelID": "deepseek-v4.1-flash-economy" },
+				      { "ModelID": "legacy-offline-model", "Status": "offline" },
 				      { "ModelID": "glm-5.4" }
 				    ]
 				  }

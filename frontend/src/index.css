@@ -9706,6 +9706,24 @@ button.agent-header-model-badge:hover {
   color: #1d4ed8;
 }
 
+.agent-tier-chip.is-readonly {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  cursor: default;
+}
+
+.agent-tier-chip.is-readonly:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.agent-tier-chip em.is-modality {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
 @media (max-width: 1120px) {
   .agent-usage-hero-grid,
   .agent-usage-lower-grid {

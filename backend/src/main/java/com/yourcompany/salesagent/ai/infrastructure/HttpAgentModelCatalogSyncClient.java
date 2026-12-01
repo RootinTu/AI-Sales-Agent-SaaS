@@ -172,6 +172,9 @@ public class HttpAgentModelCatalogSyncClient implements AgentModelCatalogSyncCli
 					}
 					continue;
 				}
+				if (isInactiveModel(item)) {
+					continue;
+				}
 				var modelId = firstNonBlankText(item, "ModelID", "ModelId", "modelId", "model_id", "ModelName", "Name", "Id", "id");
 				if (StringUtils.hasText(modelId)) {
 					models.add(modelId.strip());
@@ -235,6 +238,19 @@ public class HttpAgentModelCatalogSyncClient implements AgentModelCatalogSyncCli
 			}
 		}
 		return null;
+	}
+
+	private static boolean isInactiveModel(JsonNode node) {
+		var status = firstNonBlankText(node, "Status", "status");
+		if (!StringUtils.hasText(status)) {
+			return false;
+		}
+		var normalized = status.strip().toLowerCase();
+		return normalized.equals("offline")
+				|| normalized.equals("disabled")
+				|| normalized.equals("retired")
+				|| normalized.equals("deprecated")
+				|| normalized.equals("inactive");
 	}
 
 	private static String firstNonBlankText(JsonNode node, String... fields) {

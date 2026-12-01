@@ -38,6 +38,8 @@ import {
   formatAfpValue,
   getAgentModelMeta,
   groupAgentModelsByTier,
+  isChatCapableAgentModel,
+  type AgentModelTier,
 } from '../components/assistant/agent-model-catalog'
 import {
   formatCompactNumber,
@@ -202,17 +204,28 @@ function AgentAuthorizedWorkspace({
     return Array.from(new Set(list.filter(Boolean)))
   }, [modelStatus])
 
+  const chatCapableAgentModels = useMemo(
+    () => agentModels.filter(isChatCapableAgentModel),
+    [agentModels],
+  )
+
   const defaultMcpModel = modelStatus?.model ?? 'qwen4-max'
   const effectiveModel = useMemo(() => {
     if (preferredModel) {
-      if (agentModels.includes(preferredModel)) return preferredModel
+      if (chatCapableAgentModels.includes(preferredModel)) return preferredModel
       if (preferredModel === defaultMcpModel) return preferredModel
     }
-    if (agentModels.length > 0) return modelStatus?.agent?.model || agentModels[0]
+    if (chatCapableAgentModels.length > 0) {
+      const configuredPrimary = modelStatus?.agent?.model
+      if (configuredPrimary && chatCapableAgentModels.includes(configuredPrimary)) {
+        return configuredPrimary
+      }
+      return chatCapableAgentModels[0]
+    }
     return defaultMcpModel
-  }, [preferredModel, agentModels, defaultMcpModel, modelStatus?.agent?.model])
+  }, [preferredModel, chatCapableAgentModels, defaultMcpModel, modelStatus?.agent?.model])
 
-  const usesIndependentChannel = Boolean(modelStatus?.agent?.enabled && modelStatus.agent.ready && agentModels.includes(effectiveModel))
+  const usesIndependentChannel = Boolean(modelStatus?.agent?.enabled && modelStatus.agent.ready && chatCapableAgentModels.includes(effectiveModel))
 
   const chat = useAssistantChatSession({
     mode: 'AGENT',
@@ -478,10 +491,10 @@ function AgentModelPicker({
   }, [open])
 
   const showDefaultFallback = !agentModels.includes(defaultMcpModel)
-  const groupedAgentModels = useMemo(() => groupAgentModelsByTier(agentModels), [agentModels])
+  const groupedAgentModels = useMemo(() => groupAgentModelsByTier(agentModels, { chatOnly: true }), [agentModels])
   const selectedMeta = getAgentModelMeta(selectedModel)
 
-  type PickerCategoryKey = 'FAST' | 'STANDARD' | 'ADVANCED' | 'CUSTOM' | 'DEFAULT'
+  type PickerCategoryKey = AgentModelTier | 'DEFAULT'
   const categories = useMemo(() => {
     const list: Array<{
       key: PickerCategoryKey
@@ -490,6 +503,7 @@ function AgentModelPicker({
       models: Array<{
         id: string
         afpCoeff: number | null
+        badgeLabel?: string
         recommended?: boolean
         retiring?: boolean
         isDefaultChannel?: boolean
@@ -612,7 +626,11 @@ function AgentModelPicker({
                   >
                     <span className="agent-model-option-name">{item.id}</span>
                     <span className="agent-model-option-tags">
-                      {item.afpCoeff != null ? <em className="is-afp">{formatAfpCoeff(item.afpCoeff)}</em> : null}
+                      {item.afpCoeff != null
+                        ? <em className="is-afp">{formatAfpCoeff(item.afpCoeff)}</em>
+                        : item.badgeLabel
+                          ? <em className="is-afp">{item.badgeLabel}</em>
+                          : null}
                       {isDefaultAgent ? <em>默认</em> : item.recommended ? <em>推荐</em> : item.isDefaultChannel ? <em>默认模型</em> : null}
                       {item.retiring ? <em className="is-warn">即将下线</em> : null}
                       {selected ? <Check size={14} className="agent-model-option-check" /> : null}
@@ -1061,11 +1079,24 @@ function AgentUsageDashboard({
                   <div key={group.tier} className="agent-tier-group">
                     <div className="agent-tier-group-head">
                       <strong>{group.label}</strong>
-                      <span>{group.hint}</span>
+                      <span>{group.models.length} 个 · {group.hint}</span>
                     </div>
                     <div className="agent-tier-chips">
                       {group.models.map((item) => {
-                        const isSelected = item.id === activeModel
+                        const isSelected = group.chatCapable && item.id === activeModel
+                        const tagText = item.afpCoeff != null ? formatAfpCoeff(item.afpCoeff) : item.badgeLabel
+                        if (!group.chatCapable) {
+                          return (
+                            <span
+                              key={item.id}
+                              className="agent-tier-chip is-readonly"
+                              title={item.summary}
+                            >
+                              <span>{item.id}</span>
+                              {tagText ? <em className="is-modality">{tagText}</em> : null}
+                            </span>
+                          )
+                        }
                         return (
                           <button
                             key={item.id}
@@ -1075,7 +1106,7 @@ function AgentUsageDashboard({
                             onClick={() => onSelectModel(item.id)}
                           >
                             <span>{item.id}</span>
-                            {item.afpCoeff != null ? <em>{formatAfpCoeff(item.afpCoeff)}</em> : null}
+                            {tagText ? <em>{tagText}</em> : null}
                           </button>
                         )
                       })}
