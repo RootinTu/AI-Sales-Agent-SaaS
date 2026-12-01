@@ -379,7 +379,7 @@ class AiModelServiceTests {
 		var mapper = mock(AiModelConfigurationMapper.class);
 		var modelCallMapper = mock(ModelCallMapper.class);
 		var cipher = mock(SecretCipher.class);
-		var syncClient = mock(com.yourcompany.salesagent.ai.infrastructure.AgentModelCatalogSyncClient.class);
+		var syncClient = mock(AgentModelCatalogSyncClient.class);
 		var existing = AiModelConfiguration.create(
 				organizationId,
 				"QWEN",
@@ -439,7 +439,7 @@ class AiModelServiceTests {
 		var mapper = mock(AiModelConfigurationMapper.class);
 		var modelCallMapper = mock(ModelCallMapper.class);
 		var cipher = mock(SecretCipher.class);
-		var syncClient = mock(com.yourcompany.salesagent.ai.infrastructure.AgentModelCatalogSyncClient.class);
+		var syncClient = mock(AgentModelCatalogSyncClient.class);
 		var existing = AiModelConfiguration.create(
 				organizationId,
 				"QWEN",

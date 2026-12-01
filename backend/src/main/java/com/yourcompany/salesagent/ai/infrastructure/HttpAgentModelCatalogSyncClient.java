@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import com.yourcompany.salesagent.ai.application.AgentModelCatalogSyncClient;
 import com.yourcompany.salesagent.ai.application.AiModelConnectionException;
 
 import tools.jackson.core.JacksonException;

@@ -25,7 +25,6 @@ import com.yourcompany.salesagent.ai.api.AiModelTestResponse;
 import com.yourcompany.salesagent.ai.api.AiModelUpdateRequest;
 import com.yourcompany.salesagent.ai.api.AiModelUsageResponse;
 import com.yourcompany.salesagent.ai.domain.AiModelConfiguration;
-import com.yourcompany.salesagent.ai.infrastructure.AgentModelCatalogSyncClient;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelConfigurationMapper;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelDefaultsProperties;
 import com.yourcompany.salesagent.ai.infrastructure.AiOrchestrationClient;
