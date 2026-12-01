@@ -110,8 +110,8 @@
         INSERT INTO customer (id, organization_id, owner_member_id, name, industry, stage, status, source,
             next_follow_up_at, attributes, created_at, updated_at)
         VALUES (#{id}, #{organizationId}, #{ownerMemberId}, #{company}, #{industry}, 'LEAD', 'ACTIVE', #{source},
-            #{nextFollowUpAt}, jsonb_strip_nulls(jsonb_build_object('leadOrigin', true, 'leadStatus', #{status},
-            'score', #{score}, 'nextAction', #{nextAction})), #{now}, #{now})
+            #{nextFollowUpAt}, jsonb_strip_nulls(jsonb_build_object('leadOrigin', true, 'leadStatus', CAST(#{status} AS text),
+            'score', CAST(#{score} AS integer), 'nextAction', CAST(#{nextAction} AS text))), #{now}, #{now})
     </insert>
 
     <insert id="insertContact">
@@ -125,7 +125,7 @@
         SET name = #{company}, industry = #{industry}, source = #{source}, owner_member_id = #{ownerMemberId},
             next_follow_up_at = #{nextFollowUpAt},
             attributes = jsonb_strip_nulls(attributes || jsonb_build_object('leadOrigin', true,
-                'leadStatus', #{status}, 'score', #{score}, 'nextAction', #{nextAction})),
+                'leadStatus', CAST(#{status} AS text), 'score', CAST(#{score} AS integer), 'nextAction', CAST(#{nextAction} AS text))),
             updated_at = #{now}, version = version + 1
         WHERE organization_id = #{organizationId} AND id = #{leadId} AND deleted_at IS NULL
           AND COALESCE(attributes -&gt;&gt; 'leadStatus', 'NEW') NOT IN ('QUALIFIED', 'DISQUALIFIED')
