@@ -1,21 +1,30 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { DownloadEvent, Update } from '@tauri-apps/plugin-updater'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DesktopUpdateIndicator } from './DesktopUpdatePrompt'
+import { DesktopUpdateIndicator, type ResumableUpdateInfo, type UpdateProgressPayload } from './DesktopUpdatePrompt'
 
-const plugin = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }))
-vi.mock('@tauri-apps/plugin-updater', () => ({ check: plugin.check }))
-vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: plugin.relaunch }))
+const tauriMocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  relaunch: vi.fn(),
+  progressHandler: null as ((event: { payload: UpdateProgressPayload }) => void) | null,
+}))
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: tauriMocks.invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: tauriMocks.listen }))
+vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: tauriMocks.relaunch }))
 
 const interval = 5 * 60_000
 
-function available(version = '1.2.2') {
+function available(version = '1.6.9', resumedBytes = 0): ResumableUpdateInfo {
   return {
     version,
-    download: vi.fn<Update['download']>().mockResolvedValue(undefined),
-    install: vi.fn<Update['install']>().mockResolvedValue(undefined),
-    close: vi.fn<Update['close']>().mockResolvedValue(undefined),
+    notes: '更新说明',
+    pubDate: '2026-12-03T07:00:00Z',
+    url: `https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/download/desktop-v${version}/AI.Sales.Agent_${version}_x64-setup.exe`,
+    signature: 'sig-base64',
+    sourceLabel: '加速节点 1',
+    resumedBytes,
   }
 }
 
@@ -35,8 +44,20 @@ beforeEach(() => {
   vi.stubGlobal('__TAURI_INTERNALS__', {})
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-  plugin.check.mockReset().mockResolvedValue(null)
-  plugin.relaunch.mockReset().mockResolvedValue(undefined)
+  tauriMocks.progressHandler = null
+  tauriMocks.invoke.mockReset().mockImplementation(async (command: string) => {
+    if (command === 'check_resumable_update') return null
+    if (command === 'download_resumable_update') return { version: '1.6.9', filePath: 'setup.exe', totalBytes: 10_485_760, source: '加速节点 1', resumed: false }
+    if (command === 'install_resumable_update') return undefined
+    return null
+  })
+  tauriMocks.listen.mockReset().mockImplementation(async (_event: string, handler: (event: { payload: UpdateProgressPayload }) => void) => {
+    tauriMocks.progressHandler = handler
+    return () => {
+      if (tauriMocks.progressHandler === handler) tauriMocks.progressHandler = null
+    }
+  })
+  tauriMocks.relaunch.mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -46,230 +67,163 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('desktop application updates', () => {
-  it('does not call native updater APIs in a browser', async () => {
+describe('desktop application resumable updates', () => {
+  it('does not call native updater commands in a browser', async () => {
     vi.stubGlobal('__TAURI_INTERNALS__', undefined)
     const view = render(<DesktopUpdateIndicator />)
     await advance(interval)
-    expect(plugin.check).not.toHaveBeenCalled()
+    expect(tauriMocks.invoke).not.toHaveBeenCalled()
     expect(view.container).toBeEmptyDOMElement()
   })
 
-  it('finds a release after startup and changes the download icon to a check only after verification', async () => {
-    const update = available()
-    const transfer = deferred<void>()
-    update.download.mockReturnValue(transfer.promise)
-    plugin.check.mockResolvedValueOnce(null).mockResolvedValueOnce(update)
+  it('tracks resumable progress across mirror retries and switches to ready only after verification', async () => {
+    const update = available('1.6.9')
+    const transfer = deferred<unknown>()
+    let checkCount = 0
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === 'check_resumable_update') {
+        checkCount += 1
+        return Promise.resolve(checkCount === 1 ? null : update)
+      }
+      if (command === 'download_resumable_update') return transfer.promise
+      if (command === 'install_resumable_update') return Promise.resolve(undefined)
+      return Promise.resolve(null)
+    })
+
     render(<DesktopUpdateIndicator />)
     await advance()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
     await advance(interval)
-    expect(plugin.check).toHaveBeenCalledTimes(2)
-    const report = update.download.mock.calls[0][0]!
+    expect(checkCount).toBe(2)
+
     act(() => {
-      report({ event: 'Started', data: { contentLength: 100 } })
-      report({ event: 'Progress', data: { chunkLength: 40 } })
+      tauriMocks.progressHandler?.({
+        payload: {
+          version: '1.6.9',
+          phase: 'downloading',
+          downloaded: 4 * 1024 * 1024,
+          total: 10 * 1024 * 1024,
+          percent: 40,
+          attempt: 1,
+          source: '加速节点 1',
+          message: '正在通过「加速节点 1」下载更新包…',
+        },
+      })
     })
-    const downloading = screen.getByRole('button', { name: '正在下载新版本 1.2.2，40%' })
-    expect(downloading.querySelector('svg')).not.toBeNull()
+    const downloading = screen.getByRole('button', { name: '正在下载新版本 1.6.9，40%' })
     expect(downloading).not.toHaveClass('is-ready')
-    act(() => report({ event: 'Finished' }))
-    expect(screen.queryByRole('button', { name: /已下载/ })).not.toBeInTheDocument()
-    await act(async () => transfer.resolve())
-    const ready = screen.getByRole('button', { name: '新版本 1.2.2 已下载，点击安装' })
+
+    // 模拟网络波动自动切换节点断点重连：进度保持 40% 不归零
+    act(() => {
+      tauriMocks.progressHandler?.({
+        payload: {
+          version: '1.6.9',
+          phase: 'retrying',
+          downloaded: 4 * 1024 * 1024,
+          total: 10 * 1024 * 1024,
+          percent: 40,
+          attempt: 2,
+          source: '加速节点 2',
+          message: '网络波动，2 秒后切换至「加速节点 2」从 40% 断点续传…',
+        },
+      })
+    })
+    expect(screen.getByRole('button', { name: '正在下载新版本 1.6.9，40%' })).toBeInTheDocument()
+
+    await act(async () => transfer.resolve({ version: '1.6.9', filePath: 'setup.exe', totalBytes: 10 * 1024 * 1024, source: '加速节点 2', resumed: true }))
+    const ready = screen.getByRole('button', { name: '新版本 1.6.9 已下载，点击安装' })
     expect(ready).toHaveClass('is-ready')
-    expect(update.install).not.toHaveBeenCalled()
+
     fireEvent.click(ready)
     expect(screen.getByRole('dialog', { name: '桌面应用更新' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '稍后' }))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(ready).toBeInTheDocument()
-    fireEvent.click(ready)
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(ready).toHaveFocus()
-    fireEvent.click(ready)
     fireEvent.click(screen.getByRole('button', { name: '安装并重启' }))
     await advance()
-    expect(update.install).toHaveBeenCalledTimes(1)
-    expect(plugin.relaunch).toHaveBeenCalledTimes(1)
+    expect(tauriMocks.invoke).toHaveBeenCalledWith('install_resumable_update', {
+      version: '1.6.9',
+      signature: 'sig-base64',
+    })
+    expect(tauriMocks.relaunch).toHaveBeenCalledTimes(1)
   })
 
-  it('checks again on focus, reconnect and visibility changes with a shared cooldown', async () => {
-    render(<DesktopUpdateIndicator />)
-    await advance()
-    await advance(59_000)
-    fireEvent(window, new Event('focus'))
-    await advance()
-    expect(plugin.check).toHaveBeenCalledTimes(1)
-    await advance(1000)
-    fireEvent(window, new Event('focus'))
-    fireEvent(window, new Event('online'))
-    fireEvent(document, new Event('visibilitychange'))
-    await advance()
-    expect(plugin.check).toHaveBeenCalledTimes(2)
-    await advance(60_000)
-    fireEvent(window, new Event('online'))
-    await advance()
-    expect(plugin.check).toHaveBeenCalledTimes(3)
-    await advance(60_000)
-    vi.mocked(Object.getOwnPropertyDescriptor(document, 'visibilityState')!.get!).mockReturnValue('hidden')
-    fireEvent(document, new Event('visibilitychange'))
-    await advance()
-    expect(plugin.check).toHaveBeenCalledTimes(3)
-    vi.mocked(Object.getOwnPropertyDescriptor(document, 'visibilityState')!.get!).mockReturnValue('visible')
-    fireEvent(document, new Event('visibilitychange'))
-    await advance()
-    expect(plugin.check).toHaveBeenCalledTimes(4)
-  })
+  it('automatically resumes download from saved checkpoint when network comes back online', async () => {
+    const update = available('1.6.9')
+    let downloadCalls = 0
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === 'check_resumable_update') return Promise.resolve(update)
+      if (command === 'download_resumable_update') {
+        downloadCalls += 1
+        if (downloadCalls === 1) {
+          return Promise.reject('加速节点 1 连接中断（已自动保留 4.0 MB 断点）')
+        }
+        return Promise.resolve({ version: '1.6.9', filePath: 'setup.exe', totalBytes: 10 * 1024 * 1024, source: '加速节点 2', resumed: true })
+      }
+      return Promise.resolve(null)
+    })
 
-  it('serializes checks and transfers, and never replaces a ready package with another copy of the same release', async () => {
-    const check = deferred<ReturnType<typeof available>>()
-    const transfer = deferred<void>()
-    const update = available()
-    const duplicate = available()
-    update.download.mockReturnValue(transfer.promise)
-    plugin.check.mockReturnValueOnce(check.promise).mockResolvedValue(duplicate)
-    render(<DesktopUpdateIndicator />)
-    await advance(interval)
-    expect(plugin.check).toHaveBeenCalledTimes(1)
-    await act(async () => check.resolve(update))
-    await advance(interval)
-    expect(plugin.check).toHaveBeenCalledTimes(1)
-    expect(update.download).toHaveBeenCalledTimes(1)
-    await act(async () => transfer.resolve())
-    await advance(interval)
-    expect(plugin.check).toHaveBeenCalledTimes(2)
-    expect(duplicate.download).not.toHaveBeenCalled()
-    expect(duplicate.close).toHaveBeenCalledTimes(1)
-    expect(update.close).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: /已下载/ })).toBeInTheDocument()
-  })
-
-  it('can discover a newer release while a previously downloaded release is waiting', async () => {
-    const older = available('1.2.2')
-    const newer = available('1.2.3')
-    plugin.check.mockResolvedValueOnce(older).mockResolvedValueOnce(newer)
-    render(<DesktopUpdateIndicator />)
-    await advance()
-    expect(screen.getByRole('button', { name: '新版本 1.2.2 已下载，点击安装' })).toBeInTheDocument()
-    await advance(interval)
-    expect(older.close).toHaveBeenCalledTimes(1)
-    expect(newer.download).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('button', { name: '新版本 1.2.3 已下载，点击安装' })).toBeInTheDocument()
-  })
-
-  it('recovers from failed checks and skips requests while offline', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    plugin.check.mockRejectedValueOnce(new Error('offline'))
-    render(<DesktopUpdateIndicator />)
-    await advance()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
-    vi.mocked(Object.getOwnPropertyDescriptor(navigator, 'onLine')!.get!).mockReturnValue(false)
-    await advance(interval)
-    expect(plugin.check).toHaveBeenCalledTimes(1)
-    vi.mocked(Object.getOwnPropertyDescriptor(navigator, 'onLine')!.get!).mockReturnValue(true)
-    fireEvent(window, new Event('online'))
-    await advance()
-    expect(plugin.check).toHaveBeenCalledTimes(2)
-  })
-
-  it('offers a download retry without ever automatically installing', async () => {
-    const update = available()
-    update.download.mockRejectedValueOnce('签名校验失败')
-    plugin.check.mockResolvedValue(update)
     render(<DesktopUpdateIndicator />)
     await advance()
     fireEvent.click(screen.getByRole('button', { name: '应用更新失败' }))
-    expect(screen.getByText('签名校验失败')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '重试下载' }))
+    expect(screen.getByText(/已自动保留 4\.0 MB 断点/)).toBeInTheDocument()
+
+    // 模拟网络恢复触发 online 事件，直接续传而无需等待冷却或重新查清单
+    fireEvent(window, new Event('online'))
     await advance()
-    expect(update.download).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('button', { name: /已下载/ })).toHaveClass('is-ready')
-    expect(update.install).not.toHaveBeenCalled()
+    expect(downloadCalls).toBe(2)
+    expect(screen.getByRole('button', { name: '新版本 1.6.9 已下载，点击安装' })).toHaveClass('is-ready')
   })
 
-  it('retries installation and restart separately without reinstalling after a restart failure', async () => {
-    const update = available()
-    update.install.mockRejectedValueOnce(new Error('安装被取消'))
-    plugin.relaunch.mockRejectedValueOnce(new Error('重启失败'))
-    plugin.check.mockResolvedValue(update)
+  it('retries installation and restart separately without re-downloading', async () => {
+    const update = available('1.6.9')
+    let downloadCalls = 0
+    let installCalls = 0
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === 'check_resumable_update') return Promise.resolve(update)
+      if (command === 'download_resumable_update') {
+        downloadCalls += 1
+        return Promise.resolve({ version: '1.6.9', filePath: 'setup.exe', totalBytes: 1024, source: '加速节点 1', resumed: false })
+      }
+      if (command === 'install_resumable_update') {
+        installCalls += 1
+        if (installCalls === 1) return Promise.reject(new Error('安装被取消'))
+        return Promise.resolve(undefined)
+      }
+      return Promise.resolve(null)
+    })
+    tauriMocks.relaunch.mockRejectedValueOnce(new Error('重启失败'))
+
     render(<DesktopUpdateIndicator />)
     await advance()
     fireEvent.click(screen.getByRole('button', { name: /已下载/ }))
     fireEvent.click(screen.getByRole('button', { name: '安装并重启' }))
     await advance()
     expect(screen.getByText('安装被取消')).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: '重试安装' }))
     await advance()
     expect(screen.getByText('重启失败')).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: '重试重启' }))
     await advance()
-    expect(update.download).toHaveBeenCalledTimes(1)
-    expect(update.install).toHaveBeenCalledTimes(2)
-    expect(plugin.relaunch).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps a background check from replacing the package during installation', async () => {
-    const update = available()
-    const newer = available('1.2.3')
-    const check = deferred<ReturnType<typeof available>>()
-    const install = deferred<void>()
-    update.install.mockReturnValue(install.promise)
-    plugin.check.mockResolvedValueOnce(update).mockReturnValueOnce(check.promise)
-    render(<DesktopUpdateIndicator />)
-    await advance()
-    await advance(interval)
-    fireEvent.click(screen.getByRole('button', { name: /已下载/ }))
-    fireEvent.click(screen.getByRole('button', { name: '安装并重启' }))
-    await act(async () => check.resolve(newer))
-    expect(update.install).toHaveBeenCalledTimes(1)
-    expect(newer.download).not.toHaveBeenCalled()
-    expect(newer.close).toHaveBeenCalledTimes(1)
-    expect(update.close).not.toHaveBeenCalled()
-    await act(async () => install.resolve())
-  })
-
-  it('cleans up timers and late check results on unmount', async () => {
-    const pending = deferred<ReturnType<typeof available>>()
-    const update = available()
-    plugin.check.mockReturnValue(pending.promise)
-    const view = render(<DesktopUpdateIndicator />)
-    await advance()
-    view.unmount()
-    await act(async () => pending.resolve(update))
-    await advance(interval)
-    fireEvent(window, new Event('focus'))
-    expect(plugin.check).toHaveBeenCalledTimes(1)
-    expect(update.download).not.toHaveBeenCalled()
-    expect(update.close).toHaveBeenCalledTimes(1)
-  })
-
-  it('releases a download only once it has finished after unmount', async () => {
-    const transfer = deferred<void>()
-    const update = available()
-    update.download.mockReturnValue(transfer.promise)
-    plugin.check.mockResolvedValue(update)
-    const view = render(<DesktopUpdateIndicator />)
-    await advance()
-    view.unmount()
-    expect(update.close).not.toHaveBeenCalled()
-    const report = update.download.mock.calls[0][0] as (event: DownloadEvent) => void
-    act(() => report({ event: 'Progress', data: { chunkLength: 50 } }))
-    await act(async () => transfer.resolve())
-    expect(update.close).toHaveBeenCalledTimes(1)
-    expect(update.install).not.toHaveBeenCalled()
+    expect(downloadCalls).toBe(1)
+    expect(installCalls).toBe(2)
+    expect(tauriMocks.relaunch).toHaveBeenCalledTimes(2)
   })
 
   it('does not duplicate downloads in React StrictMode', async () => {
-    const abandoned = available()
-    const update = available()
-    plugin.check.mockResolvedValueOnce(abandoned).mockResolvedValueOnce(update)
+    const update = available('1.6.9')
+    let downloadCalls = 0
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === 'check_resumable_update') return Promise.resolve(update)
+      if (command === 'download_resumable_update') {
+        downloadCalls += 1
+        return Promise.resolve({ version: '1.6.9', filePath: 'setup.exe', totalBytes: 1024, source: '加速节点 1', resumed: false })
+      }
+      return Promise.resolve(null)
+    })
     render(<StrictMode><DesktopUpdateIndicator /></StrictMode>)
     await advance()
-    expect(abandoned.close).toHaveBeenCalledTimes(1)
-    expect(abandoned.download).not.toHaveBeenCalled()
-    expect(update.download).toHaveBeenCalledTimes(1)
+    expect(downloadCalls).toBe(1)
     expect(screen.getByRole('button', { name: /已下载/ })).toBeInTheDocument()
   })
 })

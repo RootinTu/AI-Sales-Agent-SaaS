@@ -1,5 +1,7 @@
 use tauri::Manager;
 
+mod resumable_updater;
+
 #[cfg(target_os = "windows")]
 const TASKBAR_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/taskbar-dark.png");
 
@@ -9,6 +11,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            resumable_updater::check_resumable_update,
+            resumable_updater::download_resumable_update,
+            resumable_updater::install_resumable_update,
+        ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title("AI Sales Agent");
