@@ -511,4 +511,60 @@ class AiModelServiceTests {
 		assertThat(service.usesIndependentAgentEmbedding(organizationId)).isTrue();
 		assertThat(service.status(organizationId).agent().embeddingModel()).isEqualTo("doubao-embedding-vision-251215");
 	}
+
+	@Test
+	void resetsWeeklyAfpAtMondayMidnightBeijingTimeAndExpiresPreviousWeekCalibration() {
+		// 2026-12-03 14:30+08:00 (周四) -> 本周一 00:00+08:00 为 2026-11-30 00:00+08:00 (2026-11-29T16:00:00Z)
+		var thursdayBeijing = Instant.parse("2026-12-03T06:30:00Z");
+		var mondayMidnightUtc = Instant.parse("2026-11-29T16:00:00Z");
+		assertThat(AiModelService.startOfCurrentWeekMonday(thursdayBeijing)).isEqualTo(mondayMidnightUtc);
+		assertThat(AiModelService.startOfCurrentWeekMonday(mondayMidnightUtc)).isEqualTo(mondayMidnightUtc);
+		// 周日 23:59:59+08:00 仍属于同一周
+		assertThat(AiModelService.startOfCurrentWeekMonday(Instant.parse("2026-12-06T15:59:59Z")))
+				.isEqualTo(mondayMidnightUtc);
+
+		var mapper = mock(AiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var existing = AiModelConfiguration.create(
+				organizationId,
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"enc-qwen",
+				thursdayBeijing);
+		// 上周日 23:50+08:00 校准过 500 AFP 基线（已过本周一 00:00 刷新线，应自动失效）
+		existing.updateAgentAfpCalibration(
+				new java.math.BigDecimal("100"),
+				new java.math.BigDecimal("500"),
+				new java.math.BigDecimal("800"),
+				Instant.parse("2026-11-29T15:50:00Z"),
+				thursdayBeijing);
+		when(mapper.selectById(organizationId)).thenReturn(existing);
+		when(cipher.decrypt(organizationId, "enc-qwen")).thenReturn("sk-qwen");
+
+		var thisWeekRow = new ModelUsageBreakdownRow();
+		thisWeekRow.setProvider("VOLCENGINE_ARK");
+		thisWeekRow.setModel("doubao-seed-2.1-pro");
+		thisWeekRow.setInputTokens(20_000);
+		thisWeekRow.setOutputTokens(0);
+		thisWeekRow.setSuccessfulCalls(2);
+		when(modelCallMapper.selectAgentUsageByModelSince(organizationId, mondayMidnightUtc))
+				.thenReturn(List.of(thisWeekRow));
+
+		var service = new AiModelService(
+				mock(AiOrchestrationClient.class),
+				mapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				Clock.fixed(thursdayBeijing, ZoneOffset.UTC));
+
+		var status = service.status(organizationId);
+		// 上周校准的 500 基线已过期，仅统计本周一 00:00 后的 20,000 * 2.5 / 10,000 = 5.0 AFP
+		assertThat(status.usage().agent().last7DaysAfp()).isEqualTo(5.0);
+		// 30 天内校准基线仍有效（800 AFP）
+		assertThat(status.usage().agent().last30DaysAfp()).isEqualTo(800.0);
+	}
 }

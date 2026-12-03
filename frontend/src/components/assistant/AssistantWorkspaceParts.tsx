@@ -283,7 +283,7 @@ export function AgentUsagePanel({
           {showAfpMeters ? (
             <div className="agent-afp-windows" aria-label="Agent 燃料值 AFP 估算">
               <AfpWindowRow label="近 5 小时" used={fiveHourAfp} limit={fiveHourLimit} />
-              <AfpWindowRow label="近一周" used={weeklyAfp} limit={weeklyLimit} />
+              <AfpWindowRow label="本周（周一刷新）" used={weeklyAfp} limit={weeklyLimit} />
               <AfpWindowRow label="近一月" used={monthlyAfp} limit={monthlyLimit} />
             </div>
           ) : null}

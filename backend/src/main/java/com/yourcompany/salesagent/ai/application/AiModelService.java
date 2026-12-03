@@ -4,7 +4,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URI;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAdjusters;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +48,7 @@ public class AiModelService {
 	public static final double DEFAULT_AGENT_5H_AFP_LIMIT = 2000.0;
 	public static final double DEFAULT_AGENT_7D_AFP_LIMIT = 7000.0;
 	public static final double DEFAULT_AGENT_30D_AFP_LIMIT = 20000.0;
+	public static final ZoneId ARK_BILLING_ZONE = ZoneId.of("Asia/Shanghai");
 	/**
 	 * 方舟 Agent Plan 文本生成模型默认预设（按极速 / 标准 / 进阶分层，已排除即将下线的 kimi-k3）。
 	 * 默认主模型为 doubao-seed-2.1-pro（进阶 2.5x，兼顾推理深度与 Small 套餐 AFP 窗口）。
@@ -753,7 +758,7 @@ public class AiModelService {
 				sinceCalibratedAfp);
 		var last7DaysAfp = resolveWindowAfp(
 				organizationId,
-				now.minus(Duration.ofDays(7)),
+				startOfCurrentWeekMonday(now),
 				calibratedAt,
 				configuration == null ? null : configuration.getAgentAfpBaseline7d(),
 				sinceCalibratedAfp);
@@ -890,13 +895,24 @@ public class AiModelService {
 		return roundAfp(total);
 	}
 
+	/**
+	 * 火山引擎方舟 Agent Plan 周额度按自然周（北京时间每周一 00:00）刷新重置。
+	 */
+	static Instant startOfCurrentWeekMonday(Instant now) {
+		return now.atZone(ARK_BILLING_ZONE)
+				.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+				.toLocalDate()
+				.atStartOfDay(ARK_BILLING_ZONE)
+				.toInstant();
+	}
+
 	private double resolveWindowAfp(
 			UUID organizationId,
-			java.time.Instant windowStart,
-			java.time.Instant calibratedAt,
+			Instant windowStart,
+			Instant calibratedAt,
 			BigDecimal baseline,
 			double sinceCalibratedAfp) {
-		if (calibratedAt != null && baseline != null && calibratedAt.isAfter(windowStart)) {
+		if (calibratedAt != null && baseline != null && !calibratedAt.isBefore(windowStart)) {
 			return roundAfp(baseline.doubleValue() + sinceCalibratedAfp);
 		}
 		return sumRowsAfp(modelCallMapper.selectAgentUsageByModelSince(organizationId, windowStart));

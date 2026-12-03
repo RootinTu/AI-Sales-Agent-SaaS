@@ -735,7 +735,7 @@ function AgentHeaderUsagePill({
           {isArk ? (
             <div className="agent-afp-windows" aria-label="Agent 燃料值 AFP 估算">
               <AfpBarItem label="近 5 小时用量" used={fiveHourAfp} limit={fiveHourLimit} />
-              <AfpBarItem label="近一周用量" used={weeklyAfp} limit={weeklyLimit} />
+              <AfpBarItem label="本周用量（周一刷新）" used={weeklyAfp} limit={weeklyLimit} />
               <AfpBarItem label="近一月用量" used={monthlyAfp} limit={monthlyLimit} />
             </div>
           ) : null}
@@ -940,9 +940,9 @@ function AgentUsageDashboard({
                     />
                   </label>
                   <label>
-                    <span>近一周已用（可选）</span>
+                    <span>本周已用（可选，周一 00:00 刷新）</span>
                     <input
-                      aria-label="近一周已用 AFP"
+                      aria-label="本周已用 AFP"
                       type="number"
                       min={0}
                       step="0.01"
@@ -958,7 +958,7 @@ function AgentUsageDashboard({
                       type="number"
                       min={0}
                       step="0.01"
-                      placeholder="留空同近一周"
+                      placeholder="留空同本周"
                       value={cal30d}
                       onChange={(event) => setCal30d(event.target.value)}
                     />
@@ -979,7 +979,7 @@ function AgentUsageDashboard({
             ) : null}
             <div className="agent-afp-board-bars">
               <AfpBarItem label="近 5 小时用量" used={fiveHourAfp} limit={fiveHourLimit} detailed />
-              <AfpBarItem label="近一周用量" used={weeklyAfp} limit={weeklyLimit} detailed />
+              <AfpBarItem label="本周用量（周一 00:00 刷新）" used={weeklyAfp} limit={weeklyLimit} detailed />
               <AfpBarItem label="近一月用量" used={monthlyAfp} limit={monthlyLimit} detailed />
             </div>
             <p className="agent-usage-io-note">
