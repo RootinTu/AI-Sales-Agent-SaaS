@@ -23,4 +23,15 @@ describe('MarkdownContent', () => {
     expect(screen.getByText('危险链接')).toBeInTheDocument()
     expect(screen.getByText('正文仍可阅读')).toBeInTheDocument()
   })
+
+  it('normalizes headings missing a space after hashes without altering code blocks', () => {
+    render(
+      <MarkdownContent
+        content={'##产品报价与折扣政策核实结果\n\n### 核心要点\n\n```python\n##keep-comment\n```'}
+      />,
+    )
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('产品报价与折扣政策核实结果')
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('核心要点')
+    expect(screen.getByText('##keep-comment')).toBeInTheDocument()
+  })
 })

@@ -11,6 +11,15 @@ export interface MarkdownCitation {
 
 const CITATION_REGEX = /\[资料\s*([0-9]+(?:\s*[,，、]\s*[0-9]+)*)\]/g
 const CODE_SEGMENT_REGEX = /(```[\s\S]*?```|`[^`\n]+`)/g
+// 兜底修复模型漏写或历史记录缺失空格的行首标题（如 `##产品报价`），跳过代码块与常见 #tag/#hex
+const COMPACT_HEADING_REGEX = /(^|\n)(#{2,6}|#(?=[\u4e00-\u9fa5【（《「]))([^\s#])/g
+
+function normalizeMarkdown(content: string) {
+  return content
+    .split(CODE_SEGMENT_REGEX)
+    .map((segment, index) => (index % 2 === 1 ? segment : segment.replace(COMPACT_HEADING_REGEX, '$1$2 $3')))
+    .join('')
+}
 
 /**
  * 将正文中的 [资料 1] / [资料 1, 2] 转换为行内 #cite-N 链接，跳过代码块避免误伤代码文本。
@@ -42,7 +51,7 @@ export function MarkdownContent({
   citations?: MarkdownCitation[]
   onCitationClick?: (citation: MarkdownCitation, index: number) => void
 }) {
-  const renderedContent = injectInlineCitations(content, citations)
+  const renderedContent = injectInlineCitations(normalizeMarkdown(content), citations)
   return (
     <div className="markdown-content">
       <ReactMarkdown

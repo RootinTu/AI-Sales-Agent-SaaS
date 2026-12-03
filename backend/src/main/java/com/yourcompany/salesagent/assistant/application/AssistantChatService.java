@@ -338,12 +338,12 @@ public class AssistantChatService {
 							if (chunk.usage() != null) streamUsage.set(chunk.usage());
 							if (StringUtils.hasText(chunk.providerRequestId())) providerRequestId.set(chunk.providerRequestId());
 							if (StringUtils.hasText(chunk.model())) responseModel.set(chunk.model());
-							if (StringUtils.hasText(chunk.text())) {
+							if (chunk.text() != null && !chunk.text().isEmpty()) {
 								content.append(chunk.text());
 								events.accept("delta", Map.of("text", chunk.text()));
 							}
 						}).blockLast(Duration.ofMinutes(2));
-				if (content.isEmpty()) throw new IllegalStateException("Empty model response");
+				if (!StringUtils.hasText(content.toString())) throw new IllegalStateException("Empty model response");
 				var completedAt = clock.instant();
 				var usage = streamUsage.get();
 				if (usage != null) {
