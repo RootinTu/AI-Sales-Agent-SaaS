@@ -1,6 +1,21 @@
-import { CheckCircle, Database, EnvelopeSimple, WarningCircle } from '@phosphor-icons/react'
+import {
+  ArrowClockwise,
+  ArrowLeft,
+  ArrowRight,
+  Buildings,
+  ChatsCircle,
+  CheckCircle,
+  ClockCounterClockwise,
+  EnvelopeOpen,
+  PaperPlaneTilt,
+  ShieldCheck,
+  Sparkle,
+  UsersThree,
+  WarningCircle,
+} from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
+import { Link, useInRouterContext, useLocation, useNavigate } from 'react-router'
 import {
   getAiModelStatus,
   saveAiModelConfiguration,
@@ -11,12 +26,18 @@ import {
   type AiModelStatus,
 } from '../api/ai-settings-api'
 import { getEmailSettingsStatus, saveEmailSettings, testEmailSettingsConnection, type EmailSettingsStatus } from '../api/email-settings-api'
+import { getMailAccount } from '../api/mail-api'
 import { getSystemHealth } from '../api/system-api'
+import { getWeComBotConfig, type WeComConnectionStatus } from '../api/wecom-api'
+import { useAuth, useIsGuest } from '../auth/use-auth'
+import { formatAfpValue } from '../components/assistant/agent-model-catalog'
+import { formatCompactNumber } from '../components/assistant/assistant-session'
 import { SelectField } from '../components/forms/SelectField'
-import { useIsGuest } from '../auth/use-auth'
 import { MailAccountSettings } from '../components/mail/MailAccountSettings'
 import { WeComBotSettings } from '../components/wecom/WeComBotSettings'
-import { formatAfpValue } from '../components/assistant/agent-model-catalog'
+import './settings-hub.css'
+
+export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'wecom'
 
 interface AiModelSettingsFormProps {
   status?: AiModelStatus
@@ -39,6 +60,63 @@ const PROVIDER_LABELS: Record<string, string> = {
   QWEN: '通义千问（百炼）',
   VOLCENGINE_ARK: '火山引擎（方舟 Agent Plan）',
   OPENAI_COMPATIBLE: 'OpenAI 兼容',
+}
+
+const WECOM_STATUS_LABELS: Record<WeComConnectionStatus, string> = {
+  CONNECTED: '长连接已在线',
+  CONNECTING: '正在连接…',
+  DISCONNECTED: '未连接',
+  ERROR: '连接异常',
+  DISABLED: '未开启',
+}
+
+const SUBPAGE_TABS: Array<{ key: Exclude<SettingsSection, 'hub'>; label: string }> = [
+  { key: 'model', label: 'AI 模型' },
+  { key: 'email', label: '发件邮箱' },
+  { key: 'mailbox', label: '邮件回复接收' },
+  { key: 'wecom', label: '企微机器人' },
+]
+
+function parseSectionFromLocation(search: string, hash: string): SettingsSection {
+  const params = new URLSearchParams(search)
+  const fromQuery = params.get('section')
+  if (fromQuery === 'model' || fromQuery === 'email' || fromQuery === 'mailbox' || fromQuery === 'wecom') {
+    return fromQuery
+  }
+  const normalizedHash = hash.replace(/^#/, '')
+  if (normalizedHash === 'model') return 'model'
+  if (normalizedHash === 'email-settings') return 'email'
+  if (normalizedHash === 'mailbox-settings') return 'mailbox'
+  if (normalizedHash === 'wecom-bot-settings') return 'wecom'
+  return 'hub'
+}
+
+function RouterSettingsPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const section = parseSectionFromLocation(location.search, location.hash)
+  const setSection = (next: SettingsSection) => {
+    if (next === 'hub') {
+      void navigate('/app/settings')
+    } else {
+      void navigate(`/app/settings?section=${next}`)
+    }
+  }
+  return <SettingsPageView section={section} setSection={setSection} inRouter />
+}
+
+function StandaloneSettingsPage() {
+  const [section, setSection] = useState<SettingsSection>(() => (
+    typeof window !== 'undefined'
+      ? parseSectionFromLocation(window.location.search, window.location.hash)
+      : 'hub'
+  ))
+  return <SettingsPageView section={section} setSection={setSection} inRouter={false} />
+}
+
+export function SettingsPage() {
+  const inRouter = useInRouterContext()
+  return inRouter ? <RouterSettingsPage /> : <StandaloneSettingsPage />
 }
 
 function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
@@ -349,13 +427,28 @@ function EmailSettingsForm({ status, isGuest }: EmailSettingsFormProps) {
   )
 }
 
-export function SettingsPage() {
+function SettingsPageView({
+  section,
+  setSection,
+  inRouter,
+}: {
+  section: SettingsSection
+  setSection: (next: SettingsSection) => void
+  inRouter: boolean
+}) {
   const isGuest = useIsGuest()
+  const session = useAuth()
+
   const healthQuery = useQuery({ queryKey: ['system-health'], queryFn: getSystemHealth })
   const modelQuery = useQuery({ queryKey: ['ai-model-status'], queryFn: getAiModelStatus })
   const emailQuery = useQuery({ queryKey: ['email-settings-status'], queryFn: getEmailSettingsStatus })
+  const mailAccountQuery = useQuery({ queryKey: ['mail-account'], queryFn: getMailAccount })
+  const wecomQuery = useQuery({ queryKey: ['wecom-bot-config'], queryFn: getWeComBotConfig })
+
   const modelStatus = modelQuery.data
   const emailStatus = emailQuery.data
+  const mailAccount = mailAccountQuery.data
+  const wecomConfig = wecomQuery.data
 
   const modelStatusLabel = modelQuery.isPending
     ? '检查中'
@@ -364,6 +457,7 @@ export function SettingsPage() {
       : modelStatus?.apiKeyConfigured
         ? '主密钥不可用'
         : '待配置'
+
   const emailStatusLabel = emailQuery.isPending
     ? '检查中'
     : emailStatus?.ready
@@ -372,79 +466,341 @@ export function SettingsPage() {
         ? '主密钥不可用'
         : '待配置'
 
+  const mailAccountStatusLabel = mailAccountQuery.isPending
+    ? '检查中'
+    : isGuest
+      ? '演示配置'
+      : mailAccount?.enabled
+        ? '同步已开启'
+        : mailAccount?.passwordConfigured
+          ? '同步未开启'
+          : '待配置'
+
+  const wecomStatus = wecomConfig?.connectionStatus ?? 'DISABLED'
+  const wecomStatusLabel = wecomQuery.isPending
+    ? '检查中'
+    : isGuest
+      ? '演示配置'
+      : WECOM_STATUS_LABELS[wecomStatus]
+
+  const wecomBadgeClass = wecomStatus === 'CONNECTED'
+    ? 'status-success'
+    : wecomStatus === 'ERROR'
+      ? 'status-error'
+      : wecomStatus === 'CONNECTING'
+        ? 'status-loading'
+        : 'status-muted'
+
+  const isAdmin = ['OWNER', 'ADMIN'].includes(session.role)
+
   return (
-    <section className="module-page settings-page">
+    <section className="module-page settings-page settings-hub-page">
       <header className="page-heading module-heading">
-        <div><p className="eyebrow">工作区配置</p><h1>设置</h1><p>配置组织、销售规则、模型和外部系统连接。</p></div>
+        <div>
+          <p className="eyebrow">工作区配置</p>
+          <h1>设置</h1>
+          <p>{section === 'hub' ? '按模块管理 AI 模型、邮件收发与企业微信机器人，点击卡片进入专属配置页。' : '修改后实时生效，敏感密钥均采用 AES-GCM 密文存储。'}</p>
+        </div>
+        <div className="settings-health-pill" aria-label="后端服务状态">
+          <span className="settings-health-pill-info">
+            <i className={`settings-health-dot${healthQuery.isSuccess ? ' is-up' : healthQuery.isError ? ' is-down' : ''}`} />
+            <span>
+              后端 API · {healthQuery.isPending ? '检查中' : healthQuery.isSuccess ? '已连接' : '连接异常'}
+            </span>
+          </span>
+          <button
+            className="settings-health-refresh"
+            type="button"
+            onClick={() => void healthQuery.refetch()}
+          >
+            <ArrowClockwise size={12} />重新检查
+          </button>
+        </div>
       </header>
 
-      <div className="settings-content">
-          <section className="surface settings-section" id="integrations">
-            <div className="panel-header"><div><h2>系统连接</h2><p>管理业务数据和运行服务</p></div></div>
-            <div className="integration-list">
-              <div>
-                <span className="integration-icon"><Database size={18} /></span>
-                <span><strong>后端 API</strong><small>http://localhost:8080</small></span>
-                {healthQuery.isPending ? <span className="status-badge status-loading">检查中</span> : healthQuery.isSuccess ? <span className="status-badge status-success"><CheckCircle size={11} />已连接</span> : <span className="status-badge status-error"><WarningCircle size={11} />未连接</span>}
-                <button className="compact-button" type="button" onClick={() => void healthQuery.refetch()}>重新检查</button>
+      {section === 'hub' ? (
+        <div className="settings-content">
+          <section className="settings-hub-block" aria-label="核心集成配置">
+            <div className="settings-hub-block-head">
+              <h2>核心通道与集成</h2>
+              <p>点击任意卡片进入对应的详细设置页</p>
+            </div>
+
+            <div className="settings-hub-grid">
+              <button
+                type="button"
+                id="model"
+                className="settings-hub-card"
+                onClick={() => setSection('model')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-ai"><Sparkle size={20} weight="duotone" /></span>
+                    <div>
+                      <h3>AI 模型与自主 Agent</h3>
+                      <p>默认主模型、知识库向量模型与方舟 Agent Plan 独立通道</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${modelStatus?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {modelStatus?.ready ? <CheckCircle size={11} /> : null}{modelStatusLabel}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>默认主模型</span>
+                    <strong>{modelStatus?.model || '未配置'}</strong>
+                  </div>
+                  <div>
+                    <span>自主 Agent 通道</span>
+                    <strong>{modelStatus?.agent?.enabled ? (modelStatus.agent.model || '已启用') : '沿用默认模型'}</strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span>
+                    {modelStatus?.usage
+                      ? `累计用量 ${formatCompactNumber(modelStatus.usage.totalTokens)} Token · ${modelStatus.usage.successfulCalls} 次调用`
+                      : '配置 API Key 后支持一键测试连接'}
+                  </span>
+                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                id="email-settings"
+                className="settings-hub-card"
+                onClick={() => setSection('email')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-smtp"><PaperPlaneTilt size={20} weight="duotone" /></span>
+                    <div>
+                      <h3>发件邮箱（SMTP）</h3>
+                      <p>审批通过后自动发送客户跟进邮件与报价单附件</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${emailStatus?.ready ? 'status-success' : emailQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {emailStatus?.ready ? <CheckCircle size={11} /> : null}{emailStatusLabel}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>SMTP 服务器</span>
+                    <strong>{emailStatus?.host ? `${emailStatus.host}:${emailStatus.port ?? 587}` : '未配置'}</strong>
+                  </div>
+                  <div>
+                    <span>发件人地址</span>
+                    <strong>{emailStatus?.fromAddress || '未配置'}</strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span>{emailStatus?.passwordConfigured ? '授权码已加密存储' : '支持 SSL / STARTTLS 加密传输'}</span>
+                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                id="mailbox-settings"
+                className="settings-hub-card"
+                onClick={() => setSection('mailbox')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-imap"><EnvelopeOpen size={20} weight="duotone" /></span>
+                    <div>
+                      <h3>邮件回复接收（IMAP）</h3>
+                      <p>自动同步客户回信、关联客户会话并生成回复待办</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${mailAccount?.enabled && !isGuest ? 'status-success' : mailAccountQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {mailAccount?.enabled && !isGuest ? <CheckCircle size={11} /> : null}{mailAccountStatusLabel}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>IMAP 服务器</span>
+                    <strong>{mailAccount?.host ? `${mailAccount.host}:${mailAccount.port}` : '未配置'}</strong>
+                  </div>
+                  <div>
+                    <span>收信账号</span>
+                    <strong>{mailAccount?.username || '未配置'}</strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span className={mailAccount?.lastError ? 'settings-hub-card-error' : undefined}>
+                    {mailAccount?.lastError
+                      ? mailAccount.lastError
+                      : mailAccount?.lastSyncAt
+                        ? `最近同步：${formatShortTime(mailAccount.lastSyncAt)}`
+                        : '按组织配置团队共享收信箱'}
+                  </span>
+                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                id="wecom-bot-settings"
+                className="settings-hub-card"
+                onClick={() => setSection('wecom')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-wecom"><ChatsCircle size={20} weight="duotone" /></span>
+                    <div>
+                      <h3>企业微信智能机器人</h3>
+                      <p>长连接按需接收文件，直接导入线索表格与企业知识库</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${wecomBadgeClass}`}>
+                    {wecomStatus === 'CONNECTED' ? <CheckCircle size={11} /> : wecomStatus === 'ERROR' ? <WarningCircle size={11} /> : null}
+                    {wecomStatusLabel}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>Bot ID</span>
+                    <strong>{wecomConfig?.botId || '未配置'}</strong>
+                  </div>
+                  <div>
+                    <span>自动导入能力</span>
+                    <strong>
+                      {wecomConfig
+                        ? [wecomConfig.autoImportLeads ? '线索表格' : null, wecomConfig.autoImportKnowledge ? '知识库' : null].filter(Boolean).join(' · ') || '已暂停'
+                        : '线索表格 · 知识库'}
+                    </strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span className={wecomConfig?.lastError ? 'settings-hub-card-error' : undefined}>
+                    {wecomConfig?.lastError
+                      ? wecomConfig.lastError
+                      : wecomConfig?.recentImports?.length
+                        ? `最近已记录 ${wecomConfig.recentImports.length} 次企微导入`
+                        : '无需公网域名或 IP 白名单'}
+                  </span>
+                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          {inRouter ? (
+            <section className="settings-hub-block" aria-label="工作区与治理快捷入口">
+              <div className="settings-hub-block-head">
+                <h2>组织与治理</h2>
+                <p>成员角色、企微绑定、多团队工作区与审批审计入口</p>
               </div>
-              <div>
-                <span className="integration-icon"><Database size={18} /></span>
-                <span><strong>CRM 集成</strong><small>同步客户、联系人与商机数据</small></span>
-                <span className="status-badge status-muted">未配置</span>
-                <button className="compact-button" type="button" disabled>配置</button>
+              <div className="settings-quick-grid">
+                {isAdmin ? (
+                  <>
+                    <Link className="settings-quick-card" to="/app/admin/members">
+                      <span className="settings-quick-icon"><UsersThree size={18} /></span>
+                      <span>
+                        <strong>成员与企微绑定</strong>
+                        <small>角色权限、Token 额度与企微 UserID</small>
+                      </span>
+                      <ArrowRight size={14} className="settings-quick-arrow" />
+                    </Link>
+                    <Link className="settings-quick-card" to="/app/admin/team">
+                      <span className="settings-quick-icon"><Buildings size={18} /></span>
+                      <span>
+                        <strong>团队与工作区</strong>
+                        <small>团队资料、套餐预算与工作区切换</small>
+                      </span>
+                      <ArrowRight size={14} className="settings-quick-arrow" />
+                    </Link>
+                  </>
+                ) : null}
+                <Link className="settings-quick-card" to="/app/approvals">
+                  <span className="settings-quick-icon"><ShieldCheck size={18} /></span>
+                  <span>
+                    <strong>审批中心</strong>
+                    <small>高风险发信与跟进动作人工确认</small>
+                  </span>
+                  <ArrowRight size={14} className="settings-quick-arrow" />
+                </Link>
+                <Link className="settings-quick-card" to="/app/audit-logs">
+                  <span className="settings-quick-icon"><ClockCounterClockwise size={18} /></span>
+                  <span>
+                    <strong>操作审计日志</strong>
+                    <small>追踪成员配置修改、导入与审批记录</small>
+                  </span>
+                  <ArrowRight size={14} className="settings-quick-arrow" />
+                </Link>
               </div>
-              <div>
-                <span className="integration-icon"><EnvelopeSimple size={18} /></span>
-                <span><strong>发件邮箱</strong><small>审批通过后用于真实发送客户邮件</small></span>
-                <span className={`status-badge ${emailStatus?.ready ? 'status-success' : emailQuery.isError ? 'status-error' : 'status-muted'}`}>{emailStatus?.ready ? <CheckCircle size={11} /> : null}{emailStatusLabel}</span>
-                <a className="compact-button" href="#email-settings">配置</a>
+            </section>
+          ) : null}
+        </div>
+      ) : (
+        <div className="settings-content">
+          <div className="settings-subpage-bar">
+            <button
+              type="button"
+              className="settings-back-button"
+              onClick={() => setSection('hub')}
+            >
+              <ArrowLeft size={14} />返回全部设置
+            </button>
+            <div className="settings-subpage-tabs" role="tablist" aria-label="设置模块切换">
+              {SUBPAGE_TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={section === tab.key}
+                  className={`settings-subpage-tab${section === tab.key ? ' is-active' : ''}`}
+                  onClick={() => setSection(tab.key)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {section === 'model' ? (
+            <section className="surface settings-section" id="model">
+              <div className="panel-header">
+                <div><h2>AI 模型</h2><p>支持默认模型（MCP 助手与知识库）与自主 Agent 专用通道（如火山引擎方舟 Agent Plan）分流</p></div>
+                <span className={`status-badge ${modelStatus?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
+                  {modelStatus?.ready ? <CheckCircle size={11} /> : null}{modelStatusLabel}
+                </span>
               </div>
-            </div>
-          </section>
+              {modelQuery.isPending
+                ? <div className="settings-form" role="status">正在读取模型配置…</div>
+                : <AiModelSettingsForm status={modelStatus} isGuest={isGuest} />}
+            </section>
+          ) : null}
 
-          <section className="surface settings-section" id="model">
-            <div className="panel-header">
-              <div><h2>AI 模型</h2><p>支持默认模型（MCP 助手与知识库）与自主 Agent 专用通道（如火山引擎方舟 Agent Plan）分流</p></div>
-              <span className={`status-badge ${modelStatus?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
-                {modelStatus?.ready ? <CheckCircle size={11} /> : null}{modelStatusLabel}
-              </span>
-            </div>
-            {modelQuery.isPending
-              ? <div className="settings-form" role="status">正在读取模型配置…</div>
-              : <AiModelSettingsForm status={modelStatus} isGuest={isGuest} />}
-          </section>
+          {section === 'email' ? (
+            <section className="surface settings-section" id="email-settings">
+              <div className="panel-header">
+                <div><h2>发件邮箱</h2><p>配置审批通过后发送客户邮件的 SMTP 通道</p></div>
+                <span className={`status-badge ${emailStatus?.ready ? 'status-success' : emailQuery.isError ? 'status-error' : 'status-muted'}`}>
+                  {emailStatus?.ready ? <CheckCircle size={11} /> : null}{emailStatusLabel}
+                </span>
+              </div>
+              {emailQuery.isPending
+                ? <div className="settings-form" role="status">正在读取邮箱配置…</div>
+                : <EmailSettingsForm status={emailStatus} isGuest={isGuest} />}
+            </section>
+          ) : null}
 
-          <section className="surface settings-section" id="email-settings">
-            <div className="panel-header">
-              <div><h2>发件邮箱</h2><p>配置审批通过后发送客户邮件的 SMTP 通道</p></div>
-              <span className={`status-badge ${emailStatus?.ready ? 'status-success' : emailQuery.isError ? 'status-error' : 'status-muted'}`}>
-                {emailStatus?.ready ? <CheckCircle size={11} /> : null}{emailStatusLabel}
-              </span>
-            </div>
-            {emailQuery.isPending
-              ? <div className="settings-form" role="status">正在读取邮箱配置…</div>
-              : <EmailSettingsForm status={emailStatus} isGuest={isGuest} />}
-          </section>
+          {section === 'mailbox' ? <MailAccountSettings /> : null}
 
-          <MailAccountSettings />
-
-          <WeComBotSettings />
-
-          <section className="surface settings-section" id="approval-policy">
-            <div className="panel-header"><div><h2>审批策略</h2><p>确定哪些 Agent 动作必须经过人工确认</p></div></div>
-            <div className="setting-switch-list">
-              <label><span><strong>发送客户消息</strong><small>邮件、短信和企业微信消息</small></span><input type="checkbox" defaultChecked disabled={isGuest} /></label>
-              <label><span><strong>更新敏感 CRM 字段</strong><small>商机金额、阶段和关闭原因</small></span><input type="checkbox" defaultChecked disabled={isGuest} /></label>
-              <label><span><strong>创建内部跟进任务</strong><small>仅影响工作区内部数据</small></span><input type="checkbox" disabled={isGuest} /></label>
-            </div>
-          </section>
-
-          <section className="surface settings-section" id="members">
-            <div className="panel-header"><div><h2>成员权限</h2><p>当前工作区成员</p></div></div>
-            <div className="member-row"><span className="user-avatar">管</span><span><strong>系统管理员</strong><small>当前用户</small></span><span className="stage-label">管理员</span></div>
-          </section>
-      </div>
+          {section === 'wecom' ? <WeComBotSettings /> : null}
+        </div>
+      )}
     </section>
   )
+}
+
+function formatShortTime(value: string) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value))
 }

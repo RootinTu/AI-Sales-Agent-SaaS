@@ -61,7 +61,8 @@ describe('SettingsPage', () => {
     )
 
     expect(await screen.findAllByText('待配置')).not.toHaveLength(0)
-    const modelSection = screen.getByRole('heading', { name: 'AI 模型' }).closest('section')
+    await user.click(screen.getByRole('button', { name: /AI 模型与自主 Agent/ }))
+    const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')
     expect(modelSection).not.toBeNull()
     const modelForm = within(modelSection!)
     expect(modelForm.getByDisplayValue('qwen-plus')).toBeInTheDocument()
@@ -190,6 +191,7 @@ describe('SettingsPage', () => {
       </QueryClientProvider>,
     )
 
+    await user.click(await screen.findByRole('button', { name: /AI 模型与自主 Agent/ }))
     const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')!
     const modelForm = within(modelSection)
     expect(await modelForm.findByText('按模型用量统计')).toBeInTheDocument()
@@ -318,6 +320,7 @@ describe('SettingsPage', () => {
       </QueryClientProvider>,
     )
 
+    await user.click(await screen.findByRole('button', { name: /AI 模型与自主 Agent/ }))
     const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')!
     const modelForm = within(modelSection)
 
@@ -336,4 +339,32 @@ describe('SettingsPage', () => {
       && fetchRequestMethod(input, init) === 'POST'
     ))).toBe(true)
   }, 15000)
+
+  it('默认展示卡片式总览页，点击卡片可进入企微机器人等专属设置页并返回', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = fetchRequestUrl(input)
+      if (url.endsWith('/api/v1/ai/model')) {
+        return new Response(JSON.stringify({ provider: 'QWEN', model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyConfigured: true, ready: true, status: 'READY' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/email/settings')) {
+        return new Response(JSON.stringify({ host: 'smtp.qq.com', port: 465, username: 'sales@qq.com', fromAddress: 'sales@qq.com', smtpAuth: true, starttlsEnabled: true, starttlsRequired: false, passwordConfigured: true, ready: true, status: 'READY' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ service: 'sales-agent', status: 'UP', timestamp: '2026-12-04T05:00:00Z' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const user = userEvent.setup()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SettingsPage />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /企业微信智能机器人/ }))
+    expect(await screen.findByLabelText('企微 Bot ID')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /返回全部设置/ }))
+    expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
+  })
 })
