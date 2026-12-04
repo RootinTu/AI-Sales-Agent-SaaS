@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v1.7.1"
+        default: "desktop-v1.8.0"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 1.7.1。
+            AI Sales Agent 1.8.0。
 
-            - 重构「设置」页为「卡片式总览主页 + 独立专属子设置页」：一屏展示 AI 模型、发件邮箱（SMTP）、邮件回复接收（IMAP）与企业微信智能机器人四大通道状态，点击卡片进入独立配置页并支持顶部模块快切与深链直达。
-            - 清理设置页中历史遗留的占位条目，新增「组织与治理」真实快捷入口（成员与企微绑定、团队与工作区、审批中心、操作审计日志）。
+            - 新增「Telegram Bot 外贸客服」全链路闭环（$0/月永久免费、@BotFather 30 秒零审核接入）：支持自定义反代 API 地址、后台轮询与 HTTPS Webhook 双模式收信、`/start` 自动欢迎语与一键复制 `https://t.me/<Bot>` 海外获客链接。
+            - 新增独立「Telegram 客户工作台」（`/app/telegram`）：统一接待海外买家询盘，支持买家客户端语种识别、一键建线索/关联老客户并回填客户互动记录、AI 意向分析、结合企业知识库的多语种外贸回复起草与人工核对直发。
+            - 「设置」页第 4 张通道卡片升级为「Telegram Bot 外贸客服」，默认关闭未使用的企微长连接。
 
-            完整发布说明见仓库 docs/releases/1.7.1.md。
+            完整发布说明见仓库 docs/releases/1.8.0.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
