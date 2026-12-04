@@ -1,0 +1,946 @@
+package com.yourcompany.salesagent.telegram.application;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yourcompany.salesagent.ai.application.AiModelService;
+import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
+import com.yourcompany.salesagent.ai.application.ModelCallRecorder;
+import com.yourcompany.salesagent.ai.application.ModelUsage;
+import com.yourcompany.salesagent.ai.infrastructure.AiOrchestrationClient;
+import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.auth.security.BusinessAccess;
+import com.yourcompany.salesagent.customer.domain.CustomerSource;
+import com.yourcompany.salesagent.knowledge.api.KnowledgeQueryRequest;
+import com.yourcompany.salesagent.knowledge.application.KnowledgeService;
+import com.yourcompany.salesagent.lead.api.LeadUpsertRequest;
+import com.yourcompany.salesagent.lead.application.LeadService;
+import com.yourcompany.salesagent.lead.domain.LeadStatus;
+import com.yourcompany.salesagent.shared.security.SecretCipher;
+import com.yourcompany.salesagent.telegram.api.TelegramAccountRequest;
+import com.yourcompany.salesagent.telegram.api.TelegramAccountResponse;
+import com.yourcompany.salesagent.telegram.api.TelegramAccountTestResponse;
+import com.yourcompany.salesagent.telegram.api.TelegramAnalysisResponse;
+import com.yourcompany.salesagent.telegram.api.TelegramConversationResponse;
+import com.yourcompany.salesagent.telegram.api.TelegramCreateLeadRequest;
+import com.yourcompany.salesagent.telegram.api.TelegramDraftRequest;
+import com.yourcompany.salesagent.telegram.api.TelegramDraftResponse;
+import com.yourcompany.salesagent.telegram.api.TelegramLinkRequest;
+import com.yourcompany.salesagent.telegram.api.TelegramMessageResponse;
+import com.yourcompany.salesagent.telegram.api.TelegramSendRequest;
+import com.yourcompany.salesagent.telegram.api.TelegramSyncResponse;
+import com.yourcompany.salesagent.telegram.config.TelegramProperties;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotClient;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramConversationRow;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramMapper;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramMessageRow;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Telegram 外贸客服核心业务服务：
+ * Bot 账号配置、Webhook 绑定/解绑、会话收件箱、建线索与客户关联、AI 意向分析、AI 多语种起草与人工确认直发。
+ */
+@Service
+public class TelegramService {
+
+	private static final Logger log = LoggerFactory.getLogger(TelegramService.class);
+	private static final Set<String> ADMIN_ROLES = Set.of("OWNER", "ADMIN");
+	private static final Set<String> TEAM_SCOPE_ROLES = Set.of("OWNER", "ADMIN", "MANAGER");
+	private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+	private static final String DEFAULT_WELCOME = "Hello! Thanks for reaching out. Please share the products, quantity, and destination port you are interested in, and our sales specialist will reply shortly.";
+
+	private final TelegramMapper mapper;
+	private final TelegramProperties properties;
+	private final TelegramBotClient botClient;
+	private final TelegramUpdateService updateService;
+	private final SecretCipher secretCipher;
+	private final LeadService leadService;
+	private final AiModelService aiModelService;
+	private final AiOrchestrationClient aiOrchestrationClient;
+	private final ModelCallRecorder modelCallRecorder;
+	private final KnowledgeService knowledgeService;
+	private final ObjectMapper objectMapper;
+	private final TransactionTemplate transactionTemplate;
+	private final Clock clock;
+
+	public TelegramService(
+			TelegramMapper mapper,
+			TelegramProperties properties,
+			TelegramBotClient botClient,
+			TelegramUpdateService updateService,
+			SecretCipher secretCipher,
+			LeadService leadService,
+			AiModelService aiModelService,
+			AiOrchestrationClient aiOrchestrationClient,
+			ModelCallRecorder modelCallRecorder,
+			KnowledgeService knowledgeService,
+			ObjectMapper objectMapper,
+			PlatformTransactionManager transactionManager,
+			Clock clock) {
+		this.mapper = mapper;
+		this.properties = properties;
+		this.botClient = botClient;
+		this.updateService = updateService;
+		this.secretCipher = secretCipher;
+		this.leadService = leadService;
+		this.aiModelService = aiModelService;
+		this.aiOrchestrationClient = aiOrchestrationClient;
+		this.modelCallRecorder = modelCallRecorder;
+		this.knowledgeService = knowledgeService;
+		this.objectMapper = objectMapper;
+		this.transactionTemplate = new TransactionTemplate(transactionManager);
+		this.clock = clock;
+	}
+
+	public TelegramAccountResponse getAccount(AuthPrincipal actor) {
+		var orgId = BusinessAccess.organizationId(actor);
+		var row = mapper.selectAccount(orgId);
+		return toAccountResponse(orgId, row);
+	}
+
+	public TelegramAccountResponse saveAccount(AuthPrincipal actor, TelegramAccountRequest request) {
+		requireAdmin(actor);
+		var orgId = actor.organizationId();
+		var apiBaseUrl = validateApiBaseUrl(request.apiBaseUrl());
+		var welcomeMessage = trimToNull(request.welcomeMessage());
+		var now = clock.instant();
+
+		var saved = transactionTemplate.execute(status -> {
+			var existing = mapper.selectAccount(orgId);
+			if (existing == null) {
+				if (!StringUtils.hasText(request.botToken())) {
+					throw new TelegramWorkflowException("首次配置请填写 @BotFather 下发的 Bot Token");
+				}
+				var row = new TelegramBotAccountRow();
+				row.setOrganizationId(orgId);
+				row.setEncryptedBotToken(secretCipher.encrypt(orgId, request.botToken().strip()));
+				row.setApiBaseUrl(apiBaseUrl);
+				row.setWebhookSecret(generateWebhookSecret());
+				row.setWelcomeMessage(welcomeMessage != null ? welcomeMessage : DEFAULT_WELCOME);
+				row.setEnabled(request.enabled());
+				row.setPollingEnabled(request.pollingEnabled());
+				row.setLastError(null);
+				row.setVersion(0L);
+				row.setCreatedAt(now);
+				row.setUpdatedAt(now);
+				mapper.insertAccount(row);
+			}
+			else {
+				if (request.version() != null && request.version() != existing.getVersion()) {
+					throw new OptimisticLockingFailureException("Telegram 配置已被其他成员修改，请刷新后重试");
+				}
+				if (StringUtils.hasText(request.botToken())) {
+					existing.setEncryptedBotToken(secretCipher.encrypt(orgId, request.botToken().strip()));
+				}
+				existing.setApiBaseUrl(apiBaseUrl);
+				if (!StringUtils.hasText(existing.getWebhookSecret())) {
+					existing.setWebhookSecret(generateWebhookSecret());
+				}
+				existing.setWelcomeMessage(welcomeMessage);
+				existing.setEnabled(request.enabled());
+				existing.setPollingEnabled(request.pollingEnabled());
+				existing.setLastError(null);
+				existing.setUpdatedAt(now);
+				if (mapper.updateAccount(existing) == 0) {
+					throw new OptimisticLockingFailureException("Telegram 配置已被其他成员修改，请刷新后重试");
+				}
+			}
+			return mapper.selectAccount(orgId);
+		});
+		return toAccountResponse(orgId, saved);
+	}
+
+	public TelegramAccountTestResponse testAccount(AuthPrincipal actor) {
+		requireAdmin(actor);
+		var orgId = actor.organizationId();
+		var account = requireConfiguredAccount(orgId);
+		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
+		var now = clock.instant();
+		try {
+			var profile = botClient.getMe(account.getApiBaseUrl(), token);
+			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
+					orgId, profile.botId(), profile.username(), profile.displayName(), null, now));
+			var botLink = buildBotLink(profile.username());
+			return new TelegramAccountTestResponse(
+					true,
+					profile.botId(),
+					profile.username(),
+					profile.displayName(),
+					botLink,
+					"连接成功，已识别机器人 @" + (profile.username() != null ? profile.username() : profile.displayName()));
+		}
+		catch (TelegramWorkflowException exception) {
+			var errorMsg = truncate(exception.getMessage(), 480);
+			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
+					orgId, null, null, null, errorMsg, now));
+			throw exception;
+		}
+	}
+
+	public TelegramAccountResponse bindWebhook(AuthPrincipal actor, String rawWebhookUrl) {
+		requireAdmin(actor);
+		var orgId = actor.organizationId();
+		var webhookUrl = validateWebhookUrl(rawWebhookUrl);
+		var account = requireConfiguredAccount(orgId);
+		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
+		var secret = StringUtils.hasText(account.getWebhookSecret()) ? account.getWebhookSecret() : generateWebhookSecret();
+		botClient.setWebhook(account.getApiBaseUrl(), token, webhookUrl, secret);
+		var now = clock.instant();
+		var updated = transactionTemplate.execute(status -> {
+			mapper.updateWebhookState(orgId, webhookUrl, false, null, now);
+			return mapper.selectAccount(orgId);
+		});
+		return toAccountResponse(orgId, updated);
+	}
+
+	public TelegramAccountResponse unbindWebhook(AuthPrincipal actor) {
+		requireAdmin(actor);
+		var orgId = actor.organizationId();
+		var account = requireConfiguredAccount(orgId);
+		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
+		botClient.deleteWebhook(account.getApiBaseUrl(), token);
+		var now = clock.instant();
+		var updated = transactionTemplate.execute(status -> {
+			mapper.updateWebhookState(orgId, null, true, null, now);
+			return mapper.selectAccount(orgId);
+		});
+		return toAccountResponse(orgId, updated);
+	}
+
+	public TelegramSyncResponse syncUpdates(AuthPrincipal actor) {
+		BusinessAccess.requireWriter(actor);
+		var result = updateService.syncNow(actor.organizationId());
+		var message = result.imported() > 0
+				? "已同步 " + result.imported() + " 条新的 Telegram 客户消息"
+				: "当前暂无新的 Telegram 客户消息";
+		return new TelegramSyncResponse(result.imported(), result.lastUpdateId(), message);
+	}
+
+	public IPage<TelegramConversationResponse> findConversations(
+			AuthPrincipal actor, String filter, String query, int page, int size) {
+		var orgId = BusinessAccess.organizationId(actor);
+		var normalizedFilter = normalizeFilter(filter);
+		var rows = mapper.selectConversations(
+				Page.of(page + 1L, size),
+				orgId,
+				actor.memberId(),
+				hasTeamScope(actor),
+				normalizedFilter,
+				trimToNull(query));
+		return rows.convert(TelegramConversationResponse::from);
+	}
+
+	public List<TelegramMessageResponse> getMessages(AuthPrincipal actor, UUID conversationId) {
+		var orgId = BusinessAccess.organizationId(actor);
+		var conversation = requireConversation(actor, conversationId);
+		if (conversation.getUnreadCount() > 0) {
+			var now = clock.instant();
+			transactionTemplate.executeWithoutResult(status ->
+					mapper.markConversationRead(orgId, conversationId, now));
+		}
+		return mapper.selectConversationMessages(orgId, conversationId, 200)
+				.stream()
+				.map(TelegramMessageResponse::from)
+				.toList();
+	}
+
+	public TelegramConversationResponse linkCustomer(
+			AuthPrincipal actor, UUID conversationId, TelegramLinkRequest request) {
+		BusinessAccess.requireWriter(actor);
+		var orgId = actor.organizationId();
+		var conversation = requireConversation(actor, conversationId);
+		var customer = mapper.selectCustomer(orgId, request.customerId());
+		if (customer == null) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的客户档案");
+		}
+		var now = clock.instant();
+		var ownerId = customer.ownerMemberId() != null ? customer.ownerMemberId() : actor.memberId();
+		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
+
+		var updated = transactionTemplate.execute(status -> {
+			mapper.linkConversationCustomer(orgId, conversationId, customer.id(), ownerId, nextStatus, now);
+			backfillInteractions(orgId, conversation, customer.id(), now);
+			return mapper.selectConversation(orgId, conversationId);
+		});
+		return TelegramConversationResponse.from(updated);
+	}
+
+	public TelegramConversationResponse createLeadFromConversation(
+			AuthPrincipal actor, UUID conversationId, TelegramCreateLeadRequest request) {
+		BusinessAccess.requireWriter(actor);
+		var orgId = actor.organizationId();
+		var conversation = requireConversation(actor, conversationId);
+		var telegramHandle = StringUtils.hasText(conversation.getUsername())
+				? "@" + conversation.getUsername()
+				: "chat:" + conversation.getChatId();
+		var nextAction = StringUtils.hasText(request.nextAction())
+				? request.nextAction().strip()
+				: "跟进 Telegram 询盘（" + telegramHandle + "）";
+
+		var lead = leadService.createLead(actor, new LeadUpsertRequest(
+				request.company().strip(),
+				trimToNull(request.industry()),
+				request.contactName().strip(),
+				trimToNull(request.contactEmail()),
+				trimToNull(request.contactPhone()),
+				trimToNull(request.contactTitle()),
+				CustomerSource.API,
+				LeadStatus.NEW,
+				actor.memberId(),
+				70,
+				nextAction,
+				null));
+
+		var now = clock.instant();
+		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
+		var updated = transactionTemplate.execute(status -> {
+			mapper.linkConversationCustomer(orgId, conversationId, lead.id(), actor.memberId(), nextStatus, now);
+			backfillInteractions(orgId, conversation, lead.id(), now);
+			return mapper.selectConversation(orgId, conversationId);
+		});
+		return TelegramConversationResponse.from(updated);
+	}
+
+	public TelegramAnalysisResponse analyzeConversation(AuthPrincipal actor, UUID conversationId) {
+		BusinessAccess.requireWriter(actor);
+		var orgId = actor.organizationId();
+		var conversation = requireConversation(actor, conversationId);
+		var messages = mapper.selectConversationMessages(orgId, conversationId, 40);
+		if (messages.isEmpty()) {
+			throw new TelegramWorkflowException("当前会话暂无消息可供分析");
+		}
+		aiModelService.requireAvailableTokenQuota(orgId, actor.memberId());
+		var runtime = aiModelService.requireRuntimeConfiguration(orgId, actor.memberId());
+
+		var buyerContext = buildBuyerContext(conversation);
+		var transcript = buildTranscript(messages);
+		var promptContext = buyerContext + "\n请以 JSON 格式输出分析，包含字段：summary（中文简述客户核心诉求与采购意向）, "
+				+ "sentiment（POSITIVE/NEUTRAL/URGENT/NEGATIVE）, intentLevel（HIGH/MEDIUM/LOW）, "
+				+ "keySignals（字符串数组，如产品/数量/交期/目的港等）, risks（字符串数组）, "
+				+ "nextAction（中文建议下一步动作）, suggestedLanguage（推荐回复语种代码，如 EN/ZH/RU/ES/DE/FR）。";
+
+		var startedAt = clock.instant();
+		var result = aiOrchestrationClient.analyzeChat(runtime, promptContext, transcript);
+		var completedAt = clock.instant();
+		var usedModel = StringUtils.hasText(result.model()) ? result.model() : runtime.model();
+		var usage = result.usage() != null ? result.usage() : new ModelUsage(0, 0, 0, 0L, null);
+
+		recordModelCall(
+				orgId,
+				actor.memberId(),
+				conversation.getCustomerId(),
+				"TELEGRAM_ANALYSIS",
+				runtime.provider(),
+				usedModel,
+				result.providerRequestId(),
+				usage,
+				Duration.between(startedAt, completedAt).toMillis(),
+				transcript,
+				result.content(),
+				Map.of("conversationId", conversationId.toString(), "messageCount", messages.size()),
+				Map.of("content", truncate(result.content(), 2000)),
+				startedAt,
+				completedAt);
+
+		return parseAnalysis(result.content(), conversation.getLanguageCode(), usedModel);
+	}
+
+	public TelegramDraftResponse draftReply(
+			AuthPrincipal actor, UUID conversationId, TelegramDraftRequest request) {
+		BusinessAccess.requireWriter(actor);
+		var orgId = actor.organizationId();
+		var conversation = requireConversation(actor, conversationId);
+		var messages = mapper.selectConversationMessages(orgId, conversationId, 30);
+		if (messages.isEmpty()) {
+			throw new TelegramWorkflowException("当前会话暂无客户消息，无法起草回复");
+		}
+		aiModelService.requireAvailableTokenQuota(orgId, actor.memberId());
+		var runtime = aiModelService.requireRuntimeConfiguration(orgId, actor.memberId());
+
+		var targetLang = resolveTargetLanguage(request != null ? request.targetLanguage() : null, conversation.getLanguageCode());
+		var useKb = request != null && request.useKnowledgeBase();
+		var extraInstruction = request == null ? null : trimToNull(request.extraInstruction());
+
+		var kbSources = new ArrayList<String>();
+		var verifiedKnowledge = new StringBuilder();
+		if (useKb) {
+			var latestInbound = messages.stream()
+					.filter(item -> "INBOUND".equals(item.getDirection()))
+					.reduce((first, second) -> second)
+					.map(TelegramMessageRow::getBodyText)
+					.orElse("");
+			if (StringUtils.hasText(latestInbound)) {
+				try {
+					var answer = knowledgeService.ask(actor, new KnowledgeQueryRequest(truncate(latestInbound, 1500), null));
+					if (answer != null && StringUtils.hasText(answer.content())) {
+						verifiedKnowledge.append("知识库参考摘要：\n").append(answer.content()).append("\n");
+						if (answer.sources() != null) {
+							answer.sources().stream()
+									.map(source -> source.title())
+									.filter(StringUtils::hasText)
+									.distinct()
+									.limit(5)
+									.forEach(kbSources::add);
+						}
+					}
+				}
+				catch (Exception exception) {
+					log.debug("Telegram 起草回复检索知识库时跳过: {}", exception.getMessage());
+				}
+			}
+		}
+
+		var prompt = buildDraftPrompt(conversation, messages, targetLang, extraInstruction);
+		var verifiedContext = verifiedKnowledge.isEmpty()
+				? buildBuyerContext(conversation)
+				: buildBuyerContext(conversation) + "\n\n" + verifiedKnowledge;
+
+		var startedAt = clock.instant();
+		var chunks = aiOrchestrationClient.streamAssistantReplyWithUsage(runtime, prompt, verifiedContext)
+				.collectList()
+				.block();
+		var completedAt = clock.instant();
+
+		var textBuilder = new StringBuilder();
+		ModelUsage finalUsage = null;
+		String providerRequestId = null;
+		String usedModel = runtime.model();
+		if (chunks != null) {
+			for (var chunk : chunks) {
+				if (StringUtils.hasText(chunk.text())) {
+					textBuilder.append(chunk.text());
+				}
+				if (chunk.usage() != null) {
+					finalUsage = chunk.usage();
+				}
+				if (StringUtils.hasText(chunk.providerRequestId())) {
+					providerRequestId = chunk.providerRequestId();
+				}
+				if (StringUtils.hasText(chunk.model())) {
+					usedModel = chunk.model();
+				}
+			}
+		}
+		var draftText = textBuilder.toString().strip();
+		if (!StringUtils.hasText(draftText)) {
+			throw new TelegramWorkflowException("AI 未能生成有效回复草稿，请稍后重试");
+		}
+		var usage = finalUsage != null ? finalUsage : new ModelUsage(0, 0, 0, 0L, null);
+		recordModelCall(
+				orgId,
+				actor.memberId(),
+				conversation.getCustomerId(),
+				"TELEGRAM_DRAFT",
+				runtime.provider(),
+				usedModel,
+				providerRequestId,
+				usage,
+				Duration.between(startedAt, completedAt).toMillis(),
+				prompt,
+				draftText,
+				Map.of("conversationId", conversationId.toString(), "language", targetLang, "useKnowledgeBase", useKb),
+				Map.of("draft", truncate(draftText, 2000)),
+				startedAt,
+				completedAt);
+
+		return new TelegramDraftResponse(draftText, targetLang, kbSources, usedModel);
+	}
+
+	public TelegramMessageResponse sendMessage(
+			AuthPrincipal actor, UUID conversationId, TelegramSendRequest request) {
+		BusinessAccess.requireWriter(actor);
+		var orgId = actor.organizationId();
+		var conversation = requireConversation(actor, conversationId);
+		var account = requireConfiguredAccount(orgId);
+		if (!account.isEnabled()) {
+			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先在设置中启用");
+		}
+		var text = request.text().strip();
+		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
+		var now = clock.instant();
+
+		// 1. 短事务写入 SENDING 状态，不跨网络占用数据库连接
+		var messageRow = new TelegramMessageRow();
+		messageRow.setId(UUID.randomUUID());
+		messageRow.setOrganizationId(orgId);
+		messageRow.setConversationId(conversationId);
+		messageRow.setDirection("OUTBOUND");
+		messageRow.setMessageType("TEXT");
+		messageRow.setBodyText(text);
+		messageRow.setDeliveryStatus("SENDING");
+		messageRow.setSenderMemberId(actor.memberId());
+		messageRow.setSenderMemberName(actor.displayName());
+		messageRow.setOccurredAt(now);
+		messageRow.setCreatedAt(now);
+
+		transactionTemplate.executeWithoutResult(status -> mapper.insertOutboundMessage(messageRow));
+
+		// 2. 事务外调用 Telegram Bot API 发送消息
+		try {
+			var telegramMsgId = botClient.sendMessage(account.getApiBaseUrl(), token, conversation.getChatId(), text);
+			var sentAt = clock.instant();
+			var preview = preview(text);
+
+			// 3. 短事务回写 SENT 状态并同步客户跟进记录
+			transactionTemplate.executeWithoutResult(status -> {
+				UUID interactionId = null;
+				if (conversation.getCustomerId() != null) {
+					var candidateId = UUID.randomUUID();
+					var externalId = telegramMsgId != null
+							? "tg:" + conversation.getChatId() + ":" + telegramMsgId
+							: "tg:" + conversation.getChatId() + ":" + messageRow.getId();
+					if (mapper.insertInteraction(
+							candidateId,
+							orgId,
+							conversation.getCustomerId(),
+							"OUTBOUND",
+							"Telegram 回复 · " + conversation.getDisplayName(),
+							text,
+							preview,
+							externalId,
+							sentAt,
+							sentAt) > 0) {
+						interactionId = candidateId;
+						mapper.touchCustomerLastInteraction(orgId, conversation.getCustomerId(), sentAt, sentAt);
+					}
+				}
+				mapper.updateOutboundResult(orgId, messageRow.getId(), telegramMsgId, "SENT", null, interactionId);
+				mapper.updateConversationOutbound(orgId, conversationId, "REPLIED", sentAt, preview, sentAt);
+				messageRow.setTelegramMessageId(telegramMsgId);
+				messageRow.setDeliveryStatus("SENT");
+				messageRow.setInteractionId(interactionId);
+			});
+			return TelegramMessageResponse.from(messageRow);
+		}
+		catch (TelegramWorkflowException exception) {
+			var errorMsg = truncate(exception.getMessage(), 480);
+			transactionTemplate.executeWithoutResult(status ->
+					mapper.updateOutboundResult(orgId, messageRow.getId(), null, "FAILED", errorMsg, null));
+			throw exception;
+		}
+	}
+
+	private void backfillInteractions(
+			UUID orgId, TelegramConversationRow conversation, UUID customerId, Instant now) {
+		var messages = mapper.selectConversationMessages(orgId, conversation.getId(), 200);
+		Instant latestOccurredAt = null;
+		for (var message : messages) {
+			if (message.getInteractionId() != null) {
+				continue;
+			}
+			if (!"RECEIVED".equals(message.getDeliveryStatus()) && !"SENT".equals(message.getDeliveryStatus())) {
+				continue;
+			}
+			var interactionId = UUID.randomUUID();
+			var externalId = message.getTelegramMessageId() != null
+					? "tg:" + conversation.getChatId() + ":" + message.getTelegramMessageId()
+					: "tg:" + conversation.getChatId() + ":" + message.getId();
+			var subject = "INBOUND".equals(message.getDirection())
+					? "Telegram 客户消息 · " + conversation.getDisplayName()
+					: "Telegram 回复 · " + conversation.getDisplayName();
+			if (mapper.insertInteraction(
+					interactionId,
+					orgId,
+					customerId,
+					message.getDirection(),
+					subject,
+					message.getBodyText(),
+					preview(message.getBodyText()),
+					externalId,
+					message.getOccurredAt(),
+					now) > 0) {
+				mapper.attachMessageInteraction(orgId, message.getId(), interactionId);
+				if (latestOccurredAt == null || message.getOccurredAt().isAfter(latestOccurredAt)) {
+					latestOccurredAt = message.getOccurredAt();
+				}
+			}
+		}
+		if (latestOccurredAt != null) {
+			mapper.touchCustomerLastInteraction(orgId, customerId, latestOccurredAt, now);
+		}
+	}
+
+	private TelegramBotAccountRow requireConfiguredAccount(UUID organizationId) {
+		var account = mapper.selectAccount(organizationId);
+		if (account == null || !StringUtils.hasText(account.getEncryptedBotToken())) {
+			throw new TelegramWorkflowException("请先在系统设置中保存 Telegram Bot Token");
+		}
+		return account;
+	}
+
+	private TelegramConversationRow requireConversation(AuthPrincipal actor, UUID conversationId) {
+		var conversation = mapper.selectConversation(actor.organizationId(), conversationId);
+		if (conversation == null) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的 Telegram 会话");
+		}
+		if (!hasTeamScope(actor)
+				&& conversation.getOwnerMemberId() != null
+				&& !conversation.getOwnerMemberId().equals(actor.memberId())) {
+			throw new AccessDeniedException("你无权查看该 Telegram 客户会话");
+		}
+		return conversation;
+	}
+
+	private TelegramAccountResponse toAccountResponse(UUID organizationId, TelegramBotAccountRow row) {
+		var recommendedWebhookPath = "/api/public/telegram/webhook/" + organizationId;
+		if (row == null) {
+			return new TelegramAccountResponse(
+					false,
+					organizationId,
+					false,
+					null,
+					null,
+					null,
+					null,
+					properties.resolvedDefaultApiBaseUrl(),
+					null,
+					recommendedWebhookPath,
+					DEFAULT_WELCOME,
+					false,
+					true,
+					0L,
+					null,
+					null,
+					0L,
+					null);
+		}
+		return new TelegramAccountResponse(
+				StringUtils.hasText(row.getEncryptedBotToken()),
+				organizationId,
+				StringUtils.hasText(row.getEncryptedBotToken()),
+				row.getBotId(),
+				row.getBotUsername(),
+				row.getBotDisplayName(),
+				buildBotLink(row.getBotUsername()),
+				StringUtils.hasText(row.getApiBaseUrl()) ? row.getApiBaseUrl() : properties.resolvedDefaultApiBaseUrl(),
+				row.getWebhookUrl(),
+				recommendedWebhookPath,
+				row.getWelcomeMessage(),
+				row.isEnabled(),
+				row.isPollingEnabled(),
+				row.getLastUpdateId(),
+				row.getLastSyncAt(),
+				row.getLastError(),
+				row.getVersion(),
+				row.getUpdatedAt());
+	}
+
+	private TelegramAnalysisResponse parseAnalysis(String rawContent, String languageCode, String model) {
+		var cleaned = stripCodeFence(rawContent);
+		var fallbackLang = resolveTargetLanguage("AUTO", languageCode);
+		try {
+			JsonNode node = objectMapper.readTree(cleaned);
+			if (node != null && node.isObject()) {
+				var summary = trimToNull(node.path("summary").asString(null));
+				var sentiment = trimToNull(node.path("sentiment").asString(null));
+				var intentLevel = trimToNull(node.path("intentLevel").asString(null));
+				var nextAction = trimToNull(node.path("nextAction").asString(null));
+				var suggestedLang = trimToNull(node.path("suggestedLanguage").asString(null));
+				var keySignals = readStringList(node.path("keySignals"));
+				var risks = readStringList(node.path("risks"));
+				return new TelegramAnalysisResponse(
+						summary != null ? summary : truncate(rawContent, 1200),
+						sentiment != null ? sentiment : "NEUTRAL",
+						intentLevel != null ? intentLevel : "MEDIUM",
+						keySignals,
+						risks,
+						nextAction != null ? nextAction : "建议结合产品目录与报价条款尽快回复客户",
+						suggestedLang != null ? suggestedLang.toUpperCase(Locale.ROOT) : fallbackLang,
+						model);
+			}
+		}
+		catch (Exception ignored) {
+			// 模型返回自然语言时兜底为可读摘要
+		}
+		return new TelegramAnalysisResponse(
+				truncate(rawContent, 1200),
+				"NEUTRAL",
+				"MEDIUM",
+				List.of(),
+				List.of(),
+				"建议确认客户目标产品型号、采购数量与目的港后给出阶梯报价",
+				fallbackLang,
+				model);
+	}
+
+	private static List<String> readStringList(JsonNode node) {
+		var result = new ArrayList<String>();
+		if (node != null && node.isArray()) {
+			for (var item : node) {
+				var text = trimToNull(item.asString(null));
+				if (text != null) {
+					result.add(text);
+				}
+			}
+		}
+		return result;
+	}
+
+	private static String buildBuyerContext(TelegramConversationRow conversation) {
+		var builder = new StringBuilder();
+		builder.append("渠道：Telegram 外部客户对话\n");
+		builder.append("买家称呼：").append(conversation.getDisplayName()).append("\n");
+		if (StringUtils.hasText(conversation.getUsername())) {
+			builder.append("Telegram 用户名：@").append(conversation.getUsername()).append("\n");
+		}
+		if (StringUtils.hasText(conversation.getLanguageCode())) {
+			builder.append("客户端语言：").append(conversation.getLanguageCode()).append("\n");
+		}
+		if (StringUtils.hasText(conversation.getCustomerName())) {
+			builder.append("已关联 CRM 客户：").append(conversation.getCustomerName()).append("\n");
+		}
+		else {
+			builder.append("CRM 状态：尚未建档的陌生外贸询盘\n");
+		}
+		return builder.toString();
+	}
+
+	private static String buildTranscript(List<TelegramMessageRow> messages) {
+		var builder = new StringBuilder();
+		for (var msg : messages) {
+			var speaker = "INBOUND".equals(msg.getDirection()) ? "客户" : "我方销售";
+			builder.append("[").append(speaker).append("] ").append(msg.getBodyText()).append("\n");
+		}
+		return builder.toString();
+	}
+
+	private static String buildDraftPrompt(
+			TelegramConversationRow conversation,
+			List<TelegramMessageRow> messages,
+			String targetLang,
+			String extraInstruction) {
+		var languageLabel = switch (targetLang) {
+			case "ZH" -> "简体中文";
+			case "ES" -> "西班牙语（Spanish）";
+			case "FR" -> "法语（French）";
+			case "DE" -> "德语（German）";
+			case "RU" -> "俄语（Russian）";
+			case "AR" -> "阿拉伯语（Arabic）";
+			case "JA" -> "日语（Japanese）";
+			case "PT" -> "葡萄牙语（Portuguese）";
+			default -> "专业地道的外贸商务英语（English）";
+		};
+		var builder = new StringBuilder();
+		builder.append("你是一名专业的外贸 B2B 业务经理。请根据下面的 Telegram 对话记录，直接起草一条发给海外买家的即时消息回复。\n");
+		builder.append("要求：\n");
+		builder.append("1. 使用").append(languageLabel).append("撰写，语气礼貌专业、简洁自然，适合 Telegram 聊天阅读（不要写邮件抬头 Subject）。\n");
+		builder.append("2. 绝不编造未在知识库或上下文中出现的价格、交期或认证承诺；如需确认参数（型号/数量/目的港/包装），礼貌引导买家补充。\n");
+		builder.append("3. 只输出可直接发送给客户的回复正文，不要加任何解释性前后缀。\n");
+		if (StringUtils.hasText(extraInstruction)) {
+			builder.append("4. 销售补充要求：").append(extraInstruction).append("\n");
+		}
+		builder.append("\n买家称呼：").append(conversation.getDisplayName());
+		builder.append("\n最近对话：\n").append(buildTranscript(messages));
+		return builder.toString();
+	}
+
+	private void recordModelCall(
+			UUID organizationId,
+			UUID memberId,
+			UUID customerId,
+			String purpose,
+			String provider,
+			String model,
+			String providerRequestId,
+			ModelUsage usage,
+			long latencyMs,
+			String inputText,
+			String outputText,
+			Map<String, Object> inputSnapshot,
+			Map<String, Object> outputSnapshot,
+			Instant startedAt,
+			Instant completedAt) {
+		try {
+			modelCallRecorder.record(new ModelCallRecordRequest(
+					organizationId,
+					memberId,
+					null,
+					null,
+					customerId,
+					purpose,
+					provider,
+					model,
+					providerRequestId,
+					"telegram-v1",
+					"v1",
+					"SUCCEEDED",
+					1,
+					usage,
+					Math.max(latencyMs, 0L),
+					sha256(inputText),
+					sha256(outputText),
+					inputSnapshot,
+					outputSnapshot,
+					null,
+					null,
+					startedAt,
+					completedAt));
+		}
+		catch (Exception exception) {
+			log.warn("记录 Telegram AI 模型调用日志失败: {}", exception.getMessage());
+		}
+	}
+
+	private String validateApiBaseUrl(String rawUrl) {
+		var candidate = StringUtils.hasText(rawUrl)
+				? TelegramBotClient.normalizeBaseUrl(rawUrl)
+				: properties.resolvedDefaultApiBaseUrl();
+		try {
+			var uri = URI.create(candidate);
+			var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+			var host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+			var isLocalHttp = "http".equals(scheme) && ("localhost".equals(host) || "127.0.0.1".equals(host));
+			if (!"https".equals(scheme) && !isLocalHttp) {
+				throw new TelegramWorkflowException("Telegram API 地址必须使用 https:// 协议");
+			}
+			if (!StringUtils.hasText(host)) {
+				throw new TelegramWorkflowException("Telegram API 地址缺少有效域名");
+			}
+			return candidate;
+		}
+		catch (IllegalArgumentException exception) {
+			throw new TelegramWorkflowException("Telegram API 地址格式无效");
+		}
+	}
+
+	private static String validateWebhookUrl(String rawUrl) {
+		var candidate = rawUrl == null ? "" : rawUrl.strip();
+		try {
+			var uri = URI.create(candidate);
+			if (!"https".equalsIgnoreCase(uri.getScheme()) || !StringUtils.hasText(uri.getHost())) {
+				throw new TelegramWorkflowException("Telegram Webhook 必须使用公网可访问的 https:// 地址");
+			}
+			return candidate;
+		}
+		catch (IllegalArgumentException exception) {
+			throw new TelegramWorkflowException("Webhook URL 格式无效，请填写合法的 https:// 地址");
+		}
+	}
+
+	private static String resolveTargetLanguage(String requested, String clientLanguageCode) {
+		if (StringUtils.hasText(requested) && !"AUTO".equalsIgnoreCase(requested.strip())) {
+			return requested.strip().toUpperCase(Locale.ROOT);
+		}
+		if (StringUtils.hasText(clientLanguageCode)) {
+			var lower = clientLanguageCode.strip().toLowerCase(Locale.ROOT);
+			if (lower.startsWith("zh")) return "ZH";
+			if (lower.startsWith("ru")) return "RU";
+			if (lower.startsWith("es")) return "ES";
+			if (lower.startsWith("fr")) return "FR";
+			if (lower.startsWith("de")) return "DE";
+			if (lower.startsWith("ar")) return "AR";
+			if (lower.startsWith("ja")) return "JA";
+			if (lower.startsWith("pt")) return "PT";
+		}
+		return "EN";
+	}
+
+	private static void requireAdmin(AuthPrincipal actor) {
+		BusinessAccess.organizationId(actor);
+		if (actor.role() == null || !ADMIN_ROLES.contains(actor.role())) {
+			throw new AccessDeniedException("仅组织负责人或管理员可管理 Telegram Bot 配置");
+		}
+	}
+
+	private static boolean hasTeamScope(AuthPrincipal actor) {
+		return actor != null && actor.role() != null && TEAM_SCOPE_ROLES.contains(actor.role());
+	}
+
+	private static String normalizeFilter(String filter) {
+		if (!StringUtils.hasText(filter)) {
+			return "PENDING";
+		}
+		return switch (filter.strip().toUpperCase(Locale.ROOT)) {
+			case "UNMATCHED", "REPLIED", "ALL" -> filter.strip().toUpperCase(Locale.ROOT);
+			default -> "PENDING";
+		};
+	}
+
+	private static String buildBotLink(String botUsername) {
+		return StringUtils.hasText(botUsername) ? "https://t.me/" + botUsername.strip() : null;
+	}
+
+	private static String generateWebhookSecret() {
+		var bytes = new byte[24];
+		SECURE_RANDOM.nextBytes(bytes);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+	}
+
+	private static String stripCodeFence(String text) {
+		if (!StringUtils.hasText(text)) {
+			return "";
+		}
+		var trimmed = text.strip();
+		if (trimmed.startsWith("```")) {
+			var firstNewline = trimmed.indexOf('\n');
+			if (firstNewline > 0) {
+				trimmed = trimmed.substring(firstNewline + 1);
+			}
+			if (trimmed.endsWith("```")) {
+				trimmed = trimmed.substring(0, trimmed.length() - 3);
+			}
+		}
+		return trimmed.strip();
+	}
+
+	private static String preview(String text) {
+		if (!StringUtils.hasText(text)) {
+			return "";
+		}
+		var normalized = text.replaceAll("\\s+", " ").strip();
+		return normalized.length() <= 160 ? normalized : normalized.substring(0, 157) + "...";
+	}
+
+	private static String trimToNull(String value) {
+		return StringUtils.hasText(value) ? value.strip() : null;
+	}
+
+	private static String truncate(String value, int maxLength) {
+		if (!StringUtils.hasText(value)) {
+			return null;
+		}
+		var clean = value.strip();
+		return clean.length() <= maxLength ? clean : clean.substring(0, maxLength);
+	}
+
+	private static String sha256(String input) {
+		try {
+			var digest = MessageDigest.getInstance("SHA-256");
+			return HexFormat.of().formatHex(digest.digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8)));
+		}
+		catch (NoSuchAlgorithmException exception) {
+			return "";
+		}
+	}
+}

@@ -3,13 +3,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Buildings,
-  ChatsCircle,
   CheckCircle,
   ClockCounterClockwise,
   EnvelopeOpen,
   PaperPlaneTilt,
   ShieldCheck,
   Sparkle,
+  TelegramLogo,
   UsersThree,
   WarningCircle,
 } from '@phosphor-icons/react'
@@ -28,16 +28,16 @@ import {
 import { getEmailSettingsStatus, saveEmailSettings, testEmailSettingsConnection, type EmailSettingsStatus } from '../api/email-settings-api'
 import { getMailAccount } from '../api/mail-api'
 import { getSystemHealth } from '../api/system-api'
-import { getWeComBotConfig, type WeComConnectionStatus } from '../api/wecom-api'
+import { getTelegramAccount } from '../api/telegram-api'
 import { useAuth, useIsGuest } from '../auth/use-auth'
 import { formatAfpValue } from '../components/assistant/agent-model-catalog'
 import { formatCompactNumber } from '../components/assistant/assistant-session'
 import { SelectField } from '../components/forms/SelectField'
 import { MailAccountSettings } from '../components/mail/MailAccountSettings'
-import { WeComBotSettings } from '../components/wecom/WeComBotSettings'
+import { TelegramAccountSettings } from '../components/telegram/TelegramAccountSettings'
 import './settings-hub.css'
 
-export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'wecom'
+export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'telegram'
 
 interface AiModelSettingsFormProps {
   status?: AiModelStatus
@@ -62,32 +62,24 @@ const PROVIDER_LABELS: Record<string, string> = {
   OPENAI_COMPATIBLE: 'OpenAI 兼容',
 }
 
-const WECOM_STATUS_LABELS: Record<WeComConnectionStatus, string> = {
-  CONNECTED: '长连接已在线',
-  CONNECTING: '正在连接…',
-  DISCONNECTED: '未连接',
-  ERROR: '连接异常',
-  DISABLED: '未开启',
-}
-
 const SUBPAGE_TABS: Array<{ key: Exclude<SettingsSection, 'hub'>; label: string }> = [
   { key: 'model', label: 'AI 模型' },
   { key: 'email', label: '发件邮箱' },
   { key: 'mailbox', label: '邮件回复接收' },
-  { key: 'wecom', label: '企微机器人' },
+  { key: 'telegram', label: 'Telegram Bot' },
 ]
 
 function parseSectionFromLocation(search: string, hash: string): SettingsSection {
   const params = new URLSearchParams(search)
   const fromQuery = params.get('section')
-  if (fromQuery === 'model' || fromQuery === 'email' || fromQuery === 'mailbox' || fromQuery === 'wecom') {
+  if (fromQuery === 'model' || fromQuery === 'email' || fromQuery === 'mailbox' || fromQuery === 'telegram') {
     return fromQuery
   }
   const normalizedHash = hash.replace(/^#/, '')
   if (normalizedHash === 'model') return 'model'
   if (normalizedHash === 'email-settings') return 'email'
   if (normalizedHash === 'mailbox-settings') return 'mailbox'
-  if (normalizedHash === 'wecom-bot-settings') return 'wecom'
+  if (normalizedHash === 'telegram-settings') return 'telegram'
   return 'hub'
 }
 
@@ -443,12 +435,12 @@ function SettingsPageView({
   const modelQuery = useQuery({ queryKey: ['ai-model-status'], queryFn: getAiModelStatus })
   const emailQuery = useQuery({ queryKey: ['email-settings-status'], queryFn: getEmailSettingsStatus })
   const mailAccountQuery = useQuery({ queryKey: ['mail-account'], queryFn: getMailAccount })
-  const wecomQuery = useQuery({ queryKey: ['wecom-bot-config'], queryFn: getWeComBotConfig })
+  const telegramQuery = useQuery({ queryKey: ['telegram-account'], queryFn: getTelegramAccount })
 
   const modelStatus = modelQuery.data
   const emailStatus = emailQuery.data
   const mailAccount = mailAccountQuery.data
-  const wecomConfig = wecomQuery.data
+  const telegramAccount = telegramQuery.data
 
   const modelStatusLabel = modelQuery.isPending
     ? '检查中'
@@ -476,20 +468,29 @@ function SettingsPageView({
           ? '同步未开启'
           : '待配置'
 
-  const wecomStatus = wecomConfig?.connectionStatus ?? 'DISABLED'
-  const wecomStatusLabel = wecomQuery.isPending
+  const telegramStatusLabel = telegramQuery.isPending
     ? '检查中'
     : isGuest
       ? '演示配置'
-      : WECOM_STATUS_LABELS[wecomStatus]
+      : telegramAccount?.enabled
+        ? telegramAccount.lastError
+          ? '连接异常'
+          : telegramAccount.webhookUrl
+            ? 'Webhook 在线'
+            : telegramAccount.pollingEnabled
+              ? '轮询已开启'
+              : '已开启'
+        : telegramAccount?.hasBotToken
+          ? '未开启'
+          : '待配置'
 
-  const wecomBadgeClass = wecomStatus === 'CONNECTED'
-    ? 'status-success'
-    : wecomStatus === 'ERROR'
+  const telegramBadgeClass = telegramAccount?.enabled && !isGuest
+    ? telegramAccount.lastError
       ? 'status-error'
-      : wecomStatus === 'CONNECTING'
-        ? 'status-loading'
-        : 'status-muted'
+      : 'status-success'
+    : telegramQuery.isError
+      ? 'status-error'
+      : 'status-muted'
 
   const isAdmin = ['OWNER', 'ADMIN'].includes(session.role)
 
@@ -499,7 +500,7 @@ function SettingsPageView({
         <div>
           <p className="eyebrow">工作区配置</p>
           <h1>设置</h1>
-          <p>{section === 'hub' ? '按模块管理 AI 模型、邮件收发与企业微信机器人，点击卡片进入专属配置页。' : '修改后实时生效，敏感密钥均采用 AES-GCM 密文存储。'}</p>
+          <p>{section === 'hub' ? '按模块管理 AI 模型、邮件收发与 Telegram 外贸客服机器人，点击卡片进入专属配置页。' : '修改后实时生效，敏感密钥均采用 AES-GCM 密文存储。'}</p>
         </div>
         <div className="settings-health-pill" aria-label="后端服务状态">
           <span className="settings-health-pill-info">
@@ -641,44 +642,46 @@ function SettingsPageView({
 
               <button
                 type="button"
-                id="wecom-bot-settings"
+                id="telegram-settings"
                 className="settings-hub-card"
-                onClick={() => setSection('wecom')}
+                onClick={() => setSection('telegram')}
               >
                 <div className="settings-hub-card-top">
                   <div className="settings-hub-card-title">
-                    <span className="settings-hub-icon tone-wecom"><ChatsCircle size={20} weight="duotone" /></span>
+                    <span className="settings-hub-icon tone-telegram"><TelegramLogo size={20} weight="duotone" /></span>
                     <div>
-                      <h3>企业微信智能机器人</h3>
-                      <p>长连接按需接收文件，直接导入线索表格与企业知识库</p>
+                      <h3>Telegram Bot 外贸客服</h3>
+                      <p>零费用接入海外买家询盘，支持 AI 多语种起草与人工确认直发</p>
                     </div>
                   </div>
-                  <span className={`status-badge ${wecomBadgeClass}`}>
-                    {wecomStatus === 'CONNECTED' ? <CheckCircle size={11} /> : wecomStatus === 'ERROR' ? <WarningCircle size={11} /> : null}
-                    {wecomStatusLabel}
+                  <span className={`status-badge ${telegramBadgeClass}`}>
+                    {telegramAccount?.enabled && !isGuest && !telegramAccount.lastError ? <CheckCircle size={11} /> : telegramAccount?.lastError ? <WarningCircle size={11} /> : null}
+                    {telegramStatusLabel}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
-                    <span>Bot ID</span>
-                    <strong>{wecomConfig?.botId || '未配置'}</strong>
+                    <span>机器人账号</span>
+                    <strong>{telegramAccount?.botUsername ? `@${telegramAccount.botUsername}` : '未绑定'}</strong>
                   </div>
                   <div>
-                    <span>自动导入能力</span>
+                    <span>收信模式</span>
                     <strong>
-                      {wecomConfig
-                        ? [wecomConfig.autoImportLeads ? '线索表格' : null, wecomConfig.autoImportKnowledge ? '知识库' : null].filter(Boolean).join(' · ') || '已暂停'
-                        : '线索表格 · 知识库'}
+                      {telegramAccount?.webhookUrl
+                        ? 'Webhook 实时推送'
+                        : telegramAccount?.pollingEnabled
+                          ? '后台轮询（免公网域名）'
+                          : '手动同步'}
                     </strong>
                   </div>
                 </div>
                 <div className="settings-hub-card-foot">
-                  <span className={wecomConfig?.lastError ? 'settings-hub-card-error' : undefined}>
-                    {wecomConfig?.lastError
-                      ? wecomConfig.lastError
-                      : wecomConfig?.recentImports?.length
-                        ? `最近已记录 ${wecomConfig.recentImports.length} 次企微导入`
-                        : '无需公网域名或 IP 白名单'}
+                  <span className={telegramAccount?.lastError ? 'settings-hub-card-error' : undefined}>
+                    {telegramAccount?.lastError
+                      ? telegramAccount.lastError
+                      : telegramAccount?.botLink
+                        ? `获客链接：${telegramAccount.botLink}`
+                        : '@BotFather 30 秒免费创建，免审核'}
                   </span>
                   <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
                 </div>
@@ -690,7 +693,7 @@ function SettingsPageView({
             <section className="settings-hub-block" aria-label="工作区与治理快捷入口">
               <div className="settings-hub-block-head">
                 <h2>组织与治理</h2>
-                <p>成员角色、企微绑定、多团队工作区与审批审计入口</p>
+                <p>成员角色、AI Token 额度、多团队工作区与审批审计入口</p>
               </div>
               <div className="settings-quick-grid">
                 {isAdmin ? (
@@ -698,8 +701,8 @@ function SettingsPageView({
                     <Link className="settings-quick-card" to="/app/admin/members">
                       <span className="settings-quick-icon"><UsersThree size={18} /></span>
                       <span>
-                        <strong>成员与企微绑定</strong>
-                        <small>角色权限、Token 额度与企微 UserID</small>
+                        <strong>成员管理与额度</strong>
+                        <small>角色权限、账号状态与团队成员配置</small>
                       </span>
                       <ArrowRight size={14} className="settings-quick-arrow" />
                     </Link>
@@ -789,7 +792,7 @@ function SettingsPageView({
 
           {section === 'mailbox' ? <MailAccountSettings /> : null}
 
-          {section === 'wecom' ? <WeComBotSettings /> : null}
+          {section === 'telegram' ? <TelegramAccountSettings /> : null}
         </div>
       )}
     </section>

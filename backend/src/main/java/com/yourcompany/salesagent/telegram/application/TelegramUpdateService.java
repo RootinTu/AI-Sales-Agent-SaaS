@@ -1,0 +1,413 @@
+package com.yourcompany.salesagent.telegram.application;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+
+import com.yourcompany.salesagent.shared.security.SecretCipher;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotClient;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramConversationRow;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramMapper;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramMessageRow;
+
+import tools.jackson.databind.JsonNode;
+
+/**
+ * 负责处理 Telegram Webhook 推送与 getUpdates 轮询入库。
+ */
+@Service
+public class TelegramUpdateService {
+
+	private static final Logger log = LoggerFactory.getLogger(TelegramUpdateService.class);
+
+	private final TelegramMapper mapper;
+	private final TelegramBotClient botClient;
+	private final SecretCipher secretCipher;
+	private final TransactionTemplate transactionTemplate;
+	private final Clock clock;
+
+	public TelegramUpdateService(
+			TelegramMapper mapper,
+			TelegramBotClient botClient,
+			SecretCipher secretCipher,
+			PlatformTransactionManager transactionManager,
+			Clock clock) {
+		this.mapper = mapper;
+		this.botClient = botClient;
+		this.secretCipher = secretCipher;
+		this.transactionTemplate = new TransactionTemplate(transactionManager);
+		this.clock = clock;
+	}
+
+	public void handleWebhook(UUID organizationId, String secretTokenHeader, JsonNode update) {
+		var account = mapper.selectAccount(organizationId);
+		if (account == null || !account.isEnabled()) {
+			throw new AccessDeniedException("Telegram Bot 未启用或不存在");
+		}
+		if (!matchesSecret(account.getWebhookSecret(), secretTokenHeader)) {
+			throw new AccessDeniedException("Telegram Webhook Secret 校验失败");
+		}
+		if (update == null || update.isMissingNode() || update.isNull()) {
+			return;
+		}
+		var updateId = update.path("update_id").asLong(0L);
+		ingestUpdate(account, update);
+		var now = clock.instant();
+		transactionTemplate.executeWithoutResult(status ->
+				mapper.updateSyncCursor(organizationId, updateId, now, null));
+	}
+
+	public SyncResult syncNow(UUID organizationId) {
+		var account = mapper.selectAccount(organizationId);
+		if (account == null || !StringUtils.hasText(account.getEncryptedBotToken())) {
+			throw new TelegramWorkflowException("请先在设置页配置 Telegram Bot Token");
+		}
+		if (!account.isEnabled()) {
+			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先开启后再同步");
+		}
+		return pullUpdates(account);
+	}
+
+	public void pollOrganization(TelegramBotAccountRow account) {
+		if (account == null || !account.isEnabled() || !account.isPollingEnabled()
+				|| !StringUtils.hasText(account.getEncryptedBotToken())) {
+			return;
+		}
+		try {
+			pullUpdates(account);
+		}
+		catch (Exception exception) {
+			var message = truncate(exception.getMessage(), 480);
+			log.warn("Telegram 后台轮询失败 orgId={}: {}", account.getOrganizationId(), message);
+			var now = clock.instant();
+			transactionTemplate.executeWithoutResult(status ->
+					mapper.updateSyncCursor(account.getOrganizationId(), account.getLastUpdateId(), now, message));
+		}
+	}
+
+	private SyncResult pullUpdates(TelegramBotAccountRow account) {
+		var token = secretCipher.decrypt(account.getOrganizationId(), account.getEncryptedBotToken());
+		var nextOffset = account.getLastUpdateId() > 0 ? account.getLastUpdateId() + 1 : 0L;
+		try {
+			var updates = botClient.getUpdates(account.getApiBaseUrl(), token, nextOffset);
+			var imported = 0;
+			var maxUpdateId = account.getLastUpdateId();
+			for (var update : updates) {
+				var updateId = update.path("update_id").asLong(0L);
+				if (updateId > maxUpdateId) {
+					maxUpdateId = updateId;
+				}
+				if (ingestUpdate(account, update)) {
+					imported++;
+				}
+			}
+			var finalMaxUpdateId = maxUpdateId;
+			var now = clock.instant();
+			transactionTemplate.executeWithoutResult(status ->
+					mapper.updateSyncCursor(account.getOrganizationId(), finalMaxUpdateId, now, null));
+			return new SyncResult(imported, finalMaxUpdateId);
+		}
+		catch (TelegramWorkflowException exception) {
+			var now = clock.instant();
+			var errorMsg = truncate(exception.getMessage(), 480);
+			transactionTemplate.executeWithoutResult(status ->
+					mapper.updateSyncCursor(account.getOrganizationId(), account.getLastUpdateId(), now, errorMsg));
+			throw exception;
+		}
+	}
+
+	/**
+	 * 解析并幂等入库一条 Telegram Update。
+	 *
+	 * @return true 表示成功写入新入站消息
+	 */
+	boolean ingestUpdate(TelegramBotAccountRow account, JsonNode update) {
+		var message = update.path("message");
+		if (message.isMissingNode() || message.isNull() || !message.isObject()) {
+			return false;
+		}
+		var from = message.path("from");
+		if (from.path("is_bot").asBoolean(false)) {
+			return false;
+		}
+		var chat = message.path("chat");
+		var chatId = extractChatId(chat);
+		if (!StringUtils.hasText(chatId)) {
+			return false;
+		}
+		var chatType = normalizeChatType(chat.path("type").asString("private"));
+		var fromUsername = trimToNull(from.path("username").asString(null));
+		var username = fromUsername != null ? fromUsername : trimToNull(chat.path("username").asString(null));
+		var displayName = resolveDisplayName(from, chat, chatId);
+		var languageCode = trimToNull(from.path("language_code").asString(null));
+		var telegramMessageId = message.path("message_id").isNumber() ? message.path("message_id").longValue() : null;
+		var occurredAt = message.path("date").isNumber()
+				? Instant.ofEpochSecond(message.path("date").longValue())
+				: clock.instant();
+		var parsed = extractMessageContent(message);
+		if (!StringUtils.hasText(parsed.bodyText())) {
+			return false;
+		}
+		var preview = preview(parsed.bodyText());
+		var now = clock.instant();
+
+		var ingestResult = transactionTemplate.execute(status -> {
+			var orgId = account.getOrganizationId();
+			var conversation = mapper.selectConversationByChatId(orgId, chatId);
+			var createdConversation = false;
+			if (conversation == null) {
+				conversation = new TelegramConversationRow();
+				conversation.setId(UUID.randomUUID());
+				conversation.setOrganizationId(orgId);
+				conversation.setChatId(chatId);
+				conversation.setChatType(chatType);
+				conversation.setUsername(username);
+				conversation.setDisplayName(displayName);
+				conversation.setLanguageCode(languageCode);
+				conversation.setStatus("UNMATCHED");
+				conversation.setUnreadCount(1);
+				conversation.setLastInboundAt(occurredAt);
+				conversation.setLastMessageAt(occurredAt);
+				conversation.setLastMessagePreview(preview);
+				conversation.setCreatedAt(now);
+				conversation.setUpdatedAt(now);
+				mapper.insertConversation(conversation);
+				createdConversation = true;
+			}
+
+			var row = new TelegramMessageRow();
+			row.setId(UUID.randomUUID());
+			row.setOrganizationId(orgId);
+			row.setConversationId(conversation.getId());
+			row.setTelegramMessageId(telegramMessageId);
+			row.setDirection("INBOUND");
+			row.setMessageType(parsed.messageType());
+			row.setBodyText(parsed.bodyText());
+			row.setAttachmentName(parsed.attachmentName());
+			row.setDeliveryStatus("RECEIVED");
+			row.setOccurredAt(occurredAt);
+			row.setCreatedAt(now);
+
+			var inserted = mapper.insertMessageIfAbsent(row);
+			if (inserted == 0) {
+				return new IngestOutcome(false, null, false);
+			}
+
+			if (!createdConversation) {
+				var nextStatus = conversation.getCustomerId() == null ? "UNMATCHED" : "OPEN";
+				mapper.updateConversationInbound(
+						orgId,
+						conversation.getId(),
+						username,
+						displayName,
+						languageCode,
+						nextStatus,
+						occurredAt,
+						occurredAt,
+						preview,
+						now);
+			}
+
+			if (conversation.getCustomerId() != null) {
+				var interactionId = UUID.randomUUID();
+				var externalId = telegramMessageId != null
+						? "tg:" + chatId + ":" + telegramMessageId
+						: "tg:" + chatId + ":" + row.getId();
+				var subject = "Telegram 客户消息 · " + displayName;
+				if (mapper.insertInteraction(
+						interactionId,
+						orgId,
+						conversation.getCustomerId(),
+						"INBOUND",
+						subject,
+						parsed.bodyText(),
+						preview,
+						externalId,
+						occurredAt,
+						now) > 0) {
+					mapper.attachMessageInteraction(orgId, row.getId(), interactionId);
+					mapper.touchCustomerLastInteraction(orgId, conversation.getCustomerId(), occurredAt, now);
+				}
+			}
+
+			var isStartCommand = "PRIVATE".equals(chatType)
+					&& parsed.bodyText().strip().toLowerCase().startsWith("/start")
+					&& StringUtils.hasText(account.getWelcomeMessage());
+			return new IngestOutcome(true, conversation, isStartCommand);
+		});
+
+		if (ingestResult == null || !ingestResult.inserted()) {
+			return false;
+		}
+		if (ingestResult.shouldSendWelcome()) {
+			sendWelcomeAutoReply(account, ingestResult.conversation());
+		}
+		return true;
+	}
+
+	private void sendWelcomeAutoReply(TelegramBotAccountRow account, TelegramConversationRow conversation) {
+		var welcome = account.getWelcomeMessage() == null ? "" : account.getWelcomeMessage().strip();
+		if (!StringUtils.hasText(welcome)) {
+			return;
+		}
+		try {
+			var token = secretCipher.decrypt(account.getOrganizationId(), account.getEncryptedBotToken());
+			var sentMsgId = botClient.sendMessage(account.getApiBaseUrl(), token, conversation.getChatId(), welcome);
+			var now = clock.instant();
+			var preview = preview(welcome);
+			transactionTemplate.executeWithoutResult(status -> {
+				var outRow = new TelegramMessageRow();
+				outRow.setId(UUID.randomUUID());
+				outRow.setOrganizationId(account.getOrganizationId());
+				outRow.setConversationId(conversation.getId());
+				outRow.setTelegramMessageId(sentMsgId);
+				outRow.setDirection("OUTBOUND");
+				outRow.setMessageType("TEXT");
+				outRow.setBodyText(welcome);
+				outRow.setDeliveryStatus("SENT");
+				outRow.setOccurredAt(now);
+				outRow.setCreatedAt(now);
+				mapper.insertOutboundMessage(outRow);
+				var nextStatus = conversation.getCustomerId() == null ? "UNMATCHED" : "OPEN";
+				mapper.updateConversationOutbound(
+						account.getOrganizationId(),
+						conversation.getId(),
+						nextStatus,
+						now,
+						preview,
+						now);
+			});
+		}
+		catch (Exception exception) {
+			// 自动欢迎语发送失败不阻断 Webhook 200 响应，仅记录日志
+			log.warn("Telegram 自动欢迎语发送失败 orgId={} chatId={}: {}",
+					account.getOrganizationId(), conversation.getChatId(), exception.getMessage());
+		}
+	}
+
+	private static boolean matchesSecret(String expected, String actual) {
+		if (!StringUtils.hasText(expected) || !StringUtils.hasText(actual)) {
+			return false;
+		}
+		return MessageDigest.isEqual(
+				expected.getBytes(StandardCharsets.UTF_8),
+				actual.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static String extractChatId(JsonNode chat) {
+		var idNode = chat.path("id");
+		if (idNode.isMissingNode() || idNode.isNull()) {
+			return null;
+		}
+		return idNode.asString(null);
+	}
+
+	private static String normalizeChatType(String raw) {
+		if (!StringUtils.hasText(raw)) {
+			return "PRIVATE";
+		}
+		return switch (raw.strip().toLowerCase()) {
+			case "group" -> "GROUP";
+			case "supergroup" -> "SUPERGROUP";
+			case "channel" -> "CHANNEL";
+			default -> "PRIVATE";
+		};
+	}
+
+	private static String resolveDisplayName(JsonNode from, JsonNode chat, String chatId) {
+		var firstName = trimToNull(from.path("first_name").asString(null));
+		var lastName = trimToNull(from.path("last_name").asString(null));
+		if (firstName != null || lastName != null) {
+			return ((firstName == null ? "" : firstName) + " " + (lastName == null ? "" : lastName)).strip();
+		}
+		var title = trimToNull(chat.path("title").asString(null));
+		if (title != null) {
+			return title;
+		}
+		var username = trimToNull(from.path("username").asString(null));
+		if (username != null) {
+			return "@" + username;
+		}
+		return "Telegram #" + chatId;
+	}
+
+	private static ParsedContent extractMessageContent(JsonNode message) {
+		var text = trimToNull(message.path("text").asString(null));
+		if (text != null) {
+			return new ParsedContent("TEXT", text, null);
+		}
+		var caption = trimToNull(message.path("caption").asString(null));
+		if (message.has("document")) {
+			var fileName = trimToNull(message.path("document").path("file_name").asString(null));
+			var body = caption != null
+					? "[文件: " + (fileName != null ? fileName : "未命名文件") + "] " + caption
+					: "[收到文件: " + (fileName != null ? fileName : "未命名文件") + "]";
+			return new ParsedContent("DOCUMENT", body, fileName);
+		}
+		if (message.has("photo")) {
+			var body = caption != null ? "[图片] " + caption : "[收到一张图片]";
+			return new ParsedContent("PHOTO", body, null);
+		}
+		if (message.has("voice")) {
+			return new ParsedContent("VOICE", caption != null ? "[语音] " + caption : "[收到一段语音消息]", null);
+		}
+		if (message.has("audio")) {
+			var fileName = trimToNull(message.path("audio").path("file_name").asString(null));
+			return new ParsedContent("AUDIO", caption != null ? "[音频] " + caption : "[收到音频文件]", fileName);
+		}
+		if (message.has("video")) {
+			var fileName = trimToNull(message.path("video").path("file_name").asString(null));
+			return new ParsedContent("VIDEO", caption != null ? "[视频] " + caption : "[收到一段视频]", fileName);
+		}
+		if (message.has("contact")) {
+			var phone = trimToNull(message.path("contact").path("phone_number").asString(null));
+			var name = trimToNull(message.path("contact").path("first_name").asString(null));
+			var label = (name != null ? name + " " : "") + (phone != null ? phone : "");
+			return new ParsedContent("CONTACT", "[联系人名片] " + label.strip(), null);
+		}
+		if (caption != null) {
+			return new ParsedContent("OTHER", caption, null);
+		}
+		return new ParsedContent("OTHER", null, null);
+	}
+
+	private static String preview(String text) {
+		if (!StringUtils.hasText(text)) {
+			return "";
+		}
+		var normalized = text.replaceAll("\\s+", " ").strip();
+		return normalized.length() <= 160 ? normalized : normalized.substring(0, 157) + "...";
+	}
+
+	private static String trimToNull(String value) {
+		return StringUtils.hasText(value) ? value.strip() : null;
+	}
+
+	private static String truncate(String value, int maxLength) {
+		if (!StringUtils.hasText(value)) {
+			return null;
+		}
+		var clean = value.strip();
+		return clean.length() <= maxLength ? clean : clean.substring(0, maxLength);
+	}
+
+	private record ParsedContent(String messageType, String bodyText, String attachmentName) {
+	}
+
+	private record IngestOutcome(boolean inserted, TelegramConversationRow conversation, boolean shouldSendWelcome) {
+	}
+
+	public record SyncResult(int imported, long lastUpdateId) {
+	}
+}

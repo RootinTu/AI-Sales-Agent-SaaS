@@ -59,7 +59,8 @@ public class ApiExceptionHandler {
 			com.yourcompany.salesagent.commercial.application.CommercialException.class,
 			KnowledgeException.class,
 			com.yourcompany.salesagent.mail.application.MailWorkflowException.class,
-			com.yourcompany.salesagent.wecom.application.WeComBotException.class
+			com.yourcompany.salesagent.wecom.application.WeComBotException.class,
+			com.yourcompany.salesagent.telegram.application.TelegramWorkflowException.class
 	})
 	ProblemDetail handleWorkflow(RuntimeException exception) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, exception.getMessage());

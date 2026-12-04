@@ -152,6 +152,18 @@ export const featureGuides: FeatureGuide[] = [
     ],
   },
   {
+    id: 'telegram', title: 'Telegram 外贸客户工作台', heading: 'Telegram 客户工作台', path: '/app/telegram', group: 'AI 与协作',
+    summary: '零费用接入 Telegram Bot，统一接待海外买家询盘，支持一键建线索、AI 意向分析、多语种起草与人工确认直发。',
+    prerequisite: '管理员在“设置 → Telegram Bot 外贸客服”填入 @BotFather Token 并测试连接；分享生成的 t.me 链接即可开始获客。',
+    guestNote: '可浏览海外买家演示会话与自动欢迎语；同步消息、建线索、AI 起草与发送需正式登录。',
+    steps: [
+      { title: '复制获客链接或同步新询盘', target: '.telegram-page .page-heading', description: '右上角可一键复制 t.me 机器人获客链接放到独立站或名片，点击“同步消息”立即拉取买家来信，或点击“Bot 配置”管理 Token 与 Webhook。', result: '海外买家点击链接发送消息后立即进入工作台。' },
+      { title: '按状态与关键词筛选买家', target: '.tg-list-pane', description: '在左侧切换“待回复”“陌生询盘”“已回复”和“全部”，并按买家称呼、@用户名或聊天内容搜索；语种标签自动识别买家客户端语言。', result: '优先处理尚未回复或尚未建档的新询盘。', allowInteraction: true },
+      { title: '一键建线索或关联已有客户', target: '.tg-chat-header', description: '陌生买家首次咨询时，点击“一键建线索”即可入库线索池，或点击“关联客户”绑定老客户，系统自动把历史 Telegram 聊天回填到客户互动记录。', result: '沟通沉淀到 CRM 档案，方便持续跟进。' },
+      { title: 'AI 意向分析与多语种起草直发', target: '.tg-composer', description: '点击“AI 分析意图”提炼采购信号与下一步动作；在底部选择目标语种（默认自动匹配买家语种）、勾选“参考知识库”并点击“AI 起草回复”，人工核对修改后直接发送给客户。', result: '无需等待审批队列，兼顾专业度与外贸实时响应速度。' },
+    ],
+  },
+  {
     id: 'knowledge', title: '企业知识库与带引用问答', heading: '企业知识库', path: '/app/knowledge', group: 'AI 与协作',
     summary: '上传企业资料，检索相关内容，并查看回答引用的原文。', prerequisite: '支持 PDF、DOCX、TXT 和 Markdown，单文件不超过 10MB；扫描件需先做 OCR。', guestNote: '可查看模拟资料并询问报价审批或产品功能；不调用真实模型。',
     steps: [
@@ -184,14 +196,13 @@ export const featureGuides: FeatureGuide[] = [
     ],
   },
   {
-    id: 'settings', title: '模型、邮箱与审批设置', heading: '设置', path: '/app/settings', group: '配置与管理',
-    summary: '准备 AI 调用和邮件发送所需的配置，并检查连接状态。', prerequisite: '准备千问兼容接口地址、模型与 API Key；发邮件还需邮箱 SMTP 授权信息。', guestNote: '配置项仅供查看，保存与测试连接需登录。',
+    id: 'settings', title: '模型、邮箱与 Telegram 配置', heading: '设置', path: '/app/settings', group: '配置与管理',
+    summary: '按模块卡片管理 AI 模型、SMTP 发件、IMAP 收信与 Telegram Bot 外贸客服，并检查系统连接状态。', prerequisite: '准备 AI 模型 API Key、邮箱授权码或 Telegram @BotFather Token。', guestNote: '配置项仅供查看，保存与测试连接需登录。',
     steps: [
-      { title: '查看系统连接', target: '#integrations', description: '先检查业务 API 是否可连接，再分别准备模型与发件邮箱。游客状态中的服务信息均为演示。', result: '知道问题来自业务服务还是外部通道。' },
-      { title: '配置并测试 AI 模型', target: '#model', description: '填写模型名称、API Key 和 HTTPS 兼容地址，保存后测试连接。修改已保存的配置时，密钥留空代表保留原值。成员还需分配额度才能使用 AI。', result: '模型就绪后用于新产生的分析与聊天调用。' },
-      { title: '配置个人发件邮箱', target: '#email-settings', description: '填写 SMTP 主机、端口、账号、授权码和发件人，按邮箱要求设置认证与 STARTTLS，保存后测试连接。常见邮箱使用授权码而不是网页登录密码。', result: '审批通过的邮件有可用发送通道。' },
-      { title: '配置客户收信邮箱', target: '#mailbox-settings', description: '所有者或管理员配置团队 IMAP 收信地址、账号、授权码及同步设置，保存并测试后开启收信，再到“客户邮件”同步。SMTP 负责发送，IMAP 负责接收，配置一项不会自动完成另一项。', result: '客户来信可同步、关联客户并进入回复流程。' },
-      { title: '理解审批规则', target: '#approval-policy', description: '查看客户消息、敏感 CRM 更新和内部任务的审批选项。当前策略区为界面展示，复选项尚未接入独立保存接口。', result: '不把界面切换误认为策略已经生效。' },
+      { title: '查看后端服务状态', target: '.settings-health-pill', description: '右上角胶囊实时显示后端 API 连接状态，可随时点击“重新检查”。', result: '区分问题来自业务服务还是外部通道。' },
+      { title: '配置并测试 AI 模型', target: '#model', description: '点击“AI 模型与自主 Agent”卡片，填写默认模型与自主 Agent 独立通道的 API Key 后测试连接。', result: '模型就绪后用于分析、知识库问答与外贸回复起草。' },
+      { title: '配置发件与收信邮箱', target: '#email-settings', description: '分别进入“发件邮箱（SMTP）”和“邮件回复接收（IMAP）”卡片保存授权码并测试连接。', result: '邮件发送与客户回信同步形成完整闭环。' },
+      { title: '配置 Telegram Bot 外贸客服', target: '#telegram-settings', description: '进入“Telegram Bot 外贸客服”卡片粘贴 @BotFather Token、测试连接，可选开启 15 秒后台轮询或一键绑定 HTTPS Webhook。', result: '免费生成 t.me 获客链接，在“Telegram”工作台接待海外客户。' },
     ],
   },
   {

@@ -4,6 +4,7 @@ import type { Lead } from './leads-api'
 import type { KnowledgeAnswer, KnowledgeDocument } from './knowledge-api'
 import type { FollowUp } from './follow-ups-api'
 import type { MailMessage } from './mail-api'
+import type { TelegramConversation, TelegramMessage } from './telegram-api'
 
 const now = new Date().toISOString()
 const later = new Date(Date.now() + 86400000).toISOString()
@@ -12,6 +13,132 @@ const guestMail: MailMessage[] = [
   { id: 'demo-mail-2', customerId: 'demo-customer-1', customerName: '云岚科技', direction: 'OUTBOUND', status: 'SENT', fromAddress: 'sales@example.com', recipients: ['lin@example.com'], subject: '销售协同方案评审', bodyText: '林总您好，现发送销售协同初步方案，请您查阅。期待进一步确认评审安排。', attachmentNames: ['销售协同方案.pdf'], occurredAt: new Date(Date.now() - 86400000).toISOString(), threadId: 'demo-mail-thread', parentId: null, version: 0, replyApprovalId: null, approvalStatus: null, actionStatus: null },
   { id: 'demo-mail-3', customerId: null, customerName: null, direction: 'INBOUND', status: 'UNMATCHED', fromAddress: 'buyer@example.com', recipients: ['sales@example.com'], subject: '咨询产品演示', bodyText: '您好，希望了解贵司产品并预约演示，请联系。', attachmentNames: [], occurredAt: now, threadId: 'demo-mail-thread-2', parentId: null, version: 0, replyApprovalId: null, approvalStatus: null, actionStatus: null },
 ]
+const guestTelegramConversations: TelegramConversation[] = [
+  {
+    id: 'demo-tg-conv-1',
+    chatId: '619820411',
+    chatType: 'PRIVATE',
+    username: 'marcus_solar_de',
+    displayName: 'Marcus Weber',
+    languageCode: 'de',
+    customerId: null,
+    customerName: null,
+    ownerMemberId: null,
+    ownerName: null,
+    status: 'UNMATCHED',
+    unreadCount: 2,
+    lastInboundAt: now,
+    lastMessageAt: now,
+    lastMessagePreview: 'Hi, we need 500 pcs of 10kW hybrid inverters with CE cert. FOB Ningbo price?',
+    createdAt: new Date(Date.now() - 7200_000).toISOString(),
+    updatedAt: now,
+  },
+  {
+    id: 'demo-tg-conv-2',
+    chatId: '740112985',
+    chatType: 'PRIVATE',
+    username: 'alexey_cnc_ru',
+    displayName: 'Alexey Petrov',
+    languageCode: 'ru',
+    customerId: 'demo-customer-2',
+    customerName: '恒川智造',
+    ownerMemberId: 'demo-owner',
+    ownerName: '陈默',
+    status: 'REPLIED',
+    unreadCount: 0,
+    lastInboundAt: new Date(Date.now() - 3600_000).toISOString(),
+    lastMessageAt: new Date(Date.now() - 1800_000).toISOString(),
+    lastMessagePreview: 'Thanks! We have received the revised catalog and will confirm the sample order tomorrow.',
+    createdAt: new Date(Date.now() - 86400_000).toISOString(),
+    updatedAt: new Date(Date.now() - 1800_000).toISOString(),
+  },
+]
+const guestTelegramMessages: Record<string, TelegramMessage[]> = {
+  'demo-tg-conv-1': [
+    {
+      id: 'demo-tg-msg-1',
+      conversationId: 'demo-tg-conv-1',
+      telegramMessageId: 101,
+      direction: 'INBOUND',
+      messageType: 'TEXT',
+      bodyText: '/start',
+      attachmentName: null,
+      deliveryStatus: 'RECEIVED',
+      errorMessage: null,
+      interactionId: null,
+      senderMemberId: null,
+      senderMemberName: null,
+      occurredAt: new Date(Date.now() - 600_000).toISOString(),
+      createdAt: new Date(Date.now() - 600_000).toISOString(),
+    },
+    {
+      id: 'demo-tg-msg-2',
+      conversationId: 'demo-tg-conv-1',
+      telegramMessageId: 102,
+      direction: 'OUTBOUND',
+      messageType: 'TEXT',
+      bodyText: 'Hello! Thanks for reaching out. Please share the products, quantity, and destination port you are interested in, and our sales specialist will reply shortly.',
+      attachmentName: null,
+      deliveryStatus: 'SENT',
+      errorMessage: null,
+      interactionId: null,
+      senderMemberId: null,
+      senderMemberName: '自动欢迎语',
+      occurredAt: new Date(Date.now() - 590_000).toISOString(),
+      createdAt: new Date(Date.now() - 590_000).toISOString(),
+    },
+    {
+      id: 'demo-tg-msg-3',
+      conversationId: 'demo-tg-conv-1',
+      telegramMessageId: 103,
+      direction: 'INBOUND',
+      messageType: 'TEXT',
+      bodyText: 'Hi, we need 500 pcs of 10kW hybrid inverters with CE & VDE cert for Hamburg port. Can you share FOB Ningbo price and lead time?',
+      attachmentName: null,
+      deliveryStatus: 'RECEIVED',
+      errorMessage: null,
+      interactionId: null,
+      senderMemberId: null,
+      senderMemberName: null,
+      occurredAt: now,
+      createdAt: now,
+    },
+  ],
+  'demo-tg-conv-2': [
+    {
+      id: 'demo-tg-msg-4',
+      conversationId: 'demo-tg-conv-2',
+      telegramMessageId: 201,
+      direction: 'INBOUND',
+      messageType: 'TEXT',
+      bodyText: 'Добрый день! Нужен прайс-лист на ЧПУ станки с доставкой в Москву.',
+      attachmentName: null,
+      deliveryStatus: 'RECEIVED',
+      errorMessage: null,
+      interactionId: 'demo-interaction',
+      senderMemberId: null,
+      senderMemberName: null,
+      occurredAt: new Date(Date.now() - 3600_000).toISOString(),
+      createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    },
+    {
+      id: 'demo-tg-msg-5',
+      conversationId: 'demo-tg-conv-2',
+      telegramMessageId: 202,
+      direction: 'OUTBOUND',
+      messageType: 'TEXT',
+      bodyText: 'Здравствуйте, Алексей! Отправляем актуальный прайс-лист и сроки поставки до Москвы (25-30 дней). Подскажите, какие модели вас интересуют?',
+      attachmentName: null,
+      deliveryStatus: 'SENT',
+      errorMessage: null,
+      interactionId: 'demo-interaction',
+      senderMemberId: 'demo-owner',
+      senderMemberName: '陈默',
+      occurredAt: new Date(Date.now() - 1800_000).toISOString(),
+      createdAt: new Date(Date.now() - 1800_000).toISOString(),
+    },
+  ],
+}
 const owners = [{ id: 'demo-owner', name: '陈默' }, { id: 'demo-owner-2', name: '李昕' }]
 const customers: Customer[] = [
   { id: 'demo-customer-1', name: '云岚科技', industry: '软件服务', website: null, employeeRange: '200-500', stage: 'PROPOSAL', status: 'ACTIVE', source: 'CHAT', ownerMemberId: owners[0].id, ownerName: owners[0].name, score: 92, estimatedValue: 180000, nextAction: '确认方案范围与评审时间', lastInteractionAt: now, nextFollowUpAt: later, primaryContact: { name: '林婉清', email: 'lin@example.com', phone: '13800000001' }, createdAt: now, updatedAt: now, version: 0 },
@@ -85,6 +212,43 @@ export function getGuestData(path: string, extraParams?: unknown): unknown {
   if (route === '/api/v1/ai/model') return { provider: 'QWEN', model: 'qwen-plus（演示）', baseUrl: '', apiKeyConfigured: false, ready: false, status: 'MISSING_API_KEY', usage: { inputTokens: 1200, outputTokens: 500, cachedInputTokens: 0, totalTokens: 1700, successfulCalls: 4, lastCalledAt: now, remainingTokens: null, remainingStatus: '演示数据', memberAllocatedTokens: 10000, memberUsedTokens: 1700, memberRemainingTokens: 8300 } }
   if (route === '/api/v1/email/settings') return { host: null, port: null, username: null, fromAddress: null, smtpAuth: true, starttlsEnabled: true, starttlsRequired: false, passwordConfigured: false, ready: false, status: 'MISSING_CONFIGURATION' }
   if (route === '/api/v1/wecom/bot') return { botId: '', secretConfigured: false, wsUrl: 'wss://openws.work.weixin.qq.com', enabled: false, autoImportLeads: true, autoImportKnowledge: true, defaultKnowledgeCategory: 'OTHER', defaultKnowledgeVisibility: 'TEAM', connectionStatus: 'DISABLED', lastConnectedAt: null, lastMessageAt: null, lastError: null, version: 0, recentImports: [] }
+  if (route === '/api/v1/telegram/account') {
+    return {
+      configured: true,
+      organizationId: 'demo-org',
+      hasBotToken: true,
+      botId: '7920412345',
+      botUsername: 'demo_export_sales_bot',
+      botDisplayName: 'Demo Export Sales Bot',
+      botLink: 'https://t.me/demo_export_sales_bot',
+      apiBaseUrl: 'https://api.telegram.org',
+      webhookUrl: null,
+      recommendedWebhookPath: '/api/public/telegram/webhook/demo-org',
+      welcomeMessage: 'Hello! Thanks for reaching out. Please share your target products and quantity.',
+      enabled: true,
+      pollingEnabled: true,
+      lastUpdateId: 202,
+      lastSyncAt: now,
+      lastError: null,
+      version: 1,
+      updatedAt: now,
+    }
+  }
+  if (route === '/api/v1/telegram/conversations') {
+    const filter = (p.get('filter') ?? 'PENDING').toUpperCase()
+    const q = (p.get('query') ?? '').trim().toLowerCase()
+    const items = guestTelegramConversations.filter((conv) => {
+      const matchFilter = filter === 'ALL'
+        || (filter === 'PENDING' && (conv.status === 'OPEN' || conv.status === 'UNMATCHED'))
+        || (filter === 'UNMATCHED' && conv.customerId === null)
+        || (filter === 'REPLIED' && conv.status === 'REPLIED')
+      const matchQuery = !q || `${conv.displayName} ${conv.username ?? ''} ${conv.customerName ?? ''} ${conv.lastMessagePreview ?? ''}`.toLowerCase().includes(q)
+      return matchFilter && matchQuery
+    })
+    return page(items, p)
+  }
+  const tgMessages = route.match(/^\/api\/v1\/telegram\/conversations\/([^/]+)\/messages$/)
+  if (tgMessages) return guestTelegramMessages[tgMessages[1]] ?? []
   if (route === '/api/v1/mail/account') return { host: 'imap.example.com', port: 993, username: 'sales@example.com', ssl: true, folder: 'INBOX', enabled: true, passwordConfigured: false, version: -1, lastSyncAt: now, lastError: null, syncing: false }
   if (route === '/api/v1/mail/messages') return page(guestMail.filter(m => p.get('filter') === 'ALL' || p.get('filter') === 'PENDING' && m.status === 'RECEIVED' || p.get('filter') === 'UNMATCHED' && m.status === 'UNMATCHED' || p.get('filter') === 'SENT' && m.direction === 'OUTBOUND' || p.get('filter') === 'CLOSED' && ['REPLIED', 'HANDLED'].includes(m.status)), p)
   const mail = route.match(/^\/api\/v1\/mail\/messages\/([^/]+)(\/thread)?$/)

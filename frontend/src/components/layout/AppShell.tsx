@@ -24,6 +24,7 @@ import {
   Kanban,
   PresentationChart,
   Target,
+  TelegramLogo,
   UsersThree,
   UserList,
   Question,
@@ -58,6 +59,7 @@ const workNavigation: NavItem[] = [
   { to: '/app/opportunities', label: '商机', icon: Kanban },
   { to: '/app/follow-ups', label: '跟进任务', icon: Target },
   { to: '/app/mail', label: '客户邮件', icon: EnvelopeSimple },
+  { to: '/app/telegram', label: 'Telegram', icon: TelegramLogo },
   { to: '/app/approvals', label: '审批', icon: CheckSquareOffset },
 ]
 

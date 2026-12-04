@@ -1,0 +1,196 @@
+package com.yourcompany.salesagent.telegram.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+
+import com.yourcompany.salesagent.shared.security.SecretCipher;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotClient;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramConversationRow;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramMapper;
+import com.yourcompany.salesagent.telegram.infrastructure.TelegramMessageRow;
+
+import tools.jackson.databind.ObjectMapper;
+
+class TelegramUpdateServiceTests {
+
+	private TelegramMapper mapper;
+	private TelegramBotClient botClient;
+	private SecretCipher secretCipher;
+	private ObjectMapper objectMapper;
+	private TelegramUpdateService service;
+	private UUID orgId;
+
+	@BeforeEach
+	void setUp() {
+		mapper = mock(TelegramMapper.class);
+		botClient = mock(TelegramBotClient.class);
+		secretCipher = mock(SecretCipher.class);
+		objectMapper = new ObjectMapper();
+		var txManager = mock(PlatformTransactionManager.class);
+		when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+		var clock = Clock.fixed(Instant.parse("2026-12-04T08:00:00Z"), ZoneOffset.UTC);
+		service = new TelegramUpdateService(mapper, botClient, secretCipher, txManager, clock);
+		orgId = UUID.randomUUID();
+	}
+
+	@Test
+	void webhookRejectsInvalidSecretToken() throws Exception {
+		var account = enabledAccount();
+		when(mapper.selectAccount(orgId)).thenReturn(account);
+		var payload = objectMapper.readTree("{\"update_id\":10}");
+
+		assertThatThrownBy(() -> service.handleWebhook(orgId, "wrong-secret", payload))
+				.isInstanceOf(AccessDeniedException.class);
+		verify(mapper, never()).insertConversation(any());
+	}
+
+	@Test
+	void webhookIngestsStartMessageAndSendsWelcomeAutoReply() throws Exception {
+		var account = enabledAccount();
+		when(mapper.selectAccount(orgId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, "619820411")).thenReturn(null);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+		when(secretCipher.decrypt(orgId, "v1.encrypted")).thenReturn("123456:PLAIN-TOKEN");
+		when(botClient.sendMessage("https://api.telegram.org", "123456:PLAIN-TOKEN", "619820411", "Welcome buyer!"))
+				.thenReturn(888L);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 501,
+				  "message": {
+				    "message_id": 101,
+				    "date": 1796371200,
+				    "from": {
+				      "id": 619820411,
+				      "is_bot": false,
+				      "first_name": "Marcus",
+				      "last_name": "Weber",
+				      "username": "marcus_solar_de",
+				      "language_code": "de"
+				    },
+				    "chat": {
+				      "id": 619820411,
+				      "type": "private"
+				    },
+				    "text": "/start"
+				  }
+				}
+				""");
+
+		service.handleWebhook(orgId, "valid-secret", update);
+
+		var convCaptor = ArgumentCaptor.forClass(TelegramConversationRow.class);
+		verify(mapper).insertConversation(convCaptor.capture());
+		assertThat(convCaptor.getValue().getDisplayName()).isEqualTo("Marcus Weber");
+		assertThat(convCaptor.getValue().getUsername()).isEqualTo("marcus_solar_de");
+		assertThat(convCaptor.getValue().getLanguageCode()).isEqualTo("de");
+		assertThat(convCaptor.getValue().getStatus()).isEqualTo("UNMATCHED");
+
+		verify(botClient).sendMessage("https://api.telegram.org", "123456:PLAIN-TOKEN", "619820411", "Welcome buyer!");
+		verify(mapper).insertOutboundMessage(any(TelegramMessageRow.class));
+		verify(mapper).updateSyncCursor(eq(orgId), eq(501L), any(Instant.class), eq(null));
+	}
+
+	@Test
+	void duplicateTelegramMessageIsIgnoredIdempotently() throws Exception {
+		var account = enabledAccount();
+		var existingConv = new TelegramConversationRow();
+		existingConv.setId(UUID.randomUUID());
+		existingConv.setOrganizationId(orgId);
+		existingConv.setChatId("619820411");
+		existingConv.setDisplayName("Marcus Weber");
+		when(mapper.selectAccount(orgId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, "619820411")).thenReturn(existingConv);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(0);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 502,
+				  "message": {
+				    "message_id": 101,
+				    "date": 1796371200,
+				    "from": { "id": 619820411, "is_bot": false, "first_name": "Marcus" },
+				    "chat": { "id": 619820411, "type": "private" },
+				    "text": "/start"
+				  }
+				}
+				""");
+
+		service.handleWebhook(orgId, "valid-secret", update);
+
+		verify(mapper, never()).updateConversationInbound(
+				any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+		verify(botClient, never()).sendMessage(anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void linkedConversationWritesCustomerInteraction() throws Exception {
+		var account = enabledAccount();
+		var convId = UUID.randomUUID();
+		var customerId = UUID.randomUUID();
+		var existingConv = new TelegramConversationRow();
+		existingConv.setId(convId);
+		existingConv.setOrganizationId(orgId);
+		existingConv.setChatId("740112985");
+		existingConv.setDisplayName("Alexey Petrov");
+		existingConv.setCustomerId(customerId);
+		when(mapper.selectAccount(orgId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, "740112985")).thenReturn(existingConv);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+		when(mapper.insertInteraction(any(), eq(orgId), eq(customerId), eq("INBOUND"), anyString(), anyString(),
+				anyString(), eq("tg:740112985:205"), any(), any())).thenReturn(1);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 503,
+				  "message": {
+				    "message_id": 205,
+				    "date": 1796371260,
+				    "from": { "id": 740112985, "is_bot": false, "first_name": "Alexey", "language_code": "ru" },
+				    "chat": { "id": 740112985, "type": "private" },
+				    "text": "Need FOB price for 300 units"
+				  }
+				}
+				""");
+
+		service.handleWebhook(orgId, "valid-secret", update);
+
+		verify(mapper).insertInteraction(any(), eq(orgId), eq(customerId), eq("INBOUND"), anyString(),
+				eq("Need FOB price for 300 units"), anyString(), eq("tg:740112985:205"), any(), any());
+		verify(mapper).touchCustomerLastInteraction(eq(orgId), eq(customerId), any(), any());
+		verify(mapper).updateSyncCursor(eq(orgId), anyLong(), any(), eq(null));
+	}
+
+	private TelegramBotAccountRow enabledAccount() {
+		var account = new TelegramBotAccountRow();
+		account.setOrganizationId(orgId);
+		account.setEncryptedBotToken("v1.encrypted");
+		account.setApiBaseUrl("https://api.telegram.org");
+		account.setWebhookSecret("valid-secret");
+		account.setWelcomeMessage("Welcome buyer!");
+		account.setEnabled(true);
+		account.setPollingEnabled(false);
+		return account;
+	}
+}

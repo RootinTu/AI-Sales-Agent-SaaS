@@ -1,0 +1,165 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as telegramApi from '../api/telegram-api'
+import { TelegramPage } from './TelegramPage'
+
+vi.mock('../auth/use-auth', () => ({
+  useAuth: () => ({ role: 'OWNER', displayName: '陈默' }),
+  useIsGuest: () => false,
+}))
+
+vi.mock('../api/customers-api', () => ({
+  getCustomers: async () => ({
+    content: [],
+    page: 0,
+    size: 15,
+    totalElements: 0,
+    totalPages: 0,
+    first: true,
+    last: true,
+  }),
+}))
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('TelegramPage', () => {
+  it('支持查看海外买家询盘、AI 起草多语种回复、直发消息与一键建线索', async () => {
+    const conv = {
+      id: 'conv-1',
+      chatId: '619820411',
+      chatType: 'PRIVATE',
+      username: 'marcus_solar_de',
+      displayName: 'Marcus Weber',
+      languageCode: 'de',
+      customerId: null,
+      customerName: null,
+      ownerMemberId: null,
+      ownerName: null,
+      status: 'UNMATCHED',
+      unreadCount: 1,
+      lastInboundAt: '2026-12-04T08:00:00Z',
+      lastMessageAt: '2026-12-04T08:00:00Z',
+      lastMessagePreview: 'Need 500 pcs of 10kW hybrid inverters, FOB Ningbo price?',
+      createdAt: '2026-12-04T07:50:00Z',
+      updatedAt: '2026-12-04T08:00:00Z',
+    }
+
+    vi.spyOn(telegramApi, 'getTelegramAccount').mockResolvedValue({
+      configured: true,
+      organizationId: 'org-1',
+      hasBotToken: true,
+      botId: '7920412345',
+      botUsername: 'export_sales_bot',
+      botDisplayName: 'Export Sales Bot',
+      botLink: 'https://t.me/export_sales_bot',
+      apiBaseUrl: 'https://api.telegram.org',
+      webhookUrl: null,
+      recommendedWebhookPath: '/api/public/telegram/webhook/org-1',
+      welcomeMessage: 'Hello!',
+      enabled: true,
+      pollingEnabled: true,
+      lastUpdateId: 10,
+      lastSyncAt: '2026-12-04T08:00:00Z',
+      lastError: null,
+      version: 1,
+      updatedAt: '2026-12-04T08:00:00Z',
+    })
+    vi.spyOn(telegramApi, 'getTelegramConversations').mockResolvedValue({
+      content: [conv],
+      page: 0,
+      size: 40,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+    vi.spyOn(telegramApi, 'getTelegramMessages').mockResolvedValue([
+      {
+        id: 'msg-1',
+        conversationId: 'conv-1',
+        telegramMessageId: 101,
+        direction: 'INBOUND',
+        messageType: 'TEXT',
+        bodyText: 'Need 500 pcs of 10kW hybrid inverters, FOB Ningbo price?',
+        attachmentName: null,
+        deliveryStatus: 'RECEIVED',
+        errorMessage: null,
+        interactionId: null,
+        senderMemberId: null,
+        senderMemberName: null,
+        occurredAt: '2026-12-04T08:00:00Z',
+        createdAt: '2026-12-04T08:00:00Z',
+      },
+    ])
+    const draftSpy = vi.spyOn(telegramApi, 'draftTelegramReply').mockResolvedValue({
+      draft: 'Hallo Marcus, vielen Dank für Ihre Anfrage für 500 Stück 10kW Hybrid-Wechselrichter.',
+      language: 'DE',
+      knowledgeSources: ['产品规格书'],
+      model: 'qwen-plus',
+    })
+    const sendSpy = vi.spyOn(telegramApi, 'sendTelegramMessage').mockResolvedValue({
+      id: 'msg-2',
+      conversationId: 'conv-1',
+      telegramMessageId: 102,
+      direction: 'OUTBOUND',
+      messageType: 'TEXT',
+      bodyText: 'Hallo Marcus, vielen Dank für Ihre Anfrage für 500 Stück 10kW Hybrid-Wechselrichter.',
+      attachmentName: null,
+      deliveryStatus: 'SENT',
+      errorMessage: null,
+      interactionId: null,
+      senderMemberId: 'member-1',
+      senderMemberName: '陈默',
+      occurredAt: '2026-12-04T08:01:00Z',
+      createdAt: '2026-12-04T08:01:00Z',
+    })
+    const createLeadSpy = vi.spyOn(telegramApi, 'createLeadFromTelegram').mockResolvedValue({
+      ...conv,
+      customerId: 'cust-99',
+      customerName: 'Weber Solar GmbH',
+      status: 'OPEN',
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const user = userEvent.setup()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TelegramPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('https://t.me/export_sales_bot')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Marcus Weber' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /AI 起草回复/ }))
+    expect(draftSpy).toHaveBeenCalledWith('conv-1', expect.objectContaining({ targetLanguage: 'AUTO', useKnowledgeBase: true }))
+    const composer = screen.getByLabelText('Telegram 回复内容')
+    expect(composer).toHaveValue('Hallo Marcus, vielen Dank für Ihre Anfrage für 500 Stück 10kW Hybrid-Wechselrichter.')
+    expect(await screen.findByText(/已参考企业知识库：产品规格书/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /发送给客户/ }))
+    expect(sendSpy).toHaveBeenCalledWith('conv-1', 'Hallo Marcus, vielen Dank für Ihre Anfrage für 500 Stück 10kW Hybrid-Wechselrichter.')
+    expect(await screen.findByText('回复已发送至客户 Telegram。')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /一键建线索/ }))
+    const companyInput = await screen.findByLabelText('公司或买家名称')
+    await user.clear(companyInput)
+    await user.type(companyInput, 'Weber Solar GmbH')
+    await user.click(screen.getByRole('button', { name: '创建并关联' }))
+    expect(createLeadSpy).toHaveBeenCalledWith('conv-1', expect.objectContaining({
+      company: 'Weber Solar GmbH',
+      contactName: 'Marcus Weber',
+    }))
+  })
+})

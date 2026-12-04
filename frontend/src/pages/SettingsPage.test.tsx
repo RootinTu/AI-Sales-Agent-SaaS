@@ -6,25 +6,31 @@ import { SettingsPage } from './SettingsPage'
 import { fetchRequestJson, fetchRequestMethod, fetchRequestUrl } from '../test/fetch-request'
 vi.mock('../auth/use-auth', () => ({ useAuth: () => ({ role: 'OWNER' }), useIsGuest: () => false }))
 vi.mock('../api/mail-api', () => ({ getMailAccount: async () => ({ host: '', port: 993, username: '', ssl: true, folder: 'INBOX', enabled: false, passwordConfigured: false, version: -1, lastSyncAt: null, lastError: null, syncing: false }), saveMailAccount: vi.fn(), testMailAccount: vi.fn() }))
-vi.mock('../api/wecom-api', () => ({
-  getWeComBotConfig: async () => ({
-    botId: '',
-    secretConfigured: false,
-    wsUrl: 'wss://openws.work.weixin.qq.com',
+vi.mock('../api/telegram-api', () => ({
+  getTelegramAccount: async () => ({
+    configured: false,
+    organizationId: 'org-1',
+    hasBotToken: false,
+    botId: null,
+    botUsername: null,
+    botDisplayName: null,
+    botLink: null,
+    apiBaseUrl: 'https://api.telegram.org',
+    webhookUrl: null,
+    recommendedWebhookPath: '/api/public/telegram/webhook/org-1',
+    welcomeMessage: 'Hello! Thanks for reaching out.',
     enabled: false,
-    autoImportLeads: true,
-    autoImportKnowledge: true,
-    defaultKnowledgeCategory: 'OTHER',
-    defaultKnowledgeVisibility: 'TEAM',
-    connectionStatus: 'DISABLED',
-    lastConnectedAt: null,
-    lastMessageAt: null,
+    pollingEnabled: true,
+    lastUpdateId: 0,
+    lastSyncAt: null,
     lastError: null,
     version: 0,
-    recentImports: [],
+    updatedAt: null,
   }),
-  saveWeComBotConfig: vi.fn(),
-  reconnectWeComBot: vi.fn(),
+  saveTelegramAccount: vi.fn(),
+  testTelegramAccount: vi.fn(),
+  bindTelegramWebhook: vi.fn(),
+  unbindTelegramWebhook: vi.fn(),
 }))
 
 afterEach(() => {
@@ -340,7 +346,7 @@ describe('SettingsPage', () => {
     ))).toBe(true)
   }, 15000)
 
-  it('默认展示卡片式总览页，点击卡片可进入企微机器人等专属设置页并返回', async () => {
+  it('默认展示卡片式总览页，点击卡片可进入 Telegram Bot 等专属设置页并返回', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = fetchRequestUrl(input)
       if (url.endsWith('/api/v1/ai/model')) {
@@ -361,8 +367,8 @@ describe('SettingsPage', () => {
     )
 
     expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: /企业微信智能机器人/ }))
-    expect(await screen.findByLabelText('企微 Bot ID')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Telegram Bot 外贸客服/ }))
+    expect(await screen.findByLabelText('Telegram Bot Token')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /返回全部设置/ }))
     expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
