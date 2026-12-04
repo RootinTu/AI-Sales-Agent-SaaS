@@ -182,6 +182,56 @@ class TelegramUpdateServiceTests {
 		verify(mapper).updateSyncCursor(eq(orgId), anyLong(), any(), eq(null));
 	}
 
+	@Test
+	void groupMessagePreservesGroupTitleAndCapturesSpeakerAndReplyTarget() throws Exception {
+		var account = enabledAccount();
+		when(mapper.selectAccount(orgId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, "-1002298410221")).thenReturn(null);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 504,
+				  "message": {
+				    "message_id": 302,
+				    "date": 1796371300,
+				    "from": {
+				      "id": 9910022,
+				      "is_bot": false,
+				      "first_name": "Tomasz",
+				      "last_name": "Nowak",
+				      "username": "tomasz_pl",
+				      "language_code": "pl"
+				    },
+				    "chat": {
+				      "id": -1002298410221,
+				      "type": "supergroup",
+				      "title": "Europe Solar Procurement"
+				    },
+				    "reply_to_message": {
+				      "message_id": 301
+				    },
+				    "text": "What is warranty for 300 pcs?"
+				  }
+				}
+				""");
+
+		service.handleWebhook(orgId, "valid-secret", update);
+
+		var convCaptor = ArgumentCaptor.forClass(TelegramConversationRow.class);
+		verify(mapper).insertConversation(convCaptor.capture());
+		assertThat(convCaptor.getValue().getChatType()).isEqualTo("SUPERGROUP");
+		assertThat(convCaptor.getValue().getDisplayName()).isEqualTo("Europe Solar Procurement");
+		assertThat(convCaptor.getValue().getLastMessagePreview()).startsWith("Tomasz Nowak: ");
+
+		var msgCaptor = ArgumentCaptor.forClass(TelegramMessageRow.class);
+		verify(mapper).insertMessageIfAbsent(msgCaptor.capture());
+		assertThat(msgCaptor.getValue().getSenderDisplayName()).isEqualTo("Tomasz Nowak");
+		assertThat(msgCaptor.getValue().getSenderUsername()).isEqualTo("tomasz_pl");
+		assertThat(msgCaptor.getValue().getReplyToTelegramMessageId()).isEqualTo(301L);
+		verify(botClient, never()).sendMessage(anyString(), anyString(), anyString(), anyString());
+	}
+
 	private TelegramBotAccountRow enabledAccount() {
 		var account = new TelegramBotAccountRow();
 		account.setOrganizationId(orgId);

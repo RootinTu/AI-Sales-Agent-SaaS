@@ -391,18 +391,25 @@ public class TelegramService {
 		var targetLang = resolveTargetLanguage(request != null ? request.targetLanguage() : null, conversation.getLanguageCode());
 		var useKb = request != null && request.useKnowledgeBase();
 		var extraInstruction = request == null ? null : trimToNull(request.extraInstruction());
+		var replyToMessageId = request == null ? null : request.replyToTelegramMessageId();
+		TelegramMessageRow quotedMessage = replyToMessageId == null ? null : messages.stream()
+				.filter(item -> replyToMessageId.equals(item.getTelegramMessageId()))
+				.findFirst()
+				.orElse(null);
 
 		var kbSources = new ArrayList<String>();
 		var verifiedKnowledge = new StringBuilder();
 		if (useKb) {
-			var latestInbound = messages.stream()
-					.filter(item -> "INBOUND".equals(item.getDirection()))
-					.reduce((first, second) -> second)
-					.map(TelegramMessageRow::getBodyText)
-					.orElse("");
-			if (StringUtils.hasText(latestInbound)) {
+			var queryText = quotedMessage != null
+					? quotedMessage.getBodyText()
+					: messages.stream()
+							.filter(item -> "INBOUND".equals(item.getDirection()))
+							.reduce((first, second) -> second)
+							.map(TelegramMessageRow::getBodyText)
+							.orElse("");
+			if (StringUtils.hasText(queryText)) {
 				try {
-					var answer = knowledgeService.ask(actor, new KnowledgeQueryRequest(truncate(latestInbound, 1500), null));
+					var answer = knowledgeService.ask(actor, new KnowledgeQueryRequest(truncate(queryText, 1500), null));
 					if (answer != null && StringUtils.hasText(answer.content())) {
 						verifiedKnowledge.append("知识库参考摘要：\n").append(answer.content()).append("\n");
 						if (answer.sources() != null) {
@@ -421,7 +428,7 @@ public class TelegramService {
 			}
 		}
 
-		var prompt = buildDraftPrompt(conversation, messages, targetLang, extraInstruction);
+		var prompt = buildDraftPrompt(conversation, messages, targetLang, extraInstruction, quotedMessage);
 		var verifiedContext = verifiedKnowledge.isEmpty()
 				? buildBuyerContext(conversation)
 				: buildBuyerContext(conversation) + "\n\n" + verifiedKnowledge;
@@ -487,6 +494,7 @@ public class TelegramService {
 			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先在设置中启用");
 		}
 		var text = request.text().strip();
+		var replyToTelegramMessageId = request.replyToTelegramMessageId();
 		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
 		var now = clock.instant();
 
@@ -501,14 +509,16 @@ public class TelegramService {
 		messageRow.setDeliveryStatus("SENDING");
 		messageRow.setSenderMemberId(actor.memberId());
 		messageRow.setSenderMemberName(actor.displayName());
+		messageRow.setReplyToTelegramMessageId(replyToTelegramMessageId);
 		messageRow.setOccurredAt(now);
 		messageRow.setCreatedAt(now);
 
 		transactionTemplate.executeWithoutResult(status -> mapper.insertOutboundMessage(messageRow));
 
-		// 2. 事务外调用 Telegram Bot API 发送消息
+		// 2. 事务外调用 Telegram Bot API 发送消息（支持群聊精准引用回复）
 		try {
-			var telegramMsgId = botClient.sendMessage(account.getApiBaseUrl(), token, conversation.getChatId(), text);
+			var telegramMsgId = botClient.sendMessage(
+					account.getApiBaseUrl(), token, conversation.getChatId(), text, replyToTelegramMessageId);
 			var sentAt = clock.instant();
 			var preview = preview(text);
 
@@ -708,11 +718,12 @@ public class TelegramService {
 	}
 
 	private static String buildBuyerContext(TelegramConversationRow conversation) {
+		var isGroup = !"PRIVATE".equalsIgnoreCase(conversation.getChatType());
 		var builder = new StringBuilder();
-		builder.append("渠道：Telegram 外部客户对话\n");
-		builder.append("买家称呼：").append(conversation.getDisplayName()).append("\n");
+		builder.append("渠道：").append(isGroup ? "Telegram 外部客户群聊" : "Telegram 外部客户私聊").append("\n");
+		builder.append(isGroup ? "群聊名称：" : "买家称呼：").append(conversation.getDisplayName()).append("\n");
 		if (StringUtils.hasText(conversation.getUsername())) {
-			builder.append("Telegram 用户名：@").append(conversation.getUsername()).append("\n");
+			builder.append(isGroup ? "群用户名：@" : "Telegram 用户名：@").append(conversation.getUsername()).append("\n");
 		}
 		if (StringUtils.hasText(conversation.getLanguageCode())) {
 			builder.append("客户端语言：").append(conversation.getLanguageCode()).append("\n");
@@ -729,7 +740,19 @@ public class TelegramService {
 	private static String buildTranscript(List<TelegramMessageRow> messages) {
 		var builder = new StringBuilder();
 		for (var msg : messages) {
-			var speaker = "INBOUND".equals(msg.getDirection()) ? "客户" : "我方销售";
+			String speaker;
+			if ("INBOUND".equals(msg.getDirection())) {
+				if (StringUtils.hasText(msg.getSenderDisplayName())) {
+					speaker = "客户·" + msg.getSenderDisplayName()
+							+ (StringUtils.hasText(msg.getSenderUsername()) ? " (@" + msg.getSenderUsername() + ")" : "");
+				}
+				else {
+					speaker = "客户";
+				}
+			}
+			else {
+				speaker = StringUtils.hasText(msg.getSenderMemberName()) ? "我方·" + msg.getSenderMemberName() : "我方销售";
+			}
 			builder.append("[").append(speaker).append("] ").append(msg.getBodyText()).append("\n");
 		}
 		return builder.toString();
@@ -739,7 +762,8 @@ public class TelegramService {
 			TelegramConversationRow conversation,
 			List<TelegramMessageRow> messages,
 			String targetLang,
-			String extraInstruction) {
+			String extraInstruction,
+			TelegramMessageRow quotedMessage) {
 		var languageLabel = switch (targetLang) {
 			case "ZH" -> "简体中文";
 			case "ES" -> "西班牙语（Spanish）";
@@ -751,16 +775,27 @@ public class TelegramService {
 			case "PT" -> "葡萄牙语（Portuguese）";
 			default -> "专业地道的外贸商务英语（English）";
 		};
+		var isGroup = !"PRIVATE".equalsIgnoreCase(conversation.getChatType());
 		var builder = new StringBuilder();
-		builder.append("你是一名专业的外贸 B2B 业务经理。请根据下面的 Telegram 对话记录，直接起草一条发给海外买家的即时消息回复。\n");
+		builder.append("你是一名专业的外贸 B2B 业务经理。请根据下面的 Telegram ")
+				.append(isGroup ? "客户群聊" : "一对一")
+				.append("对话记录，直接起草一条发给海外买家的即时消息回复。\n");
 		builder.append("要求：\n");
 		builder.append("1. 使用").append(languageLabel).append("撰写，语气礼貌专业、简洁自然，适合 Telegram 聊天阅读（不要写邮件抬头 Subject）。\n");
 		builder.append("2. 绝不编造未在知识库或上下文中出现的价格、交期或认证承诺；如需确认参数（型号/数量/目的港/包装），礼貌引导买家补充。\n");
 		builder.append("3. 只输出可直接发送给客户的回复正文，不要加任何解释性前后缀。\n");
-		if (StringUtils.hasText(extraInstruction)) {
-			builder.append("4. 销售补充要求：").append(extraInstruction).append("\n");
+		if (quotedMessage != null) {
+			var targetSpeaker = StringUtils.hasText(quotedMessage.getSenderDisplayName())
+					? quotedMessage.getSenderDisplayName()
+					: conversation.getDisplayName();
+			builder.append("4. 本次为精准引用回复，请直接针对 ").append(targetSpeaker)
+					.append(" 提出的这条消息作答：\"").append(quotedMessage.getBodyText()).append("\"\n");
 		}
-		builder.append("\n买家称呼：").append(conversation.getDisplayName());
+		if (StringUtils.hasText(extraInstruction)) {
+			builder.append(quotedMessage != null ? "5. " : "4. ")
+					.append("销售补充要求：").append(extraInstruction).append("\n");
+		}
+		builder.append("\n").append(isGroup ? "群聊名称：" : "买家称呼：").append(conversation.getDisplayName());
 		builder.append("\n最近对话：\n").append(buildTranscript(messages));
 		return builder.toString();
 	}

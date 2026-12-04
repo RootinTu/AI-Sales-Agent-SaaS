@@ -219,11 +219,13 @@
         INSERT INTO telegram_message (
             id, organization_id, conversation_id, telegram_message_id, direction, message_type,
             body_text, attachment_name, delivery_status, error_message,
-            interaction_id, sender_member_id, occurred_at, created_at
+            interaction_id, sender_member_id, sender_display_name, sender_username,
+            reply_to_telegram_message_id, occurred_at, created_at
         ) VALUES (
             #{id}, #{organizationId}, #{conversationId}, #{telegramMessageId}, #{direction}, #{messageType},
             #{bodyText}, #{attachmentName}, #{deliveryStatus}, #{errorMessage},
-            #{interactionId}, #{senderMemberId}, #{occurredAt}, #{createdAt}
+            #{interactionId}, #{senderMemberId}, #{senderDisplayName}, #{senderUsername},
+            #{replyToTelegramMessageId}, #{occurredAt}, #{createdAt}
         )
         ON CONFLICT (organization_id, conversation_id, telegram_message_id)
         WHERE telegram_message_id IS NOT NULL DO NOTHING
@@ -233,11 +235,13 @@
         INSERT INTO telegram_message (
             id, organization_id, conversation_id, telegram_message_id, direction, message_type,
             body_text, attachment_name, delivery_status, error_message,
-            interaction_id, sender_member_id, occurred_at, created_at
+            interaction_id, sender_member_id, sender_display_name, sender_username,
+            reply_to_telegram_message_id, occurred_at, created_at
         ) VALUES (
             #{id}, #{organizationId}, #{conversationId}, #{telegramMessageId}, #{direction}, #{messageType},
             #{bodyText}, #{attachmentName}, #{deliveryStatus}, #{errorMessage},
-            #{interactionId}, #{senderMemberId}, #{occurredAt}, #{createdAt}
+            #{interactionId}, #{senderMemberId}, #{senderDisplayName}, #{senderUsername},
+            #{replyToTelegramMessageId}, #{occurredAt}, #{createdAt}
         )
     </insert>
 
@@ -263,6 +267,7 @@
                msg.direction, msg.message_type, msg.body_text, msg.attachment_name,
                msg.delivery_status, msg.error_message, msg.interaction_id,
                msg.sender_member_id, u.display_name AS sender_member_name,
+               msg.sender_display_name, msg.sender_username, msg.reply_to_telegram_message_id,
                msg.occurred_at, msg.created_at
         FROM telegram_message msg
         LEFT JOIN organization_member m ON m.organization_id = msg.organization_id AND m.id = msg.sender_member_id

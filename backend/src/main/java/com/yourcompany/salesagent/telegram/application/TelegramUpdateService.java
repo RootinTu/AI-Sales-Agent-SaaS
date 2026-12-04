@@ -147,11 +147,17 @@ public class TelegramUpdateService {
 			return false;
 		}
 		var chatType = normalizeChatType(chat.path("type").asString("private"));
-		var fromUsername = trimToNull(from.path("username").asString(null));
-		var username = fromUsername != null ? fromUsername : trimToNull(chat.path("username").asString(null));
-		var displayName = resolveDisplayName(from, chat, chatId);
+		var isGroupChat = !"PRIVATE".equals(chatType);
+		var senderUsername = trimToNull(from.path("username").asString(null));
+		var senderDisplayName = resolveSenderDisplayName(from, senderUsername);
+		var conversationUsername = isGroupChat
+				? trimToNull(chat.path("username").asString(null))
+				: (senderUsername != null ? senderUsername : trimToNull(chat.path("username").asString(null)));
+		var displayName = resolveConversationDisplayName(chatType, from, chat, chatId);
 		var languageCode = trimToNull(from.path("language_code").asString(null));
 		var telegramMessageId = message.path("message_id").isNumber() ? message.path("message_id").longValue() : null;
+		var replyToMessageIdNode = message.path("reply_to_message").path("message_id");
+		var replyToTelegramMessageId = replyToMessageIdNode.isNumber() ? replyToMessageIdNode.longValue() : null;
 		var occurredAt = message.path("date").isNumber()
 				? Instant.ofEpochSecond(message.path("date").longValue())
 				: clock.instant();
@@ -159,7 +165,10 @@ public class TelegramUpdateService {
 		if (!StringUtils.hasText(parsed.bodyText())) {
 			return false;
 		}
-		var preview = preview(parsed.bodyText());
+		var previewText = isGroupChat && StringUtils.hasText(senderDisplayName)
+				? senderDisplayName + ": " + parsed.bodyText()
+				: parsed.bodyText();
+		var preview = preview(previewText);
 		var now = clock.instant();
 
 		var ingestResult = transactionTemplate.execute(status -> {
@@ -172,7 +181,7 @@ public class TelegramUpdateService {
 				conversation.setOrganizationId(orgId);
 				conversation.setChatId(chatId);
 				conversation.setChatType(chatType);
-				conversation.setUsername(username);
+				conversation.setUsername(conversationUsername);
 				conversation.setDisplayName(displayName);
 				conversation.setLanguageCode(languageCode);
 				conversation.setStatus("UNMATCHED");
@@ -196,6 +205,9 @@ public class TelegramUpdateService {
 			row.setBodyText(parsed.bodyText());
 			row.setAttachmentName(parsed.attachmentName());
 			row.setDeliveryStatus("RECEIVED");
+			row.setSenderDisplayName(senderDisplayName);
+			row.setSenderUsername(senderUsername);
+			row.setReplyToTelegramMessageId(replyToTelegramMessageId);
 			row.setOccurredAt(occurredAt);
 			row.setCreatedAt(now);
 
@@ -209,7 +221,7 @@ public class TelegramUpdateService {
 				mapper.updateConversationInbound(
 						orgId,
 						conversation.getId(),
-						username,
+						conversationUsername,
 						displayName,
 						languageCode,
 						nextStatus,
@@ -224,7 +236,9 @@ public class TelegramUpdateService {
 				var externalId = telegramMessageId != null
 						? "tg:" + chatId + ":" + telegramMessageId
 						: "tg:" + chatId + ":" + row.getId();
-				var subject = "Telegram 客户消息 · " + displayName;
+				var subject = isGroupChat
+						? "Telegram 群消息 · " + displayName + (StringUtils.hasText(senderDisplayName) ? " (" + senderDisplayName + ")" : "")
+						: "Telegram 客户消息 · " + displayName;
 				if (mapper.insertInteraction(
 						interactionId,
 						orgId,
@@ -325,19 +339,34 @@ public class TelegramUpdateService {
 		};
 	}
 
-	private static String resolveDisplayName(JsonNode from, JsonNode chat, String chatId) {
+	private static String resolveSenderDisplayName(JsonNode from, String senderUsername) {
 		var firstName = trimToNull(from.path("first_name").asString(null));
 		var lastName = trimToNull(from.path("last_name").asString(null));
 		if (firstName != null || lastName != null) {
 			return ((firstName == null ? "" : firstName) + " " + (lastName == null ? "" : lastName)).strip();
 		}
+		if (senderUsername != null) {
+			return "@" + senderUsername;
+		}
+		return null;
+	}
+
+	private static String resolveConversationDisplayName(
+			String chatType, JsonNode from, JsonNode chat, String chatId) {
+		if (!"PRIVATE".equals(chatType)) {
+			var title = trimToNull(chat.path("title").asString(null));
+			if (title != null) {
+				return title;
+			}
+			return "Telegram 群组 #" + chatId;
+		}
+		var senderName = resolveSenderDisplayName(from, trimToNull(from.path("username").asString(null)));
+		if (senderName != null) {
+			return senderName;
+		}
 		var title = trimToNull(chat.path("title").asString(null));
 		if (title != null) {
 			return title;
-		}
-		var username = trimToNull(from.path("username").asString(null));
-		if (username != null) {
-			return "@" + username;
 		}
 		return "Telegram #" + chatId;
 	}

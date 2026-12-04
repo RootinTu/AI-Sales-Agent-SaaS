@@ -18,6 +18,9 @@ public record TelegramMessageResponse(
 		UUID interactionId,
 		UUID senderMemberId,
 		String senderMemberName,
+		String senderDisplayName,
+		String senderUsername,
+		Long replyToTelegramMessageId,
 		Instant occurredAt,
 		Instant createdAt) {
 
@@ -35,6 +38,9 @@ public record TelegramMessageResponse(
 				row.getInteractionId(),
 				row.getSenderMemberId(),
 				row.getSenderMemberName(),
+				row.getSenderDisplayName(),
+				row.getSenderUsername(),
+				row.getReplyToTelegramMessageId(),
 				row.getOccurredAt(),
 				row.getCreatedAt());
 	}

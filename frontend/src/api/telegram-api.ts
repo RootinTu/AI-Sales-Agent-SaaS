@@ -88,6 +88,9 @@ export interface TelegramMessage {
   interactionId: string | null
   senderMemberId: string | null
   senderMemberName: string | null
+  senderDisplayName?: string | null
+  senderUsername?: string | null
+  replyToTelegramMessageId?: number | null
   occurredAt: string
   createdAt: string
 }
@@ -117,6 +120,7 @@ export interface TelegramDraftInput {
   targetLanguage: string
   extraInstruction?: string
   useKnowledgeBase: boolean
+  replyToTelegramMessageId?: number | null
 }
 
 export interface TelegramDraftResult {
@@ -203,9 +207,16 @@ export function draftTelegramReply(conversationId: string, input: TelegramDraftI
   })
 }
 
-export function sendTelegramMessage(conversationId: string, text: string) {
+export function sendTelegramMessage(
+  conversationId: string,
+  text: string,
+  replyToTelegramMessageId?: number | null,
+) {
   return requestJson<TelegramMessage>(`/api/v1/telegram/conversations/${conversationId}/send`, {
     method: 'POST',
-    data: { text },
+    data: {
+      text,
+      ...(replyToTelegramMessageId != null ? { replyToTelegramMessageId } : {}),
+    },
   })
 }

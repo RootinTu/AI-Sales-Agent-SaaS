@@ -84,9 +84,20 @@ public class TelegramBotClient {
 	}
 
 	public Long sendMessage(String apiBaseUrl, String botToken, String chatId, String text) {
+		return sendMessage(apiBaseUrl, botToken, chatId, text, null);
+	}
+
+	public Long sendMessage(
+			String apiBaseUrl, String botToken, String chatId, String text, Long replyToTelegramMessageId) {
 		var payload = new LinkedHashMap<String, Object>();
 		payload.put("chat_id", chatId);
 		payload.put("text", text);
+		if (replyToTelegramMessageId != null) {
+			var replyParams = new LinkedHashMap<String, Object>();
+			replyParams.put("message_id", replyToTelegramMessageId);
+			replyParams.put("allow_sending_without_reply", true);
+			payload.put("reply_parameters", replyParams);
+		}
 		var result = post(apiBaseUrl, botToken, "sendMessage", payload);
 		var messageId = result.path("message_id");
 		return messageId.isNumber() ? messageId.longValue() : null;

@@ -1,4 +1,5 @@
 import {
+  ArrowBendUpLeft,
   ArrowClockwise,
   Check,
   Copy,
@@ -9,6 +10,7 @@ import {
   Sparkle,
   TelegramLogo,
   UserPlus,
+  UsersThree,
   X,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -27,6 +29,7 @@ import {
   syncTelegramUpdates,
   type TelegramAnalysis,
   type TelegramConversation,
+  type TelegramMessage,
 } from '../api/telegram-api'
 import { useIsGuest } from '../auth/use-auth'
 import './telegram.css'
@@ -66,6 +69,16 @@ function intentLabel(level: string) {
   return '中意向'
 }
 
+function isGroupConversation(conv: TelegramConversation) {
+  return conv.chatType === 'GROUP' || conv.chatType === 'SUPERGROUP'
+}
+
+function resolveInboundSpeaker(msg: TelegramMessage, conv: TelegramConversation) {
+  return msg.senderDisplayName
+    || (msg.senderUsername ? `@${msg.senderUsername}` : null)
+    || conv.displayName
+}
+
 export function TelegramPage() {
   const isGuest = useIsGuest()
   const queryClient = useQueryClient()
@@ -80,6 +93,7 @@ export function TelegramPage() {
   const [extraInstruction, setExtraInstruction] = useState('')
   const [useKnowledgeBase, setUseKnowledgeBase] = useState(true)
   const [replyText, setReplyText] = useState('')
+  const [replyToMessage, setReplyToMessage] = useState<TelegramMessage | null>(null)
   const [draftSources, setDraftSources] = useState<string[]>([])
   const [analysesByConv, setAnalysesByConv] = useState<Record<string, TelegramAnalysis>>({})
 
@@ -152,11 +166,12 @@ export function TelegramPage() {
   })
 
   const draftMutation = useMutation({
-    mutationFn: ({ conversationId, lang }: { conversationId: string; lang: string }) =>
+    mutationFn: ({ conversationId, lang, replyToTelegramMessageId }: { conversationId: string; lang: string; replyToTelegramMessageId?: number | null }) =>
       draftTelegramReply(conversationId, {
         targetLanguage: lang,
         extraInstruction: extraInstruction.trim() || undefined,
         useKnowledgeBase,
+        replyToTelegramMessageId: replyToTelegramMessageId ?? undefined,
       }),
     onSuccess: (result) => {
       setReplyText(result.draft)
@@ -167,10 +182,11 @@ export function TelegramPage() {
   })
 
   const sendMutation = useMutation({
-    mutationFn: ({ conversationId, text }: { conversationId: string; text: string }) =>
-      sendTelegramMessage(conversationId, text),
+    mutationFn: ({ conversationId, text, replyToTelegramMessageId }: { conversationId: string; text: string; replyToTelegramMessageId?: number | null }) =>
+      sendTelegramMessage(conversationId, text, replyToTelegramMessageId),
     onSuccess: (_, variables) => {
       setReplyText('')
+      setReplyToMessage(null)
       setDraftSources([])
       setNotice({ text: '回复已发送至客户 Telegram。' })
       void queryClient.invalidateQueries({ queryKey: ['telegram-messages', variables.conversationId] })
@@ -221,13 +237,18 @@ export function TelegramPage() {
   function handleSelectConversation(conv: TelegramConversation) {
     setSelectedId(conv.id)
     setReplyText('')
+    setReplyToMessage(null)
     setDraftSources([])
   }
 
   function handleSendSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!activeId || !replyText.trim() || isGuest) return
-    sendMutation.mutate({ conversationId: activeId, text: replyText.trim() })
+    sendMutation.mutate({
+      conversationId: activeId,
+      text: replyText.trim(),
+      replyToTelegramMessageId: replyToMessage?.telegramMessageId ?? null,
+    })
   }
 
   async function handleCopyBotLink() {
@@ -244,6 +265,13 @@ export function TelegramPage() {
 
   const activeAnalysis = activeId ? analysesByConv[activeId] : undefined
   const messages = messagesQuery.data ?? []
+  const messageByTelegramId = new Map<number, TelegramMessage>()
+  for (const item of messages) {
+    if (item.telegramMessageId != null) {
+      messageByTelegramId.set(item.telegramMessageId, item)
+    }
+  }
+  const activeIsGroup = activeConversation ? isGroupConversation(activeConversation) : false
 
   return (
     <section className="module-page telegram-page">
@@ -329,36 +357,42 @@ export function TelegramPage() {
                 </p>
               </div>
             ) : (
-              conversations.map((conv) => (
-                <button
-                  key={conv.id}
-                  type="button"
-                  className={`tg-conv-item${conv.id === activeId ? ' is-active' : ''}`}
-                  onClick={() => handleSelectConversation(conv)}
-                >
-                  <span className="tg-avatar">{(conv.displayName || 'T').slice(0, 1).toUpperCase()}</span>
-                  <div className="tg-conv-body">
-                    <div className="tg-conv-row">
-                      <span className="tg-conv-name">{conv.displayName}</span>
-                      <span className="tg-conv-time">{formatShortTime(conv.lastMessageAt)}</span>
+              conversations.map((conv) => {
+                const group = isGroupConversation(conv)
+                return (
+                  <button
+                    key={conv.id}
+                    type="button"
+                    className={`tg-conv-item${conv.id === activeId ? ' is-active' : ''}`}
+                    onClick={() => handleSelectConversation(conv)}
+                  >
+                    <span className={`tg-avatar${group ? ' is-group' : ''}`}>
+                      {group ? <UsersThree size={18} weight="duotone" /> : (conv.displayName || 'T').slice(0, 1).toUpperCase()}
+                    </span>
+                    <div className="tg-conv-body">
+                      <div className="tg-conv-row">
+                        <span className="tg-conv-name">{conv.displayName}</span>
+                        <span className="tg-conv-time">{formatShortTime(conv.lastMessageAt)}</span>
+                      </div>
+                      <span className="tg-conv-preview">{conv.lastMessagePreview || '（无文本预览）'}</span>
+                      <div className="tg-conv-tags">
+                        {group ? <span className="tg-tag tg-tag-group">群聊</span> : null}
+                        {conv.languageCode ? (
+                          <span className="tg-tag tg-tag-lang">{conv.languageCode.toUpperCase()}</span>
+                        ) : null}
+                        {conv.customerName ? (
+                          <span className="tg-tag tg-tag-linked">{conv.customerName}</span>
+                        ) : (
+                          <span className="tg-tag tg-tag-unmatched">陌生询盘</span>
+                        )}
+                        {conv.unreadCount > 0 ? (
+                          <span className="tg-unread-dot">{conv.unreadCount}</span>
+                        ) : null}
+                      </div>
                     </div>
-                    <span className="tg-conv-preview">{conv.lastMessagePreview || '（无文本预览）'}</span>
-                    <div className="tg-conv-tags">
-                      {conv.languageCode ? (
-                        <span className="tg-tag tg-tag-lang">{conv.languageCode.toUpperCase()}</span>
-                      ) : null}
-                      {conv.customerName ? (
-                        <span className="tg-tag tg-tag-linked">{conv.customerName}</span>
-                      ) : (
-                        <span className="tg-tag tg-tag-unmatched">陌生询盘</span>
-                      )}
-                      {conv.unreadCount > 0 ? (
-                        <span className="tg-unread-dot">{conv.unreadCount}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                </button>
-              ))
+                  </button>
+                )
+              })
             )}
           </div>
         </aside>
@@ -374,10 +408,13 @@ export function TelegramPage() {
             <>
               <div className="tg-chat-header">
                 <div className="tg-buyer-meta">
-                  <span className="tg-avatar">{(activeConversation.displayName || 'T').slice(0, 1).toUpperCase()}</span>
+                  <span className={`tg-avatar${activeIsGroup ? ' is-group' : ''}`}>
+                    {activeIsGroup ? <UsersThree size={18} weight="duotone" /> : (activeConversation.displayName || 'T').slice(0, 1).toUpperCase()}
+                  </span>
                   <div>
                     <h2>{activeConversation.displayName}</h2>
                     <div className="tg-buyer-sub">
+                      {activeIsGroup ? <span className="tg-tag tg-tag-group">群聊</span> : null}
                       {activeConversation.username ? <span>@{activeConversation.username}</span> : <span>chat:{activeConversation.chatId}</span>}
                       {activeConversation.languageCode ? <span className="tg-tag tg-tag-lang">客户端语种：{activeConversation.languageCode.toUpperCase()}</span> : null}
                       {activeConversation.customerName ? (
@@ -436,7 +473,11 @@ export function TelegramPage() {
                       disabled={isGuest || draftMutation.isPending}
                       onClick={() => {
                         setTargetLanguage(activeAnalysis.suggestedLanguage)
-                        draftMutation.mutate({ conversationId: activeConversation.id, lang: activeAnalysis.suggestedLanguage })
+                        draftMutation.mutate({
+                          conversationId: activeConversation.id,
+                          lang: activeAnalysis.suggestedLanguage,
+                          replyToTelegramMessageId: replyToMessage?.telegramMessageId ?? null,
+                        })
                       }}
                     >
                       按 {activeAnalysis.suggestedLanguage} 起草回复
@@ -465,14 +506,36 @@ export function TelegramPage() {
                   messages.map((msg) => {
                     const isInbound = msg.direction === 'INBOUND'
                     const isFailed = msg.deliveryStatus === 'FAILED'
+                    const speakerName = isInbound
+                      ? resolveInboundSpeaker(msg, activeConversation)
+                      : (msg.senderMemberName || '我方')
+                    const quoted = msg.replyToTelegramMessageId != null
+                      ? messageByTelegramId.get(msg.replyToTelegramMessageId)
+                      : undefined
                     return (
                       <div
                         key={msg.id}
                         className={`tg-bubble-row ${isInbound ? 'is-inbound' : 'is-outbound'}${isFailed ? ' is-failed' : ''}`}
                       >
-                        <div className="tg-bubble">{msg.bodyText}</div>
+                        {isInbound && activeIsGroup ? (
+                          <div className="tg-speaker-label">
+                            {speakerName}
+                            {msg.senderUsername ? <span>@{msg.senderUsername}</span> : null}
+                          </div>
+                        ) : null}
+                        <div className="tg-bubble">
+                          {quoted ? (
+                            <div className="tg-quoted-in-bubble">
+                              <strong>
+                                ↩ 回复 {quoted.direction === 'INBOUND' ? resolveInboundSpeaker(quoted, activeConversation) : (quoted.senderMemberName || '我方')}
+                              </strong>
+                              <div>{quoted.bodyText.length > 90 ? `${quoted.bodyText.slice(0, 90)}…` : quoted.bodyText}</div>
+                            </div>
+                          ) : null}
+                          {msg.bodyText}
+                        </div>
                         <div className="tg-bubble-meta">
-                          <span>{isInbound ? activeConversation.displayName : (msg.senderMemberName || '我方')}</span>
+                          <span>{speakerName}</span>
                           <span>·</span>
                           <span>{formatShortTime(msg.occurredAt)}</span>
                           {!isInbound ? (
@@ -480,6 +543,16 @@ export function TelegramPage() {
                               <span>·</span>
                               <span>{msg.deliveryStatus === 'SENT' ? '已送达' : msg.deliveryStatus === 'SENDING' ? '发送中…' : msg.deliveryStatus === 'FAILED' ? '发送失败' : msg.deliveryStatus}</span>
                             </>
+                          ) : null}
+                          {msg.telegramMessageId != null && !isGuest ? (
+                            <button
+                              type="button"
+                              className="tg-reply-btn"
+                              onClick={() => setReplyToMessage(msg)}
+                              title="在 Telegram 中引用回复这条消息"
+                            >
+                              <ArrowBendUpLeft size={12} />引用回复
+                            </button>
                           ) : null}
                         </div>
                         {msg.errorMessage ? <div className="tg-bubble-error">{msg.errorMessage}</div> : null}
@@ -523,12 +596,34 @@ export function TelegramPage() {
                     type="button"
                     className="button button-secondary"
                     disabled={isGuest || draftMutation.isPending}
-                    onClick={() => draftMutation.mutate({ conversationId: activeConversation.id, lang: targetLanguage })}
+                    onClick={() => draftMutation.mutate({
+                      conversationId: activeConversation.id,
+                      lang: targetLanguage,
+                      replyToTelegramMessageId: replyToMessage?.telegramMessageId ?? null,
+                    })}
                   >
                     <Sparkle size={15} />
                     {draftMutation.isPending ? 'AI 起草中…' : 'AI 起草回复'}
                   </button>
                 </div>
+
+                {replyToMessage ? (
+                  <div className="tg-reply-bar" role="status">
+                    <div className="tg-reply-bar-copy">
+                      <strong>
+                        正在引用回复 {replyToMessage.direction === 'INBOUND' ? resolveInboundSpeaker(replyToMessage, activeConversation) : (replyToMessage.senderMemberName || '我方')}：
+                      </strong>
+                      <span>{replyToMessage.bodyText}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyToMessage(null)}
+                      aria-label="取消引用回复"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ) : null}
 
                 {draftSources.length > 0 ? (
                   <div className="tg-kb-sources">
@@ -545,7 +640,11 @@ export function TelegramPage() {
                     onKeyDown={(event) => {
                       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && replyText.trim() && !isGuest) {
                         event.preventDefault()
-                        sendMutation.mutate({ conversationId: activeConversation.id, text: replyText.trim() })
+                        sendMutation.mutate({
+                          conversationId: activeConversation.id,
+                          text: replyText.trim(),
+                          replyToTelegramMessageId: replyToMessage?.telegramMessageId ?? null,
+                        })
                       }
                     }}
                     placeholder={isGuest ? '游客模式下仅供预览演示，登录后可直接回复海外客户' : '输入回复内容，或先点上方「AI 起草回复」修改后确认发送（Ctrl+Enter 快捷发送）'}

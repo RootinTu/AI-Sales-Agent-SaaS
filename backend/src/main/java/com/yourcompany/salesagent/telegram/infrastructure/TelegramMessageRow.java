@@ -17,6 +17,9 @@ public class TelegramMessageRow {
 	private UUID interactionId;
 	private UUID senderMemberId;
 	private String senderMemberName;
+	private String senderDisplayName;
+	private String senderUsername;
+	private Long replyToTelegramMessageId;
 	private Instant occurredAt;
 	private Instant createdAt;
 
@@ -46,6 +49,12 @@ public class TelegramMessageRow {
 	public void setSenderMemberId(UUID senderMemberId) { this.senderMemberId = senderMemberId; }
 	public String getSenderMemberName() { return senderMemberName; }
 	public void setSenderMemberName(String senderMemberName) { this.senderMemberName = senderMemberName; }
+	public String getSenderDisplayName() { return senderDisplayName; }
+	public void setSenderDisplayName(String senderDisplayName) { this.senderDisplayName = senderDisplayName; }
+	public String getSenderUsername() { return senderUsername; }
+	public void setSenderUsername(String senderUsername) { this.senderUsername = senderUsername; }
+	public Long getReplyToTelegramMessageId() { return replyToTelegramMessageId; }
+	public void setReplyToTelegramMessageId(Long replyToTelegramMessageId) { this.replyToTelegramMessageId = replyToTelegramMessageId; }
 	public Instant getOccurredAt() { return occurredAt; }
 	public void setOccurredAt(Instant occurredAt) { this.occurredAt = occurredAt; }
 	public Instant getCreatedAt() { return createdAt; }

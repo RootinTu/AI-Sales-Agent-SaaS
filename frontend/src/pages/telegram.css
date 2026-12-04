@@ -247,6 +247,112 @@
   color: #047857;
 }
 
+.tg-tag-group {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.tg-avatar.is-group {
+  color: #4338ca;
+  background: linear-gradient(135deg, #eef2ff 0%, #c7d2fe 100%);
+}
+
+.tg-speaker-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #0369a1;
+  padding-left: 2px;
+}
+
+.tg-speaker-label span {
+  font-weight: 500;
+  color: var(--muted-light);
+}
+
+.tg-quoted-in-bubble {
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border-left: 3px solid #38bdf8;
+  background: rgba(2, 132, 199, 0.08);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #334155;
+}
+
+.tg-bubble-row.is-outbound .tg-quoted-in-bubble {
+  border-left-color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.tg-quoted-in-bubble strong {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 1px;
+}
+
+.tg-reply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tg-reply-btn:hover {
+  background: #e0f2fe;
+}
+
+.tg-reply-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border-left: 3px solid #0284c7;
+  background: #f0f9ff;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.tg-reply-bar-copy {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tg-reply-bar-copy strong {
+  color: #0369a1;
+  margin-right: 6px;
+}
+
+.tg-reply-bar button {
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+}
+
+.tg-reply-bar button:hover {
+  color: #0f172a;
+}
+
 .tg-unread-dot {
   min-width: 18px;
   height: 18px;
