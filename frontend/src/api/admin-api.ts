@@ -19,6 +19,7 @@ export interface AdminMember {
   embeddingAllocatedTokens?: number | null
   embeddingUsedTokens?: number
   embeddingRemainingTokens?: number | null
+  wecomUserId?: string | null
 }
 
 export interface AdminMemberPage {
@@ -138,6 +139,13 @@ export function updateMemberTokenQuota(
   return requestJson<AdminMember>(`/api/v1/admin/members/${memberId}/token-quota`, {
     method: 'PUT',
     data,
+  })
+}
+
+export function updateMemberWeComBinding(memberId: string, wecomUserId: string | null) {
+  return requestJson<AdminMember>(`/api/v1/admin/members/${memberId}/wecom-binding`, {
+    method: 'PUT',
+    data: { wecomUserId },
   })
 }
 

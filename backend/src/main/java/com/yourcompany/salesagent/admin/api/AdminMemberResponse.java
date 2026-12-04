@@ -22,7 +22,29 @@ public record AdminMemberResponse(
 		Long remainingTokens,
 		Long embeddingAllocatedTokens,
 		long embeddingUsedTokens,
-		Long embeddingRemainingTokens) {
+		Long embeddingRemainingTokens,
+		String wecomUserId) {
+
+	public AdminMemberResponse(
+			UUID id,
+			UUID userId,
+			String email,
+			String displayName,
+			MemberRole role,
+			MemberStatus status,
+			Instant joinedAt,
+			Instant lastLoginAt,
+			Instant createdAt,
+			Long allocatedTokens,
+			long usedTokens,
+			Long remainingTokens,
+			Long embeddingAllocatedTokens,
+			long embeddingUsedTokens,
+			Long embeddingRemainingTokens) {
+		this(id, userId, email, displayName, role, status, joinedAt, lastLoginAt, createdAt,
+				allocatedTokens, usedTokens, remainingTokens,
+				embeddingAllocatedTokens, embeddingUsedTokens, embeddingRemainingTokens, null);
+	}
 
 	public AdminMemberResponse(
 			UUID id,
@@ -38,7 +60,7 @@ public record AdminMemberResponse(
 			long usedTokens,
 			Long remainingTokens) {
 		this(id, userId, email, displayName, role, status, joinedAt, lastLoginAt, createdAt,
-				allocatedTokens, usedTokens, remainingTokens, null, 0L, null);
+				allocatedTokens, usedTokens, remainingTokens, null, 0L, null, null);
 	}
 
 	public static AdminMemberResponse from(AdminMemberRow row) {
@@ -47,6 +69,7 @@ public record AdminMemberResponse(
 				row.joinedAt(), row.lastLoginAt(), row.createdAt(), row.allocatedTokens(), row.usedTokens(),
 				row.allocatedTokens() == null ? null : Math.max(0, row.allocatedTokens() - row.usedTokens()),
 				row.embeddingAllocatedTokens(), row.embeddingUsedTokens(),
-				row.embeddingAllocatedTokens() == null ? null : Math.max(0, row.embeddingAllocatedTokens() - row.embeddingUsedTokens()));
+				row.embeddingAllocatedTokens() == null ? null : Math.max(0, row.embeddingAllocatedTokens() - row.embeddingUsedTokens()),
+				row.wecomUserId());
 	}
 }

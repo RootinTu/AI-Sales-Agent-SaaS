@@ -9,7 +9,7 @@ const auth = vi.hoisted(() => ({ role: 'SALES' }))
 vi.mock('../auth/use-auth', () => ({ useIsGuest: () => false, useAuth: () => ({ memberId: 'member-1', role: auth.role }) }))
 vi.mock('../api/leads-api', () => ({
   getLeads: vi.fn(), getLead: vi.fn(), getLeadMetrics: vi.fn(), getLeadOwners: vi.fn(), createLead: vi.fn(), updateLead: vi.fn(),
-  assignLead: vi.fn(), convertLead: vi.fn(), importLeads: vi.fn(),
+  assignLead: vi.fn(), convertLead: vi.fn(), importLeads: vi.fn(), importLeadFile: vi.fn(),
 }))
 
 const lead = {
@@ -57,7 +57,7 @@ describe('LeadsPage', () => {
     renderPage()
     await screen.findByText('云岚科技')
     expect(screen.getByRole('button', { name: '新建线索' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '导入 CSV' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '导入 CSV / Excel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '分配 云岚科技' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '将 云岚科技 转为商机' })).toBeDisabled()
   })

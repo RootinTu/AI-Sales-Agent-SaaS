@@ -98,3 +98,9 @@ app:
     login-password: ${DEMO_LOGIN_PASSWORD:Demo@123456}
   mail:
     from: ${MAIL_FROM:${MAIL_USERNAME:}}
+  wecom:
+    enabled: ${WECOM_BOT_ENABLED:true}
+    default-ws-url: ${WECOM_BOT_WS_URL:wss://openws.work.weixin.qq.com}
+    heartbeat-interval-ms: ${WECOM_BOT_HEARTBEAT_INTERVAL_MS:30000}
+    reconnect-base-delay-ms: ${WECOM_BOT_RECONNECT_BASE_DELAY_MS:3000}
+    max-reconnect-delay-ms: ${WECOM_BOT_MAX_RECONNECT_DELAY_MS:60000}

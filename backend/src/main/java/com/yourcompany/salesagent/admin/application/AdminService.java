@@ -17,6 +17,7 @@ import com.yourcompany.salesagent.admin.api.AdminMemberCreateRequest;
 import com.yourcompany.salesagent.admin.api.AdminMemberPasswordResetRequest;
 import com.yourcompany.salesagent.admin.api.AdminMemberResponse;
 import com.yourcompany.salesagent.admin.api.AdminMemberUpdateRequest;
+import com.yourcompany.salesagent.admin.api.AdminMemberWeComBindingRequest;
 import com.yourcompany.salesagent.admin.api.AdminTeamCreateRequest;
 import com.yourcompany.salesagent.admin.api.AdminTeamResponse;
 import com.yourcompany.salesagent.admin.api.AdminTeamUpdateRequest;
@@ -106,6 +107,22 @@ public class AdminService {
 		}
 		if (request.status() != MemberStatus.ACTIVE || request.role() != current.role()) {
 			adminMapper.revokeMemberSessions(actor.organizationId(), memberId, now);
+		}
+		return AdminMemberResponse.from(requireMember(actor.organizationId(), memberId));
+	}
+
+	@Transactional
+	public AdminMemberResponse updateMemberWeComBinding(
+			AuthPrincipal actor,
+			UUID memberId,
+			AdminMemberWeComBindingRequest request) {
+		requireMember(actor.organizationId(), memberId);
+		var wecomUserId = trimToNull(request.wecomUserId());
+		if (wecomUserId != null && adminMapper.countMemberWeComUserId(actor.organizationId(), memberId, wecomUserId) > 0) {
+			throw new AdminValidationException("该企微 UserID 已绑定给当前团队的其他成员");
+		}
+		if (adminMapper.updateMemberWeComUserId(actor.organizationId(), memberId, wecomUserId, clock.instant()) == 0) {
+			throw new AdminResourceNotFoundException("成员不存在或已被移出当前团队");
 		}
 		return AdminMemberResponse.from(requireMember(actor.organizationId(), memberId));
 	}

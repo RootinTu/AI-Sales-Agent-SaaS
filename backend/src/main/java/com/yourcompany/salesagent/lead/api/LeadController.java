@@ -1,9 +1,11 @@
 package com.yourcompany.salesagent.lead.api;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.UUID;
 import java.util.List;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.validation.annotation.Validated;
@@ -14,10 +16,13 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.lead.application.LeadService;
+import com.yourcompany.salesagent.lead.application.LeadWorkflowException;
 import com.yourcompany.salesagent.lead.domain.LeadStatus;
 import com.yourcompany.salesagent.shared.api.PageResponse;
 import com.yourcompany.salesagent.customer.api.OwnerOptionResponse;
@@ -86,6 +91,22 @@ public class LeadController {
 	@PostMapping("/import")
 	public LeadImportResponse importLeads(Authentication authentication, @Valid @RequestBody LeadImportRequest request) {
 		return service.importLeads(principal(authentication), request);
+	}
+
+	@PostMapping(value = "/import-file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	public LeadImportResponse importLeadFile(Authentication authentication, @RequestPart("file") MultipartFile file) {
+		if (file == null || file.isEmpty()) {
+			throw new LeadWorkflowException("请选择要导入的 CSV 或 Excel 文件");
+		}
+		if (file.getSize() > 10L * 1024 * 1024) {
+			throw new LeadWorkflowException("导入文件不能超过 10MB");
+		}
+		try {
+			return service.importLeadsFromFile(principal(authentication), file.getOriginalFilename(), file.getBytes());
+		}
+		catch (IOException exception) {
+			throw new LeadWorkflowException("读取上传文件失败，请重试");
+		}
 	}
 
 	private static AuthPrincipal principal(Authentication authentication) {

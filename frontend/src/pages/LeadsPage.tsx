@@ -1,7 +1,7 @@
 import { ArrowSquareOut, CaretLeft, CaretRight, FunnelSimple, MagnifyingGlass, PencilSimple, Plus, SpinnerGap, UploadSimple, UserPlus, UsersThree, WarningCircle, X } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ChangeEvent, useDeferredValue, useRef, useState } from 'react'
-import { assignLead, convertLead, createLead, getLead, getLeadMetrics, getLeadOwners, getLeads, importLeads, updateLead, type Lead, type LeadConversionInput, type LeadStatus, type LeadUpsertInput } from '../api/leads-api'
+import { assignLead, convertLead, createLead, getLead, getLeadMetrics, getLeadOwners, getLeads, importLeadFile, importLeads, updateLead, type Lead, type LeadConversionInput, type LeadStatus, type LeadUpsertInput } from '../api/leads-api'
 import { useAuth, useIsGuest } from '../auth/use-auth'
 import { LeadDrawer } from '../components/leads/LeadDrawer'
 import { SelectField } from '../components/forms/SelectField'
@@ -35,11 +35,16 @@ export function LeadsPage() {
   const assignMutation = useMutation({ mutationFn: (lead: Lead) => assignLead(lead.id, memberId!), onSuccess: async (lead) => { await refresh(); setNotice(`已将 ${lead.company} 分配给当前销售。`) } })
   const convertMutation = useMutation({ mutationFn: ({ lead, input }: { lead: Lead; input: LeadConversionInput }) => convertLead(lead.id, input), onSuccess: async () => { const name = conversion?.company; await refresh(); await queryClient.invalidateQueries({ queryKey: ['opportunities'] }); setConversion(null); setNotice(`${name} 已转为客户并创建商机。`) } })
   const importMutation = useMutation({ mutationFn: importLeads, onSuccess: async (result) => { await refresh(); setNotice(`导入完成：成功 ${result.created} 条，跳过 ${result.skipped} 条${result.errors.length ? `；${result.errors.slice(0, 2).join('；')}` : ''}`) } })
+  const importFileMutation = useMutation({ mutationFn: importLeadFile, onSuccess: async (result) => { await refresh(); setNotice(`导入完成：成功 ${result.created} 条，跳过 ${result.skipped} 条${result.errors.length ? `；${result.errors.slice(0, 2).join('；')}` : ''}`) } })
 
   async function save(input: LeadUpsertInput) { if (drawer) await saveMutation.mutateAsync({ state: drawer, input }) }
   async function importCsv(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]; event.target.value = ''
     if (!file) return
+    if (file.name.toLowerCase().endsWith('.xlsx')) {
+      importFileMutation.mutate(file)
+      return
+    }
     try { const rows = parseLeadCsv(await file.text()); if (!rows.length) throw new Error('CSV 中没有可导入的线索，请确认包含“企业名称”和“联系人”列'); importMutation.mutate(rows) }
     catch (error) { setNotice(error instanceof Error ? error.message : 'CSV 解析失败') }
   }
@@ -47,12 +52,12 @@ export function LeadsPage() {
   const leads = leadsQuery.data?.content ?? []
   const metrics = metricsQuery.data
   return <section className="module-page crm-page">
-    <DemoPageHeader demo={isGuest} title="线索池" description="统一接收、清洗、分配和转化全渠道销售线索。" actions={<><input ref={importRef} hidden type="file" accept=".csv,text/csv" onChange={(event) => void importCsv(event)} /><button className="button button-secondary" type="button" disabled={readOnly || importMutation.isPending} onClick={() => importRef.current?.click()}><UploadSimple size={16} />{importMutation.isPending ? '导入中' : '导入 CSV'}</button><button className="button button-primary" type="button" disabled={readOnly} onClick={() => { saveMutation.reset(); setDrawer({ mode: 'create' }) }}><Plus size={16} />新建线索</button></>} />
+    <DemoPageHeader demo={isGuest} title="线索池" description="统一接收、清洗、分配和转化全渠道销售线索。" actions={<><input ref={importRef} hidden type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => void importCsv(event)} /><button className="button button-secondary" type="button" disabled={readOnly || importMutation.isPending || importFileMutation.isPending} onClick={() => importRef.current?.click()}><UploadSimple size={16} />{importMutation.isPending || importFileMutation.isPending ? '导入中' : '导入 CSV / Excel'}</button><button className="button button-primary" type="button" disabled={readOnly} onClick={() => { saveMutation.reset(); setDrawer({ mode: 'create' }) }}><Plus size={16} />新建线索</button></>} />
     <div className="module-stat-grid" aria-label="线索指标"><div><span>待处理线索</span><strong>{metrics?.pending ?? '—'}</strong><small>等待联系或持续培育</small></div><div><span>已转化线索</span><strong>{metrics?.qualified ?? '—'}</strong><small>已创建真实商机</small></div><div><span>未分配线索</span><strong className={metrics?.unassigned ? 'danger-value' : undefined}>{metrics?.unassigned ?? '—'}</strong><small>需要指定销售负责人</small></div><div><span>平均评分</span><strong>{metrics ? Math.round(metrics.averageScore) : '—'}</strong><small>当前线索综合评分</small></div></div>
     <section className="surface module-panel">
       <div className="module-toolbar"><div><h2>线索列表</h2><span>{leadsQuery.data ? `共 ${leadsQuery.data.totalElements} 条${isGuest ? '演示' : '真实'}记录` : '正在读取数据'}</span></div><div className="toolbar-controls"><label className="compact-search"><MagnifyingGlass size={15} aria-hidden /><input value={query} onChange={(e) => { setQuery(e.target.value); setPage(0) }} placeholder="搜索企业、联系人、邮箱或电话" aria-label="搜索线索" /></label><SelectField className="is-compact" value={status} onChange={(value) => { setStatus(value); setPage(0) }} ariaLabel="筛选线索状态" options={statusOptions} /></div></div>
       {notice ? <div className="crm-inline-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')}>关闭</button></div> : null}
-      {(assignMutation.error || importMutation.error) ? <div className="crm-inline-notice is-error" role="alert">{assignMutation.error?.message ?? importMutation.error?.message}</div> : null}
+      {(assignMutation.error || importMutation.error || importFileMutation.error) ? <div className="crm-inline-notice is-error" role="alert">{assignMutation.error?.message ?? importMutation.error?.message ?? importFileMutation.error?.message}</div> : null}
       {leadsQuery.isPending ? <div className="customer-query-state"><SpinnerGap className="is-spinning" size={22} /><strong>正在加载线索</strong></div> : leadsQuery.isError ? <div className="customer-query-state is-error"><WarningCircle size={22} /><strong>线索加载失败</strong><span>{leadsQuery.error.message}</span><button type="button" onClick={() => void leadsQuery.refetch()}>重新加载</button></div> : <>
         <div className="workspace-table-wrap"><table className="workspace-table leads-table"><thead><tr><th>线索</th><th>状态</th><th>评分</th><th>来源</th><th>最近行为</th><th>负责人</th><th>进入时间</th><th aria-label="操作" /></tr></thead><tbody>{leads.map((lead) => <tr key={lead.id}>
           <td><button className="customer-cell customer-link" type="button" onClick={() => setDrawer({ mode: 'edit', id: lead.id })}><span className="company-avatar">{lead.company.slice(0, 1)}</span><span><strong>{lead.company}</strong><small>{lead.contactName} · {lead.contactTitle ?? lead.industry ?? '未填写职位'}</small></span></button></td>

@@ -6,6 +6,26 @@ import { SettingsPage } from './SettingsPage'
 import { fetchRequestJson, fetchRequestMethod, fetchRequestUrl } from '../test/fetch-request'
 vi.mock('../auth/use-auth', () => ({ useAuth: () => ({ role: 'OWNER' }), useIsGuest: () => false }))
 vi.mock('../api/mail-api', () => ({ getMailAccount: async () => ({ host: '', port: 993, username: '', ssl: true, folder: 'INBOX', enabled: false, passwordConfigured: false, version: -1, lastSyncAt: null, lastError: null, syncing: false }), saveMailAccount: vi.fn(), testMailAccount: vi.fn() }))
+vi.mock('../api/wecom-api', () => ({
+  getWeComBotConfig: async () => ({
+    botId: '',
+    secretConfigured: false,
+    wsUrl: 'wss://openws.work.weixin.qq.com',
+    enabled: false,
+    autoImportLeads: true,
+    autoImportKnowledge: true,
+    defaultKnowledgeCategory: 'OTHER',
+    defaultKnowledgeVisibility: 'TEAM',
+    connectionStatus: 'DISABLED',
+    lastConnectedAt: null,
+    lastMessageAt: null,
+    lastError: null,
+    version: 0,
+    recentImports: [],
+  }),
+  saveWeComBotConfig: vi.fn(),
+  reconnectWeComBot: vi.fn(),
+}))
 
 afterEach(() => {
   cleanup()

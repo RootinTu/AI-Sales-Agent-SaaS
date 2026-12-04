@@ -66,5 +66,10 @@ export function updateLead(id: string, input: LeadUpsertInput) { return requestJ
 export function assignLead(id: string, ownerMemberId: string) { return requestJson<Lead>(`/api/v1/leads/${id}/owner`, { method: 'PUT', data: { ownerMemberId } }) }
 export function convertLead(id: string, input: LeadConversionInput) { return requestJson<{ leadId: string; customerId: string; opportunityId: string }>(`/api/v1/leads/${id}/convert`, { method: 'POST', data: input }) }
 export function importLeads(leads: LeadUpsertInput[]) { return requestJson<LeadImportResult>('/api/v1/leads/import', { method: 'POST', data: { leads } }) }
+export function importLeadFile(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return requestJson<LeadImportResult>('/api/v1/leads/import-file', { method: 'POST', data: form })
+}
 
 export type { OwnerOption }

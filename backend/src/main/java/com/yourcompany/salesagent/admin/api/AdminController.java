@@ -92,6 +92,14 @@ public class AdminController {
 		return adminService.updateMemberTokenQuota(principal(authentication), memberId, request);
 	}
 
+	@PutMapping("/members/{memberId}/wecom-binding")
+	public AdminMemberResponse updateMemberWeComBinding(
+			Authentication authentication,
+			@PathVariable UUID memberId,
+			@Valid @RequestBody AdminMemberWeComBindingRequest request) {
+		return adminService.updateMemberWeComBinding(principal(authentication), memberId, request);
+	}
+
 	@GetMapping("/token-budget")
 	public TeamTokenBudgetResponse getTeamTokenBudget(Authentication authentication) {
 		return adminService.getTeamTokenBudget(principal(authentication));

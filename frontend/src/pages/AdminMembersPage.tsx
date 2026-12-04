@@ -10,6 +10,7 @@ import {
   revokeMemberSessions,
   updateMember,
   updateMemberTokenQuota,
+  updateMemberWeComBinding,
   type AdminMember,
   type CreateMemberInput,
   type MemberRole,
@@ -116,7 +117,7 @@ export function AdminMembersPage() {
                 const canOpenEditor = canManageAccount || member.status === 'ACTIVE'
                 return (
                   <tr key={member.id}>
-                    <td><span className="member-identity"><i>{member.displayName.slice(0, 1)}</i><span><strong>{member.displayName}</strong><small>{member.email}</small></span></span></td>
+                    <td><span className="member-identity"><i>{member.displayName.slice(0, 1)}</i><span><strong>{member.displayName}</strong><small>{member.email}{member.wecomUserId ? ` · 企微 ${member.wecomUserId}` : ''}</small></span></span></td>
                     <td><span className={`role-chip role-${member.role.toLowerCase()}`}>{member.role === 'OWNER' || member.role === 'ADMIN' ? <ShieldCheck size={13} /> : null}{roleLabels[member.role]}</span></td>
                     <td><span className={`member-status status-${member.status.toLowerCase()}`}><i />{statusLabels[member.status]}</span></td>
                     <td>
@@ -188,6 +189,7 @@ function MemberEditor({
   const [embeddingQuotaInput, setEmbeddingQuotaInput] = useState(
     member?.embeddingAllocatedTokens == null ? '' : String(member.embeddingAllocatedTokens),
   )
+  const [wecomUserIdInput, setWecomUserIdInput] = useState(member?.wecomUserId ?? '')
   const [newPassword, setNewPassword] = useState('')
   const [securityMessage, setSecurityMessage] = useState('')
 
@@ -245,6 +247,13 @@ function MemberEditor({
       await queryClient.invalidateQueries({ queryKey: ['admin-members'] })
       await queryClient.invalidateQueries({ queryKey: ['team-token-budget'] })
       await queryClient.invalidateQueries({ queryKey: ['ai-model-status'] })
+    },
+  })
+
+  const wecomBindingMutation = useMutation({
+    mutationFn: () => updateMemberWeComBinding(member!.id, wecomUserIdInput.trim() || null),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin-members'] })
     },
   })
 
@@ -343,6 +352,32 @@ function MemberEditor({
               </div>
               {embeddingQuotaMutation.isError ? <p className="admin-form-error">{embeddingQuotaMutation.error.message}</p> : null}
               {embeddingQuotaMutation.isSuccess ? <p className="admin-form-success">成员向量模型 Token 额度已更新。</p> : null}
+            </section>
+
+            <section className="admin-security-box" aria-label="企业微信账号绑定">
+              <div className="admin-security-head">
+                <strong>企业微信账号绑定（UserID）</strong>
+                <small>绑定后该成员可直接向企微智能机器人发文件导入线索或知识库</small>
+              </div>
+              <div className="admin-inline-form">
+                <input
+                  aria-label="企微 UserID"
+                  maxLength={128}
+                  placeholder="留空表示解除绑定（在企微给机器人发任意消息可查看 UserID）"
+                  value={wecomUserIdInput}
+                  onChange={(event) => setWecomUserIdInput(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={wecomBindingMutation.isPending}
+                  onClick={() => wecomBindingMutation.mutate()}
+                >
+                  {wecomBindingMutation.isPending ? '保存中…' : '保存企微绑定'}
+                </button>
+              </div>
+              {wecomBindingMutation.isError ? <p className="admin-form-error">{wecomBindingMutation.error.message}</p> : null}
+              {wecomBindingMutation.isSuccess ? <p className="admin-form-success">成员企业微信绑定已更新。</p> : null}
             </section>
 
             {canManageAccount ? (

@@ -61,6 +61,24 @@ public class KnowledgeService {
 		});
 		return process(actor, Objects.requireNonNull(row));
 	}
+
+	public KnowledgeDocumentResponse uploadBytes(
+			AuthPrincipal actor,
+			KnowledgeDocumentRequest input,
+			String filename,
+			String contentType,
+			byte[] content) {
+		requireWriter(actor);
+		requireEmbeddingQuotaIfNeeded(actor);
+		validateFilename(filename);
+		var row = transactions.execute(tx -> {
+			var uploaded = files.uploadContent(actor, null, filename, contentType, content);
+			var id = UUID.randomUUID();
+			mapper.insertDocument(actor.organizationId(), actor.memberId(), id, uploaded.id(), input, clock.instant());
+			return require(actor, id, false);
+		});
+		return process(actor, Objects.requireNonNull(row));
+	}
 	public KnowledgeDocumentResponse createText(AuthPrincipal actor, KnowledgeTextRequest request) {
 		requireWriter(actor);
 		requireEmbeddingQuotaIfNeeded(actor);

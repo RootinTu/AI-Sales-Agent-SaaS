@@ -135,6 +135,28 @@ public class LeadService {
 		return new LeadImportResponse(request.leads().size(), created, request.leads().size() - created, errors);
 	}
 
+	@Transactional
+	public LeadImportResponse importLeadsFromFile(AuthPrincipal actor, String filename, byte[] content) {
+		BusinessAccess.requireWriter(actor);
+		var parsed = LeadSpreadsheetParser.parse(filename, content);
+		var errors = new ArrayList<String>(parsed.parseErrors());
+		var created = 0;
+		for (var item : parsed.rows()) {
+			var lead = item.request();
+			try {
+				validateEditableStatus(lead.status());
+				validateOwner(actor.organizationId(), lead.ownerMemberId());
+				validateDuplicate(actor.organizationId(), null, lead);
+				create(actor.organizationId(), lead);
+				created++;
+			}
+			catch (LeadWorkflowException exception) {
+				errors.add("第 " + item.lineNumber() + " 行：" + exception.getMessage());
+			}
+		}
+		return new LeadImportResponse(parsed.totalRows(), created, parsed.totalRows() - created, errors);
+	}
+
 	private LeadResponse create(UUID organizationId, LeadUpsertRequest request) {
 		var leadId = UUID.randomUUID();
 		var now = clock.instant();

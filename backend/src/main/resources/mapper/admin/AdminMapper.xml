@@ -17,7 +17,8 @@
                quota.allocated_tokens,
                COALESCE(usage.used_tokens, 0)::bigint AS used_tokens,
                quota.embedding_allocated_tokens,
-               COALESCE(usage.embedding_used_tokens, 0)::bigint AS embedding_used_tokens
+               COALESCE(usage.embedding_used_tokens, 0)::bigint AS embedding_used_tokens,
+               member.wecom_user_id
         FROM organization_member member
         JOIN app_user ON app_user.id = member.user_id
         LEFT JOIN member_token_quota quota
@@ -73,7 +74,8 @@
                quota.allocated_tokens,
                COALESCE(usage.used_tokens, 0)::bigint AS used_tokens,
                quota.embedding_allocated_tokens,
-               COALESCE(usage.embedding_used_tokens, 0)::bigint AS embedding_used_tokens
+               COALESCE(usage.embedding_used_tokens, 0)::bigint AS embedding_used_tokens,
+               member.wecom_user_id
         FROM organization_member member
         JOIN app_user ON app_user.id = member.user_id
         LEFT JOIN member_token_quota quota
@@ -186,6 +188,23 @@
         WHERE organization_id = #{organizationId}
           AND id = #{memberId}
     </update>
+
+    <update id="updateMemberWeComUserId">
+        UPDATE organization_member
+        SET wecom_user_id = #{wecomUserId},
+            updated_at = #{now},
+            version = version + 1
+        WHERE organization_id = #{organizationId}
+          AND id = #{memberId}
+    </update>
+
+    <select id="countMemberWeComUserId" resultType="long">
+        SELECT count(*)
+        FROM organization_member
+        WHERE organization_id = #{organizationId}
+          AND wecom_user_id = #{wecomUserId}
+          AND id &lt;&gt; #{excludeMemberId}
+    </select>
 
     <update id="revokeMemberSessions">
         UPDATE auth_session

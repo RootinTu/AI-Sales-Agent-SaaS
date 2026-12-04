@@ -29,6 +29,7 @@ vi.mock('../api/admin-api', () => ({
   createMember: vi.fn(),
   updateMember: vi.fn(),
   updateMemberTokenQuota: vi.fn(),
+  updateMemberWeComBinding: vi.fn(),
   getTeamTokenBudget: vi.fn(),
   updateTeamTokenBudget: vi.fn(),
   resetMemberPassword: vi.fn(),

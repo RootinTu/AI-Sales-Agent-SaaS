@@ -69,6 +69,17 @@ public interface AdminMapper {
 			@Param("status") MemberStatus status,
 			@Param("now") Instant now);
 
+	int updateMemberWeComUserId(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
+			@Param("wecomUserId") String wecomUserId,
+			@Param("now") Instant now);
+
+	long countMemberWeComUserId(
+			@Param("organizationId") UUID organizationId,
+			@Param("excludeMemberId") UUID excludeMemberId,
+			@Param("wecomUserId") String wecomUserId);
+
 	int revokeMemberSessions(
 			@Param("organizationId") UUID organizationId,
 			@Param("memberId") UUID memberId,

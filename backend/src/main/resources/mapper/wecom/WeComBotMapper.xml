@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.wecom.infrastructure.WeComBotMapper">
+
+    <select id="selectConfig" resultType="com.yourcompany.salesagent.wecom.infrastructure.WeComBotConfigRow">
+        SELECT organization_id,
+               bot_id,
+               encrypted_secret,
+               ws_url,
+               enabled,
+               auto_import_leads,
+               auto_import_knowledge,
+               default_knowledge_category,
+               default_knowledge_visibility,
+               last_connected_at,
+               last_message_at,
+               last_error,
+               version,
+               created_at,
+               updated_at
+        FROM wecom_bot_config
+        WHERE organization_id = #{organizationId}
+        LIMIT 1
+    </select>
+
+    <select id="selectEnabledConfigs" resultType="com.yourcompany.salesagent.wecom.infrastructure.WeComBotConfigRow">
+        SELECT organization_id,
+               bot_id,
+               encrypted_secret,
+               ws_url,
+               enabled,
+               auto_import_leads,
+               auto_import_knowledge,
+               default_knowledge_category,
+               default_knowledge_visibility,
+               last_connected_at,
+               last_message_at,
+               last_error,
+               version,
+               created_at,
+               updated_at
+        FROM wecom_bot_config
+        WHERE enabled = true
+        ORDER BY updated_at ASC
+    </select>
+
+    <select id="countOtherOrganizationBotId" resultType="long">
+        SELECT count(*)
+        FROM wecom_bot_config
+        WHERE bot_id = #{botId}
+          AND organization_id &lt;&gt; #{organizationId}
+    </select>
+
+    <insert id="insertConfig">
+        INSERT INTO wecom_bot_config (
+            organization_id, bot_id, encrypted_secret, ws_url, enabled,
+            auto_import_leads, auto_import_knowledge,
+            default_knowledge_category, default_knowledge_visibility,
+            last_connected_at, last_message_at, last_error,
+            version, created_at, updated_at
+        ) VALUES (
+            #{organizationId}, #{botId}, #{encryptedSecret}, #{wsUrl}, #{enabled},
+            #{autoImportLeads}, #{autoImportKnowledge},
+            #{defaultKnowledgeCategory}, #{defaultKnowledgeVisibility},
+            #{lastConnectedAt}, #{lastMessageAt}, #{lastError},
+            0, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateConfig">
+        UPDATE wecom_bot_config
+        SET bot_id = #{botId},
+            encrypted_secret = #{encryptedSecret},
+            ws_url = #{wsUrl},
+            enabled = #{enabled},
+            auto_import_leads = #{autoImportLeads},
+            auto_import_knowledge = #{autoImportKnowledge},
+            default_knowledge_category = #{defaultKnowledgeCategory},
+            default_knowledge_visibility = #{defaultKnowledgeVisibility},
+            last_error = #{lastError},
+            version = version + 1,
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND version = #{version}
+    </update>
+
+    <update id="updateConnectionState">
+        UPDATE wecom_bot_config
+        SET last_connected_at = COALESCE(#{lastConnectedAt}, last_connected_at),
+            last_error = #{lastError},
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+    </update>
+
+    <update id="touchLastMessageAt">
+        UPDATE wecom_bot_config
+        SET last_message_at = #{lastMessageAt},
+            updated_at = #{lastMessageAt}
+        WHERE organization_id = #{organizationId}
+    </update>
+
+    <select id="selectMemberByWeComUserId" resultType="com.yourcompany.salesagent.wecom.infrastructure.WeComMemberBindingRow">
+        SELECT member.organization_id,
+               org.name AS organization_name,
+               member.id AS member_id,
+               member.user_id,
+               app_user.email,
+               app_user.display_name,
+               member.role,
+               member.status,
+               member.wecom_user_id
+        FROM organization_member member
+        JOIN organization org ON org.id = member.organization_id
+        JOIN app_user ON app_user.id = member.user_id
+        WHERE member.organization_id = #{organizationId}
+          AND member.wecom_user_id = #{wecomUserId}
+        LIMIT 1
+    </select>
+
+    <insert id="insertImportLogIfAbsent">
+        INSERT INTO wecom_import_log (
+            id, organization_id, member_id, wecom_user_id, wecom_msg_id,
+            import_type, filename, status, summary, created_at
+        ) VALUES (
+            #{id}, #{organizationId}, #{memberId}, #{wecomUserId}, #{wecomMsgId},
+            #{importType}, #{filename}, #{status}, #{summary}, #{createdAt}
+        )
+        ON CONFLICT (organization_id, wecom_msg_id) DO NOTHING
+    </insert>
+
+    <update id="updateImportLog">
+        UPDATE wecom_import_log
+        SET import_type = #{importType},
+            filename = #{filename},
+            status = #{status},
+            summary = #{summary}
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+    </update>
+
+    <select id="selectRecentImportLogs" resultType="com.yourcompany.salesagent.wecom.infrastructure.WeComImportLogRow">
+        SELECT log.id,
+               log.organization_id,
+               log.member_id,
+               app_user.display_name AS member_name,
+               log.wecom_user_id,
+               log.wecom_msg_id,
+               log.import_type,
+               log.filename,
+               log.status,
+               log.summary,
+               log.created_at
+        FROM wecom_import_log log
+        LEFT JOIN organization_member member
+               ON member.organization_id = log.organization_id AND member.id = log.member_id
+        LEFT JOIN app_user ON app_user.id = member.user_id
+        WHERE log.organization_id = #{organizationId}
+        ORDER BY log.created_at DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>
