@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v1.7.0"
+        default: "desktop-v1.7.1"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 1.7.0。
+            AI Sales Agent 1.7.1。
 
-            - 新增企业微信智能机器人长连接（WebSocket）按需采集导入：无需公网回调域名或 IP 白名单，在企微直接发送 `.csv` / `.xlsx` 自动导入线索池，发送 `.pdf` / `.docx` / `.txt` / `.md` 自动切片并入库企业知识库（支持发送「私有」/「团队」临时切换文档可见范围）。
-            - 新增成员企业微信 UserID 绑定与未绑定自助引导，严格校验租户隔离、写权限与消息幂等去重。
-            - 线索池 Web 端同步升级支持直接上传导入 Excel（`.xlsx`）与 CSV 文件。
+            - 重构「设置」页为「卡片式总览主页 + 独立专属子设置页」：一屏展示 AI 模型、发件邮箱（SMTP）、邮件回复接收（IMAP）与企业微信智能机器人四大通道状态，点击卡片进入独立配置页并支持顶部模块快切与深链直达。
+            - 清理设置页中历史遗留的占位条目，新增「组织与治理」真实快捷入口（成员与企微绑定、团队与工作区、审批中心、操作审计日志）。
 
-            完整发布说明见仓库 docs/releases/1.7.0.md。
+            完整发布说明见仓库 docs/releases/1.7.1.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
