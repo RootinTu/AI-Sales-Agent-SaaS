@@ -4,6 +4,7 @@ import type { Lead } from './leads-api'
 import type { KnowledgeAnswer, KnowledgeDocument } from './knowledge-api'
 import type { FollowUp } from './follow-ups-api'
 import type { MailMessage } from './mail-api'
+import type { FeishuConversation, FeishuMessage } from './feishu-api'
 import type { TelegramConversation, TelegramMessage } from './telegram-api'
 
 const now = new Date().toISOString()
@@ -198,6 +199,124 @@ const guestTelegramMessages: Record<string, TelegramMessage[]> = {
     },
   ],
 }
+const guestFeishuConversations: FeishuConversation[] = [
+  {
+    id: 'demo-fs-conv-1',
+    chatId: 'oc_demo_external_group_01',
+    chatType: 'GROUP',
+    displayName: '星辰新能源 × 华东设备采购对接群',
+    customerId: null,
+    customerName: null,
+    ownerMemberId: null,
+    ownerName: null,
+    status: 'UNMATCHED',
+    unreadCount: 2,
+    lastInboundAt: now,
+    lastMessageAt: now,
+    lastMessagePreview: '赵明远: 请问 20 套储能逆变器含 13% 专票报价和交付周期大概多久？',
+    createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    updatedAt: now,
+  },
+  {
+    id: 'demo-fs-conv-2',
+    chatId: 'oc_demo_p2p_02',
+    chatType: 'P2P',
+    displayName: '林婉清',
+    customerId: 'demo-customer-1',
+    customerName: '云岚科技',
+    ownerMemberId: 'demo-owner',
+    ownerName: '陈默',
+    status: 'REPLIED',
+    unreadCount: 0,
+    lastInboundAt: new Date(Date.now() - 7200_000).toISOString(),
+    lastMessageAt: new Date(Date.now() - 3600_000).toISOString(),
+    lastMessagePreview: '好的，明天下午 2 点我们在飞书会议同步方案细节。',
+    createdAt: new Date(Date.now() - 86400_000).toISOString(),
+    updatedAt: new Date(Date.now() - 3600_000).toISOString(),
+  },
+]
+const guestFeishuMessages: Record<string, FeishuMessage[]> = {
+  'demo-fs-conv-1': [
+    {
+      id: 'demo-fs-msg-1',
+      conversationId: 'demo-fs-conv-1',
+      feishuMessageId: 'om_demo_001',
+      direction: 'INBOUND',
+      messageType: 'TEXT',
+      bodyText: '各位好，我们下个月苏州工厂二期扩建，计划采购 20 套储能逆变器，想先了解下产品参数。',
+      attachmentName: null,
+      deliveryStatus: 'RECEIVED',
+      errorMessage: null,
+      interactionId: null,
+      senderMemberId: null,
+      senderMemberName: null,
+      senderOpenId: 'ou_demo_li',
+      senderDisplayName: '李工（采购技术）',
+      replyToFeishuMessageId: null,
+      occurredAt: new Date(Date.now() - 900_000).toISOString(),
+      createdAt: new Date(Date.now() - 900_000).toISOString(),
+    },
+    {
+      id: 'demo-fs-msg-2',
+      conversationId: 'demo-fs-conv-1',
+      feishuMessageId: 'om_demo_002',
+      direction: 'INBOUND',
+      messageType: 'TEXT',
+      bodyText: '请问 20 套含 13% 专票报价和交付周期大概多久？支持现场调试吗？',
+      attachmentName: null,
+      deliveryStatus: 'RECEIVED',
+      errorMessage: null,
+      interactionId: null,
+      senderMemberId: null,
+      senderMemberName: null,
+      senderOpenId: 'ou_demo_zhao',
+      senderDisplayName: '赵明远',
+      replyToFeishuMessageId: 'om_demo_001',
+      occurredAt: now,
+      createdAt: now,
+    },
+  ],
+  'demo-fs-conv-2': [
+    {
+      id: 'demo-fs-msg-3',
+      conversationId: 'demo-fs-conv-2',
+      feishuMessageId: 'om_demo_003',
+      direction: 'INBOUND',
+      messageType: 'TEXT',
+      bodyText: '陈经理，私有化部署清单我这边看完了，明天下午方便过一下商务条款吗？',
+      attachmentName: null,
+      deliveryStatus: 'RECEIVED',
+      errorMessage: null,
+      interactionId: 'demo-interaction',
+      senderMemberId: null,
+      senderMemberName: null,
+      senderOpenId: 'ou_demo_lin',
+      senderDisplayName: '林婉清',
+      replyToFeishuMessageId: null,
+      occurredAt: new Date(Date.now() - 7200_000).toISOString(),
+      createdAt: new Date(Date.now() - 7200_000).toISOString(),
+    },
+    {
+      id: 'demo-fs-msg-4',
+      conversationId: 'demo-fs-conv-2',
+      feishuMessageId: 'om_demo_004',
+      direction: 'OUTBOUND',
+      messageType: 'TEXT',
+      bodyText: '好的林总，明天下午 2 点我们在飞书会议同步方案与商务条款，稍后把正式版报价单发您审阅。',
+      attachmentName: null,
+      deliveryStatus: 'SENT',
+      errorMessage: null,
+      interactionId: 'demo-interaction',
+      senderMemberId: 'demo-owner',
+      senderMemberName: '陈默',
+      senderOpenId: null,
+      senderDisplayName: null,
+      replyToFeishuMessageId: 'om_demo_003',
+      occurredAt: new Date(Date.now() - 3600_000).toISOString(),
+      createdAt: new Date(Date.now() - 3600_000).toISOString(),
+    },
+  ],
+}
 const owners = [{ id: 'demo-owner', name: '陈默' }, { id: 'demo-owner-2', name: '李昕' }]
 const customers: Customer[] = [
   { id: 'demo-customer-1', name: '云岚科技', industry: '软件服务', website: null, employeeRange: '200-500', stage: 'PROPOSAL', status: 'ACTIVE', source: 'CHAT', ownerMemberId: owners[0].id, ownerName: owners[0].name, score: 92, estimatedValue: 180000, nextAction: '确认方案范围与评审时间', lastInteractionAt: now, nextFollowUpAt: later, primaryContact: { name: '林婉清', email: 'lin@example.com', phone: '13800000001' }, createdAt: now, updatedAt: now, version: 0 },
@@ -308,6 +427,40 @@ export function getGuestData(path: string, extraParams?: unknown): unknown {
   }
   const tgMessages = route.match(/^\/api\/v1\/telegram\/conversations\/([^/]+)\/messages$/)
   if (tgMessages) return guestTelegramMessages[tgMessages[1]] ?? []
+  if (route === '/api/v1/feishu/account') {
+    return {
+      configured: true,
+      organizationId: 'demo-org',
+      appId: 'cli_demo_feishu_app',
+      hasAppSecret: true,
+      hasVerificationToken: true,
+      hasEncryptKey: false,
+      apiBaseUrl: 'https://open.feishu.cn',
+      botOpenId: 'ou_demo_bot',
+      botName: 'AI 销售客服助手（演示）',
+      recommendedWebhookPath: '/api/public/feishu/webhook/demo-org',
+      enabled: true,
+      lastEventAt: now,
+      lastError: null,
+      version: 1,
+      updatedAt: now,
+    }
+  }
+  if (route === '/api/v1/feishu/conversations') {
+    const filter = (p.get('filter') ?? 'PENDING').toUpperCase()
+    const q = (p.get('query') ?? '').trim().toLowerCase()
+    const items = guestFeishuConversations.filter((conv) => {
+      const matchFilter = filter === 'ALL'
+        || (filter === 'PENDING' && (conv.status === 'OPEN' || conv.status === 'UNMATCHED'))
+        || (filter === 'UNMATCHED' && conv.customerId === null)
+        || (filter === 'REPLIED' && conv.status === 'REPLIED')
+      const matchQuery = !q || `${conv.displayName} ${conv.customerName ?? ''} ${conv.lastMessagePreview ?? ''}`.toLowerCase().includes(q)
+      return matchFilter && matchQuery
+    })
+    return page(items, p)
+  }
+  const fsMessages = route.match(/^\/api\/v1\/feishu\/conversations\/([^/]+)\/messages$/)
+  if (fsMessages) return guestFeishuMessages[fsMessages[1]] ?? []
   if (route === '/api/v1/mail/account') return { host: 'imap.example.com', port: 993, username: 'sales@example.com', ssl: true, folder: 'INBOX', enabled: true, passwordConfigured: false, version: -1, lastSyncAt: now, lastError: null, syncing: false }
   if (route === '/api/v1/mail/messages') return page(guestMail.filter(m => p.get('filter') === 'ALL' || p.get('filter') === 'PENDING' && m.status === 'RECEIVED' || p.get('filter') === 'UNMATCHED' && m.status === 'UNMATCHED' || p.get('filter') === 'SENT' && m.direction === 'OUTBOUND' || p.get('filter') === 'CLOSED' && ['REPLIED', 'HANDLED'].includes(m.status)), p)
   const mail = route.match(/^\/api\/v1\/mail\/messages\/([^/]+)(\/thread)?$/)

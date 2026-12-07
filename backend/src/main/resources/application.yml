@@ -108,3 +108,5 @@ app:
     default-api-base-url: ${TELEGRAM_API_BASE_URL:https://api.telegram.org}
     polling-enabled: ${TELEGRAM_POLLING_ENABLED:true}
     polling-interval-ms: ${TELEGRAM_POLLING_INTERVAL_MS:15000}
+  feishu:
+    default-api-base-url: ${FEISHU_API_BASE_URL:https://open.feishu.cn}

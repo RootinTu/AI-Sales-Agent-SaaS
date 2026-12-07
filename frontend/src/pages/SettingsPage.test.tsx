@@ -32,6 +32,27 @@ vi.mock('../api/telegram-api', () => ({
   bindTelegramWebhook: vi.fn(),
   unbindTelegramWebhook: vi.fn(),
 }))
+vi.mock('../api/feishu-api', () => ({
+  getFeishuAccount: async () => ({
+    configured: false,
+    organizationId: 'org-1',
+    appId: '',
+    hasAppSecret: false,
+    hasVerificationToken: false,
+    hasEncryptKey: false,
+    apiBaseUrl: 'https://open.feishu.cn',
+    botOpenId: null,
+    botName: null,
+    recommendedWebhookPath: '/api/public/feishu/webhook/org-1',
+    enabled: false,
+    lastEventAt: null,
+    lastError: null,
+    version: 0,
+    updatedAt: null,
+  }),
+  saveFeishuAccount: vi.fn(),
+  testFeishuAccount: vi.fn(),
+}))
 
 afterEach(() => {
   cleanup()
@@ -372,5 +393,8 @@ describe('SettingsPage', () => {
 
     await user.click(screen.getByRole('button', { name: /返回全部设置/ }))
     expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /飞书机器人（Feishu \/ Lark）/ }))
+    expect(await screen.findByLabelText('飞书 App ID')).toBeInTheDocument()
   })
 })

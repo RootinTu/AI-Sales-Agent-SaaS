@@ -1,0 +1,271 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.feishu.infrastructure.FeishuMapper">
+
+    <select id="selectAccount" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow">
+        SELECT organization_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+               api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
+               version, created_at, updated_at
+        FROM feishu_bot_account
+        WHERE organization_id = #{organizationId}
+        LIMIT 1
+    </select>
+
+    <insert id="insertAccount">
+        INSERT INTO feishu_bot_account (
+            organization_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+            api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
+            version, created_at, updated_at
+        ) VALUES (
+            #{organizationId}, #{appId}, #{encryptedAppSecret}, #{verificationToken}, #{encryptedEncryptKey},
+            #{apiBaseUrl}, #{botOpenId}, #{botName}, #{enabled}, #{lastEventAt}, #{lastError},
+            0, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateAccount">
+        UPDATE feishu_bot_account
+        SET app_id = #{appId},
+            encrypted_app_secret = #{encryptedAppSecret},
+            verification_token = #{verificationToken},
+            encrypted_encrypt_key = #{encryptedEncryptKey},
+            api_base_url = #{apiBaseUrl},
+            enabled = #{enabled},
+            last_error = #{lastError},
+            version = version + 1,
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND version = #{version}
+    </update>
+
+    <update id="updateAccountProfile">
+        UPDATE feishu_bot_account
+        SET bot_open_id = COALESCE(#{botOpenId}, bot_open_id),
+            bot_name = COALESCE(#{botName}, bot_name),
+            last_error = #{lastError},
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+    </update>
+
+    <update id="updateLastEvent">
+        UPDATE feishu_bot_account
+        SET last_event_at = #{lastEventAt},
+            last_error = #{lastError},
+            updated_at = #{lastEventAt}
+        WHERE organization_id = #{organizationId}
+    </update>
+
+    <select id="selectCustomer" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuCustomerMatchRow">
+        SELECT id, name, owner_member_id
+        FROM customer
+        WHERE organization_id = #{organizationId}
+          AND id = #{customerId}
+          AND deleted_at IS NULL
+        LIMIT 1
+    </select>
+
+    <select id="selectConversationByChatId" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow">
+        SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
+               conv.display_name, conv.customer_id, c.name AS customer_name,
+               conv.owner_member_id, u.display_name AS owner_name,
+               conv.status, conv.unread_count, conv.last_inbound_at,
+               conv.last_message_at, conv.last_message_preview, conv.created_at, conv.updated_at
+        FROM feishu_conversation conv
+        LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
+        LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE conv.organization_id = #{organizationId}
+          AND conv.chat_id = #{chatId}
+        LIMIT 1
+    </select>
+
+    <select id="selectConversation" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow">
+        SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
+               conv.display_name, conv.customer_id, c.name AS customer_name,
+               conv.owner_member_id, u.display_name AS owner_name,
+               conv.status, conv.unread_count, conv.last_inbound_at,
+               conv.last_message_at, conv.last_message_preview, conv.created_at, conv.updated_at
+        FROM feishu_conversation conv
+        LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
+        LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE conv.organization_id = #{organizationId}
+          AND conv.id = #{conversationId}
+        LIMIT 1
+    </select>
+
+    <select id="selectConversations" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow">
+        SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
+               conv.display_name, conv.customer_id, c.name AS customer_name,
+               conv.owner_member_id, u.display_name AS owner_name,
+               conv.status, conv.unread_count, conv.last_inbound_at,
+               conv.last_message_at, conv.last_message_preview, conv.created_at, conv.updated_at
+        FROM feishu_conversation conv
+        LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
+        LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE conv.organization_id = #{organizationId}
+        <if test="!teamScope">
+            AND (conv.owner_member_id IS NULL OR conv.owner_member_id = #{memberId})
+        </if>
+        <if test="filter == 'PENDING'">
+            AND conv.status IN ('OPEN', 'UNMATCHED')
+        </if>
+        <if test="filter == 'UNMATCHED'">
+            AND conv.customer_id IS NULL
+        </if>
+        <if test="filter == 'REPLIED'">
+            AND conv.status = 'REPLIED'
+        </if>
+        <if test="query != null and query != ''">
+            AND (
+                lower(COALESCE(conv.display_name, '')) LIKE lower(concat('%', #{query}, '%'))
+                OR lower(COALESCE(c.name, '')) LIKE lower(concat('%', #{query}, '%'))
+                OR conv.chat_id LIKE concat('%', #{query}, '%')
+                OR lower(COALESCE(conv.last_message_preview, '')) LIKE lower(concat('%', #{query}, '%'))
+            )
+        </if>
+        ORDER BY conv.last_message_at DESC
+    </select>
+
+    <insert id="insertConversation">
+        INSERT INTO feishu_conversation (
+            id, organization_id, chat_id, chat_type, display_name,
+            customer_id, owner_member_id, status, unread_count, last_inbound_at,
+            last_message_at, last_message_preview, created_at, updated_at
+        ) VALUES (
+            #{id}, #{organizationId}, #{chatId}, #{chatType}, #{displayName},
+            #{customerId}, #{ownerMemberId}, #{status}, #{unreadCount}, #{lastInboundAt},
+            #{lastMessageAt}, #{lastMessagePreview}, #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updateConversationInbound">
+        UPDATE feishu_conversation
+        SET display_name = COALESCE(#{displayName}, display_name),
+            status = #{status},
+            unread_count = unread_count + 1,
+            last_inbound_at = #{lastInboundAt},
+            last_message_at = #{lastMessageAt},
+            last_message_preview = #{lastMessagePreview},
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{conversationId}
+    </update>
+
+    <update id="updateConversationOutbound">
+        UPDATE feishu_conversation
+        SET status = #{status},
+            unread_count = 0,
+            last_message_at = #{lastMessageAt},
+            last_message_preview = #{lastMessagePreview},
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{conversationId}
+    </update>
+
+    <update id="markConversationRead">
+        UPDATE feishu_conversation
+        SET unread_count = 0,
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{conversationId}
+          AND unread_count &gt; 0
+    </update>
+
+    <update id="linkConversationCustomer">
+        UPDATE feishu_conversation
+        SET customer_id = #{customerId},
+            owner_member_id = #{ownerMemberId},
+            status = #{status},
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{conversationId}
+    </update>
+
+    <insert id="insertMessageIfAbsent">
+        INSERT INTO feishu_message (
+            id, organization_id, conversation_id, feishu_message_id, direction, message_type,
+            body_text, attachment_name, delivery_status, error_message,
+            interaction_id, sender_member_id, sender_open_id, sender_display_name,
+            reply_to_feishu_message_id, occurred_at, created_at
+        ) VALUES (
+            #{id}, #{organizationId}, #{conversationId}, #{feishuMessageId}, #{direction}, #{messageType},
+            #{bodyText}, #{attachmentName}, #{deliveryStatus}, #{errorMessage},
+            #{interactionId}, #{senderMemberId}, #{senderOpenId}, #{senderDisplayName},
+            #{replyToFeishuMessageId}, #{occurredAt}, #{createdAt}
+        )
+        ON CONFLICT (organization_id, conversation_id, feishu_message_id)
+        WHERE feishu_message_id IS NOT NULL DO NOTHING
+    </insert>
+
+    <insert id="insertOutboundMessage">
+        INSERT INTO feishu_message (
+            id, organization_id, conversation_id, feishu_message_id, direction, message_type,
+            body_text, attachment_name, delivery_status, error_message,
+            interaction_id, sender_member_id, sender_open_id, sender_display_name,
+            reply_to_feishu_message_id, occurred_at, created_at
+        ) VALUES (
+            #{id}, #{organizationId}, #{conversationId}, #{feishuMessageId}, #{direction}, #{messageType},
+            #{bodyText}, #{attachmentName}, #{deliveryStatus}, #{errorMessage},
+            #{interactionId}, #{senderMemberId}, #{senderOpenId}, #{senderDisplayName},
+            #{replyToFeishuMessageId}, #{occurredAt}, #{createdAt}
+        )
+    </insert>
+
+    <update id="updateOutboundResult">
+        UPDATE feishu_message
+        SET feishu_message_id = COALESCE(#{feishuMessageId}, feishu_message_id),
+            delivery_status = #{deliveryStatus},
+            error_message = #{errorMessage},
+            interaction_id = COALESCE(#{interactionId}, interaction_id)
+        WHERE organization_id = #{organizationId}
+          AND id = #{messageId}
+    </update>
+
+    <update id="attachMessageInteraction">
+        UPDATE feishu_message
+        SET interaction_id = #{interactionId}
+        WHERE organization_id = #{organizationId}
+          AND id = #{messageId}
+    </update>
+
+    <select id="selectConversationMessages" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuMessageRow">
+        SELECT msg.id, msg.organization_id, msg.conversation_id, msg.feishu_message_id,
+               msg.direction, msg.message_type, msg.body_text, msg.attachment_name,
+               msg.delivery_status, msg.error_message, msg.interaction_id,
+               msg.sender_member_id, u.display_name AS sender_member_name,
+               msg.sender_open_id, msg.sender_display_name, msg.reply_to_feishu_message_id,
+               msg.occurred_at, msg.created_at
+        FROM feishu_message msg
+        LEFT JOIN organization_member m ON m.organization_id = msg.organization_id AND m.id = msg.sender_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE msg.organization_id = #{organizationId}
+          AND msg.conversation_id = #{conversationId}
+        ORDER BY msg.occurred_at ASC, msg.created_at ASC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertInteraction">
+        INSERT INTO interaction (
+            id, organization_id, customer_id, type, direction, occurred_at,
+            subject, body_text, body_preview, source, external_id, source_payload, created_at
+        ) VALUES (
+            #{id}, #{organizationId}, #{customerId}, 'CHAT_IMPORT', #{direction}, #{occurredAt},
+            #{subject}, #{bodyText}, #{bodyPreview}, 'FEISHU', #{externalId}, '{}'::jsonb, #{createdAt}
+        )
+        ON CONFLICT (organization_id, source, external_id) WHERE external_id IS NOT NULL DO NOTHING
+    </insert>
+
+    <update id="touchCustomerLastInteraction">
+        UPDATE customer
+        SET last_interaction_at = GREATEST(COALESCE(last_interaction_at, #{occurredAt}), #{occurredAt}),
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{customerId}
+          AND deleted_at IS NULL
+    </update>
+
+</mapper>

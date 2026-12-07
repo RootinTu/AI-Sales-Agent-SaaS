@@ -164,6 +164,18 @@ export const featureGuides: FeatureGuide[] = [
     ],
   },
   {
+    id: 'feishu', title: '飞书国内客户工作台', heading: '飞书客服工作台', path: '/app/feishu', group: 'AI 与协作',
+    summary: '免翻墙接入飞书（Feishu / Lark）外部客户群与私聊，统一接待国内 B2B 客户，支持一键建线索、AI 查知识库起草与精准引用回复。',
+    prerequisite: '管理员在“设置 → 飞书机器人（Feishu / Lark）”保存 App ID/App Secret 并在飞书开放平台配置事件回调地址。',
+    guestNote: '可浏览国内飞书外部客户群与私聊演示数据；建线索、AI 起草与真实回复需登录。',
+    steps: [
+      { title: '接入飞书机器人并查看状态', target: '.telegram-page .page-heading', description: '点击右上角“飞书配置”完成自建应用凭据与回调地址配置，开启后即可实时接收单聊与外部群 @机器人 消息。', result: '客户在飞书提问后自动进入工作台。' },
+      { title: '筛选待回复与外部客户群', target: '.tg-list-pane', description: '按“待回复”“陌生询盘”“已回复”“全部”切换会话，外部群自动展示群名称与“外部群”徽章。', result: '快速聚焦尚未回复的新客户询盘。', allowInteraction: true },
+      { title: '一键建线索或关联老客户', target: '.tg-chat-header', description: '点击“一键建线索”或“关联客户”，系统自动把历史飞书沟通回填至客户档案的互动记录中。', result: '飞书沟通与 CRM 客户档案打通。' },
+      { title: 'AI 查知识库起草与引用回复', target: '.tg-composer', description: '点击任意群消息的“引用回复”锁定目标客户问题，勾选“参考知识库”并点“AI 起草回复”，人工核对后直接发送回飞书群并精准引用原消息。', result: '多人外部群里也能清晰响应每位客户。' },
+    ],
+  },
+  {
     id: 'knowledge', title: '企业知识库与带引用问答', heading: '企业知识库', path: '/app/knowledge', group: 'AI 与协作',
     summary: '上传企业资料，检索相关内容，并查看回答引用的原文。', prerequisite: '支持 PDF、DOCX、TXT 和 Markdown，单文件不超过 10MB；扫描件需先做 OCR。', guestNote: '可查看模拟资料并询问报价审批或产品功能；不调用真实模型。',
     steps: [

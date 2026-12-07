@@ -30,7 +30,8 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 		"com.yourcompany.salesagent.tool.email.infrastructure",
 		"com.yourcompany.salesagent.tool.infrastructure",
 		"com.yourcompany.salesagent.wecom.infrastructure",
-		"com.yourcompany.salesagent.telegram.infrastructure"
+		"com.yourcompany.salesagent.telegram.infrastructure",
+		"com.yourcompany.salesagent.feishu.infrastructure"
 })
 public class MybatisPlusConfiguration {
 

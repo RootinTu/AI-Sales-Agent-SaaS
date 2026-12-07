@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Buildings,
+  ChatsCircle,
   CheckCircle,
   ClockCounterClockwise,
   EnvelopeOpen,
@@ -26,18 +27,20 @@ import {
   type AiModelStatus,
 } from '../api/ai-settings-api'
 import { getEmailSettingsStatus, saveEmailSettings, testEmailSettingsConnection, type EmailSettingsStatus } from '../api/email-settings-api'
+import { getFeishuAccount } from '../api/feishu-api'
 import { getMailAccount } from '../api/mail-api'
 import { getSystemHealth } from '../api/system-api'
 import { getTelegramAccount } from '../api/telegram-api'
 import { useAuth, useIsGuest } from '../auth/use-auth'
 import { formatAfpValue } from '../components/assistant/agent-model-catalog'
 import { formatCompactNumber } from '../components/assistant/assistant-session'
+import { FeishuAccountSettings } from '../components/feishu/FeishuAccountSettings'
 import { SelectField } from '../components/forms/SelectField'
 import { MailAccountSettings } from '../components/mail/MailAccountSettings'
 import { TelegramAccountSettings } from '../components/telegram/TelegramAccountSettings'
 import './settings-hub.css'
 
-export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'telegram'
+export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'telegram' | 'feishu'
 
 interface AiModelSettingsFormProps {
   status?: AiModelStatus
@@ -67,12 +70,13 @@ const SUBPAGE_TABS: Array<{ key: Exclude<SettingsSection, 'hub'>; label: string 
   { key: 'email', label: '发件邮箱' },
   { key: 'mailbox', label: '邮件回复接收' },
   { key: 'telegram', label: 'Telegram Bot' },
+  { key: 'feishu', label: '飞书机器人' },
 ]
 
 function parseSectionFromLocation(search: string, hash: string): SettingsSection {
   const params = new URLSearchParams(search)
   const fromQuery = params.get('section')
-  if (fromQuery === 'model' || fromQuery === 'email' || fromQuery === 'mailbox' || fromQuery === 'telegram') {
+  if (fromQuery === 'model' || fromQuery === 'email' || fromQuery === 'mailbox' || fromQuery === 'telegram' || fromQuery === 'feishu') {
     return fromQuery
   }
   const normalizedHash = hash.replace(/^#/, '')
@@ -80,6 +84,7 @@ function parseSectionFromLocation(search: string, hash: string): SettingsSection
   if (normalizedHash === 'email-settings') return 'email'
   if (normalizedHash === 'mailbox-settings') return 'mailbox'
   if (normalizedHash === 'telegram-settings') return 'telegram'
+  if (normalizedHash === 'feishu-settings') return 'feishu'
   return 'hub'
 }
 
@@ -436,11 +441,13 @@ function SettingsPageView({
   const emailQuery = useQuery({ queryKey: ['email-settings-status'], queryFn: getEmailSettingsStatus })
   const mailAccountQuery = useQuery({ queryKey: ['mail-account'], queryFn: getMailAccount })
   const telegramQuery = useQuery({ queryKey: ['telegram-account'], queryFn: getTelegramAccount })
+  const feishuQuery = useQuery({ queryKey: ['feishu-account'], queryFn: getFeishuAccount })
 
   const modelStatus = modelQuery.data
   const emailStatus = emailQuery.data
   const mailAccount = mailAccountQuery.data
   const telegramAccount = telegramQuery.data
+  const feishuAccount = feishuQuery.data
 
   const modelStatusLabel = modelQuery.isPending
     ? '检查中'
@@ -492,6 +499,26 @@ function SettingsPageView({
       ? 'status-error'
       : 'status-muted'
 
+  const feishuStatusLabel = feishuQuery.isPending
+    ? '检查中'
+    : isGuest
+      ? '演示配置'
+      : feishuAccount?.enabled
+        ? feishuAccount.lastError
+          ? '连接异常'
+          : 'Webhook 在线'
+        : feishuAccount?.configured
+          ? '未开启'
+          : '待配置'
+
+  const feishuBadgeClass = feishuAccount?.enabled && !isGuest
+    ? feishuAccount.lastError
+      ? 'status-error'
+      : 'status-success'
+    : feishuQuery.isError
+      ? 'status-error'
+      : 'status-muted'
+
   const isAdmin = ['OWNER', 'ADMIN'].includes(session.role)
 
   return (
@@ -500,7 +527,7 @@ function SettingsPageView({
         <div>
           <p className="eyebrow">工作区配置</p>
           <h1>设置</h1>
-          <p>{section === 'hub' ? '按模块管理 AI 模型、邮件收发与 Telegram 外贸客服机器人，点击卡片进入专属配置页。' : '修改后实时生效，敏感密钥均采用 AES-GCM 密文存储。'}</p>
+          <p>{section === 'hub' ? '按模块管理 AI 模型、邮件收发、Telegram 外贸客服与飞书国内客服机器人，点击卡片进入专属配置页。' : '修改后实时生效，敏感密钥均采用 AES-GCM 密文存储。'}</p>
         </div>
         <div className="settings-health-pill" aria-label="后端服务状态">
           <span className="settings-health-pill-info">
@@ -686,6 +713,47 @@ function SettingsPageView({
                   <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
                 </div>
               </button>
+
+              <button
+                type="button"
+                id="feishu-settings"
+                className="settings-hub-card"
+                onClick={() => setSection('feishu')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-feishu"><ChatsCircle size={20} weight="duotone" /></span>
+                    <div>
+                      <h3>飞书机器人（Feishu / Lark）</h3>
+                      <p>国内免翻墙免费接入外部客户群与私聊，AI 辅助回复直达飞书</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${feishuBadgeClass}`}>
+                    {feishuAccount?.enabled && !isGuest && !feishuAccount.lastError ? <CheckCircle size={11} /> : feishuAccount?.lastError ? <WarningCircle size={11} /> : null}
+                    {feishuStatusLabel}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>机器人名称</span>
+                    <strong>{feishuAccount?.botName || (feishuAccount?.appId ? feishuAccount.appId : '未绑定')}</strong>
+                  </div>
+                  <div>
+                    <span>开放平台节点</span>
+                    <strong>{feishuAccount?.apiBaseUrl?.includes('larksuite') ? 'Lark 国际版' : '飞书中国版'}</strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span className={feishuAccount?.lastError ? 'settings-hub-card-error' : undefined}>
+                    {feishuAccount?.lastError
+                      ? feishuAccount.lastError
+                      : feishuAccount?.lastEventAt
+                        ? `最近收信：${formatShortTime(feishuAccount.lastEventAt)}`
+                        : '支持外部客户群 @ 触发与精准引用回复'}
+                  </span>
+                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                </div>
+              </button>
             </div>
           </section>
 
@@ -793,6 +861,8 @@ function SettingsPageView({
           {section === 'mailbox' ? <MailAccountSettings /> : null}
 
           {section === 'telegram' ? <TelegramAccountSettings /> : null}
+
+          {section === 'feishu' ? <FeishuAccountSettings /> : null}
         </div>
       )}
     </section>

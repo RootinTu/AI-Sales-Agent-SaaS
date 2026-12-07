@@ -164,6 +164,11 @@
   background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%);
 }
 
+.settings-hub-icon.tone-feishu {
+  color: #0d9488;
+  background: linear-gradient(135deg, #ccfbf1 0%, #99f6e4 100%);
+}
+
 .telegram-settings-stack {
   display: flex;
   flex-direction: column;

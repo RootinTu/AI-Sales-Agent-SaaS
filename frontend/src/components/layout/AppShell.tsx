@@ -5,6 +5,7 @@ import {
   Buildings,
   CaretDown,
   ChatCircleText,
+  ChatsCircle,
   ChartLineUp,
   Check,
   CheckSquareOffset,
@@ -60,6 +61,7 @@ const workNavigation: NavItem[] = [
   { to: '/app/follow-ups', label: '跟进任务', icon: Target },
   { to: '/app/mail', label: '客户邮件', icon: EnvelopeSimple },
   { to: '/app/telegram', label: 'Telegram', icon: TelegramLogo },
+  { to: '/app/feishu', label: '飞书客服', icon: ChatsCircle },
   { to: '/app/approvals', label: '审批', icon: CheckSquareOffset },
 ]
 
