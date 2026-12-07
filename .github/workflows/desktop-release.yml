@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v1.9.1"
+        default: "desktop-v1.9.2"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,11 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 1.9.1。
+            AI Sales Agent 1.9.2。
 
-            - 优化飞书机器人成员昵称识别：优先通过 `im/v1/chats/{chat_id}/members` 接口（带 10 分钟内存缓存）解析发言人真实飞书昵称，完美兼容外部客户群中的外部联系人与内部成员，不再依赖高敏感通讯录权限；未命中时自动兜底读取通讯录 `name / nickname / en_name`。
+            - 飞书客服工作台与 Telegram 客户工作台新增快捷 Emoji 表情面板（含 40 个常用互动、商务沟通与情绪表情，一键插入回复框）。
+            - 优化飞书与 Telegram 收到贴纸/表情包时的展示文案（自动提取 Telegram 贴纸 Emoji 并美化飞书贴纸提示）。
 
-            完整发布说明见仓库 docs/releases/1.9.1.md。
+            完整发布说明见仓库 docs/releases/1.9.2.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
