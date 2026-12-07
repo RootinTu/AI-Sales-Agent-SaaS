@@ -104,7 +104,8 @@ class FeishuEventServiceTests {
 		when(mapper.selectConversationByChatId(orgId, "oc_group_888")).thenReturn(null);
 		when(mapper.insertMessageIfAbsent(any(FeishuMessageRow.class))).thenReturn(1);
 		when(secretCipher.decrypt(orgId, "v1.app-secret")).thenReturn("plain-secret");
-		when(botClient.getUserNameBestEffort("https://open.feishu.cn", "cli_app_1", "plain-secret", "ou_buyer_1"))
+		when(botClient.getChatMemberNameBestEffort(
+				"https://open.feishu.cn", "cli_app_1", "plain-secret", "oc_group_888", "ou_buyer_1"))
 				.thenReturn("赵明远");
 		when(botClient.getChatNameBestEffort("https://open.feishu.cn", "cli_app_1", "plain-secret", "oc_group_888"))
 				.thenReturn("星辰新能源采购群");

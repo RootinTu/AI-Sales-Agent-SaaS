@@ -39,6 +39,7 @@ public class FeishuBotClient {
 	private final ObjectMapper objectMapper;
 	private final HttpClient httpClient;
 	private final ConcurrentHashMap<String, CachedToken> tokenCache = new ConcurrentHashMap<>();
+	private final ConcurrentHashMap<String, CachedMembers> chatMembersCache = new ConcurrentHashMap<>();
 
 	public FeishuBotClient(ObjectMapper objectMapper) {
 		this.objectMapper = objectMapper;
@@ -82,6 +83,66 @@ public class FeishuBotClient {
 		}
 	}
 
+	public String getChatMemberNameBestEffort(
+			String apiBaseUrl, String appId, String appSecret, String chatId, String openId) {
+		if (!StringUtils.hasText(chatId) || !StringUtils.hasText(openId)) {
+			return null;
+		}
+		var base = normalizeBaseUrl(apiBaseUrl);
+		var cacheKey = base + "|" + appId.strip() + "|" + chatId.strip();
+		var now = Instant.now();
+		var cached = chatMembersCache.get(cacheKey);
+		if (cached != null && cached.expiresAt().isAfter(now)) {
+			var found = cached.namesByOpenId().get(openId.strip());
+			if (found != null) {
+				return found;
+			}
+		}
+		try {
+			var token = fetchTenantAccessToken(apiBaseUrl, appId, appSecret, false);
+			var encodedChatId = URLEncoder.encode(chatId.strip(), StandardCharsets.UTF_8);
+			var names = new LinkedHashMap<String, String>();
+			String pageToken = null;
+			for (int page = 0; page < 3; page++) {
+				var query = "?member_id_type=open_id&page_size=100"
+						+ (StringUtils.hasText(pageToken)
+								? "&page_token=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8)
+								: "");
+				var root = sendGet(
+						apiBaseUrl,
+						"/open-apis/im/v1/chats/" + encodedChatId + "/members" + query,
+						token,
+						METADATA_TIMEOUT);
+				var data = root.path("data");
+				var items = data.path("items");
+				if (items.isArray()) {
+					for (var item : items) {
+						var mid = trimToNull(item.path("member_id").asString(null));
+						var name = trimToNull(item.path("name").asString(null));
+						if (mid != null && name != null) {
+							names.put(mid, name);
+						}
+					}
+				}
+				if (names.containsKey(openId.strip()) || !data.path("has_more").asBoolean(false)) {
+					break;
+				}
+				pageToken = trimToNull(data.path("page_token").asString(null));
+				if (pageToken == null) {
+					break;
+				}
+			}
+			if (!names.isEmpty()) {
+				chatMembersCache.put(cacheKey, new CachedMembers(Map.copyOf(names), now.plusSeconds(600)));
+			}
+			return names.get(openId.strip());
+		}
+		catch (Exception exception) {
+			log.debug("飞书通过群成员列表获取昵称跳过 chatId={} openId={}: {}", chatId, openId, exception.getMessage());
+			return null;
+		}
+	}
+
 	public String getUserNameBestEffort(String apiBaseUrl, String appId, String appSecret, String openId) {
 		if (!StringUtils.hasText(openId)) {
 			return null;
@@ -94,7 +155,12 @@ public class FeishuBotClient {
 					"/open-apis/contact/v3/users/" + encoded + "?user_id_type=open_id",
 					token,
 					METADATA_TIMEOUT);
-			return trimToNull(root.path("data").path("user").path("name").asString(null));
+			var user = root.path("data").path("user");
+			var name = trimToNull(user.path("name").asString(null));
+			if (name != null) return name;
+			var nickname = trimToNull(user.path("nickname").asString(null));
+			if (nickname != null) return nickname;
+			return trimToNull(user.path("en_name").asString(null));
 		}
 		catch (Exception exception) {
 			log.debug("飞书获取用户姓名跳过 openId={}: {}", openId, exception.getMessage());
@@ -266,6 +332,9 @@ public class FeishuBotClient {
 	}
 
 	private record CachedToken(String token, Instant expiresAt) {
+	}
+
+	private record CachedMembers(Map<String, String> namesByOpenId, Instant expiresAt) {
 	}
 
 	public record BotInfo(String openId, String appName) {

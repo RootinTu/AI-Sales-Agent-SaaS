@@ -167,8 +167,13 @@ public class FeishuEventService {
 		try {
 			var appSecret = secretCipher.decrypt(orgId, account.getEncryptedAppSecret());
 			if (senderOpenId != null) {
-				resolvedSenderName = botClient.getUserNameBestEffort(
-						account.getApiBaseUrl(), account.getAppId(), appSecret, senderOpenId);
+				// 优先通过 im/v1/chats/{chat_id}/members 读取昵称：仅需 im:chat:readonly，且兼容外部群与外部联系人
+				resolvedSenderName = botClient.getChatMemberNameBestEffort(
+						account.getApiBaseUrl(), account.getAppId(), appSecret, chatId, senderOpenId);
+				if (resolvedSenderName == null) {
+					resolvedSenderName = botClient.getUserNameBestEffort(
+							account.getApiBaseUrl(), account.getAppId(), appSecret, senderOpenId);
+				}
 			}
 			if (isGroup && (!StringUtils.hasText(resolvedGroupName) || resolvedGroupName.startsWith("飞书群聊 #"))) {
 				var fetchedGroup = botClient.getChatNameBestEffort(
