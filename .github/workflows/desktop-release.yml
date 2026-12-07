@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v1.9.0"
+        default: "desktop-v1.9.1"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,11 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 1.9.0。
+            AI Sales Agent 1.9.1。
 
-            - 新增「飞书机器人（Feishu / Lark）」国内客户全链路闭环（国内免翻墙、$0 免费版即可拉进外部客户群与私聊）：支持 `open.feishu.cn` 与国际版 `open.larksuite.com`、自动响应飞书 `url_verification` 回调校验、AES-256-CBC 加密解密与 `X-Lark-Signature` 签名校验。
-            - 新增独立「飞书客服工作台」（`/app/feishu`）：自动识别外部群名称与具体发言客户，支持精准引用回复（`im/v1/messages/{id}/reply`）、一键建线索/关联老客户并回填客户互动记录、AI 意向分析与结合企业知识库的回复起草直发。
-            - 「设置」中心新增第 5 张通道卡片「飞书机器人（Feishu / Lark）」，提供 3 步飞书开放平台配置指引与一键复制回调地址。
+            - 优化飞书机器人成员昵称识别：优先通过 `im/v1/chats/{chat_id}/members` 接口（带 10 分钟内存缓存）解析发言人真实飞书昵称，完美兼容外部客户群中的外部联系人与内部成员，不再依赖高敏感通讯录权限；未命中时自动兜底读取通讯录 `name / nickname / en_name`。
 
-            完整发布说明见仓库 docs/releases/1.9.0.md。
+            完整发布说明见仓库 docs/releases/1.9.1.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
