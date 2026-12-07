@@ -156,10 +156,16 @@ describe('FeishuPage', () => {
       '赵总您好，20 套储能逆变器含 13% 专票报价单今天下午发您确认。',
     )
 
+    await user.click(screen.getByRole('button', { name: '插入 Emoji 表情' }))
+    await user.click(screen.getByRole('button', { name: '表情 🤝' }))
+    expect(screen.getByLabelText('飞书回复内容')).toHaveValue(
+      '赵总您好，20 套储能逆变器含 13% 专票报价单今天下午发您确认。🤝',
+    )
+
     await user.click(screen.getByRole('button', { name: /发送给客户/ }))
     expect(sendSpy).toHaveBeenCalledWith(
       'fs-conv-1',
-      '赵总您好，20 套储能逆变器含 13% 专票报价单今天下午发您确认。',
+      '赵总您好，20 套储能逆变器含 13% 专票报价单今天下午发您确认。🤝',
       'om_901',
     )
     expect(await screen.findByText('回复已发送至飞书会话。')).toBeInTheDocument()

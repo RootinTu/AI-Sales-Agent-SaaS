@@ -29,6 +29,7 @@ import {
   type FeishuMessage,
 } from '../api/feishu-api'
 import { useIsGuest } from '../auth/use-auth'
+import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
 
 const FILTER_OPTIONS = [
@@ -593,6 +594,10 @@ export function FeishuPage() {
                 ) : null}
 
                 <div className="tg-composer-input-row">
+                  <EmojiPickerButton
+                    disabled={isGuest || sendMutation.isPending}
+                    onSelect={(emoji) => setReplyText((prev) => `${prev}${emoji}`)}
+                  />
                   <textarea
                     aria-label="飞书回复内容"
                     value={replyText}

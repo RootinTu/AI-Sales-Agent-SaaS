@@ -300,7 +300,8 @@ public class FeishuEventService {
 				var extracted = extractPostText(contentNode);
 				yield new ParsedContent("POST", StringUtils.hasText(extracted) ? extracted : "[富文本消息]", null);
 			}
-			case "image" -> new ParsedContent("IMAGE", "[收到一张图片]", null);
+			case "image" -> new ParsedContent("IMAGE", "🖼️ [收到一张图片]", null);
+			case "sticker" -> new ParsedContent("STICKER", "😊 [收到一个表情包]", null);
 			case "file" -> {
 				var fileName = trimToNull(contentNode.path("file_name").asString(null));
 				yield new ParsedContent("FILE", "[收到文件: " + (fileName != null ? fileName : "未命名文件") + "]", fileName);

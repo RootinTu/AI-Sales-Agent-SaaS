@@ -32,6 +32,7 @@ import {
   type TelegramMessage,
 } from '../api/telegram-api'
 import { useIsGuest } from '../auth/use-auth'
+import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
 
 const FILTER_OPTIONS = [
@@ -632,6 +633,10 @@ export function TelegramPage() {
                 ) : null}
 
                 <div className="tg-composer-input-row">
+                  <EmojiPickerButton
+                    disabled={isGuest || sendMutation.isPending}
+                    onSelect={(emoji) => setReplyText((prev) => `${prev}${emoji}`)}
+                  />
                   <textarea
                     aria-label="Telegram 回复内容"
                     value={replyText}

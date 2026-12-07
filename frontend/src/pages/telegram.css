@@ -570,8 +570,91 @@
 
 .tg-composer-input-row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: flex-end;
+}
+
+.tg-emoji-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.tg-emoji-trigger {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: #475569;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.tg-emoji-trigger:hover:not(:disabled) {
+  background: #f0f9ff;
+  border-color: #38bdf8;
+  color: #0284c7;
+}
+
+.tg-emoji-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tg-emoji-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  width: 292px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #fff;
+  box-shadow: 0 14px 32px -10px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tg-emoji-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tg-emoji-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-light);
+  padding-left: 2px;
+}
+
+.tg-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.tg-emoji-item {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.tg-emoji-item:hover {
+  background: #f1f5f9;
+  transform: scale(1.14);
 }
 
 .tg-composer textarea {

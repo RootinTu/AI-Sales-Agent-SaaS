@@ -399,6 +399,10 @@ public class TelegramUpdateService {
 			var fileName = trimToNull(message.path("video").path("file_name").asString(null));
 			return new ParsedContent("VIDEO", caption != null ? "[视频] " + caption : "[收到一段视频]", fileName);
 		}
+		if (message.has("sticker")) {
+			var emoji = trimToNull(message.path("sticker").path("emoji").asString(null));
+			return new ParsedContent("STICKER", (emoji != null ? emoji + " " : "😊 ") + "[贴纸表情]", null);
+		}
 		if (message.has("contact")) {
 			var phone = trimToNull(message.path("contact").path("phone_number").asString(null));
 			var name = trimToNull(message.path("contact").path("first_name").asString(null));
