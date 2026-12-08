@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v1.9.2"
+        default: "desktop-v1.9.3"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 1.9.2。
+            AI Sales Agent 1.9.3。
 
-            - 飞书客服工作台与 Telegram 客户工作台新增快捷 Emoji 表情面板（含 40 个常用互动、商务沟通与情绪表情，一键插入回复框）。
-            - 优化飞书与 Telegram 收到贴纸/表情包时的展示文案（自动提取 Telegram 贴纸 Emoji 并美化飞书贴纸提示）。
+            - 智能客服通道（Telegram 外贸客服 + 飞书客服）正式升级为与「自主 Agent」一致的付费专享权益：仅开放给桌面客户端与企业 SVIP 套餐。
+            - 后端全部 `/api/v1/telegram/**` 与 `/api/v1/feishu/**` 业务接口新增套餐与桌面端鉴权校验，前端侧边栏、设置中心与客服工作台统一提供锁定徽章与解锁说明页。
 
-            完整发布说明见仓库 docs/releases/1.9.2.md。
+            完整发布说明见仓库 docs/releases/1.9.3.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
