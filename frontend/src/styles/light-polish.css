@@ -1045,6 +1045,24 @@ body {
   flex-wrap: wrap;
 }
 
+@media (max-width: 900px) {
+  .module-toolbar > div:first-child {
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .select-field.is-compact {
+    width: auto;
+    min-width: 120px;
+    flex: 1 1 120px;
+  }
+
+  .toolbar-controls .compact-search {
+    flex: 1 1 200px;
+  }
+}
+
 .pipeline-board {
   min-height: 320px;
   scroll-snap-type: x proximity;
