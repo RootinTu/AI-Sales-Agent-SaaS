@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v1.9.4"
+        default: "desktop-v1.9.5"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 1.9.4。
+            AI Sales Agent 1.9.5。
 
-            - 顶栏工作空间切换全面焕新为「CRM / Agent模式 / 智能客服」，移除灰色胶囊背景、锁标与「专享」徽章；Telegram 外贸客服与飞书 / Lark 客服收拢至顶栏独立工作空间。
-            - 支持未开通企业 SVIP 的团队直接点击进入 Agent模式与智能客服进行界面预览，统一展示紧凑蓝灰预览提示条并禁用全部实际操作；后端全面强制校验团队套餐 `SVIP`，彻底阻断绕过前端或伪造客户端请求头的越权调用。
-            - 深度优化 H5 移动端顶栏与客服通道栏布局：搜索框折叠为按需下拉，消除窄屏挤压与图标裁切。
+            - 修复 H5 移动端（`<= 900px`）进入「Agent模式」时主对话区因 Flex 高度塌陷变为白屏的问题。
+            - 同步优化 H5 端 Agent 侧边栏布局：4 个子视图改为横向紧凑标签条，隐藏重复品牌头与底部返回按钮，手机首屏即可直接使用 Agent 对话与输入框。
 
-            完整发布说明见仓库 docs/releases/1.9.4.md。
+            完整发布说明见仓库 docs/releases/1.9.5.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
