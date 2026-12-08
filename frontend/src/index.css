@@ -8775,6 +8775,10 @@ a.metric-item:hover { background: var(--surface-subtle); }
     min-height: 100dvh;
     overflow: visible;
   }
+  .agent-workspace-page {
+    height: auto;
+    overflow: visible;
+  }
   .agent-workspace-layout {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
@@ -8782,6 +8786,55 @@ a.metric-item:hover { background: var(--surface-subtle); }
   .agent-ws-sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--border);
+    overflow: visible;
+  }
+  .agent-ws-sidebar-top {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .agent-ws-brand {
+    display: none;
+  }
+  .agent-ws-nav {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+  .agent-ws-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .agent-ws-nav button {
+    width: auto;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+  .agent-ws-history {
+    max-height: 132px;
+    overflow-y: auto;
+  }
+  .agent-ws-history .mcp-empty-history {
+    padding: 8px 12px 10px;
+    flex-direction: row;
+    gap: 6px;
+  }
+  .agent-ws-history .mcp-empty-history svg {
+    display: none;
+  }
+  .agent-ws-sidebar-bottom {
+    display: none;
+  }
+  .agent-ws-main {
+    overflow: visible;
+    min-height: 540px;
+  }
+  .agent-ws-main > .agent-chat-panel,
+  .agent-ws-main > .agent-subview-container {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 540px;
   }
 }
 
