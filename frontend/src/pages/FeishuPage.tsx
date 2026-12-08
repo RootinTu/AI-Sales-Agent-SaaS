@@ -13,7 +13,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { getCustomers } from '../api/customers-api'
 import {
   analyzeFeishuConversation,
@@ -29,6 +29,8 @@ import {
   type FeishuMessage,
 } from '../api/feishu-api'
 import { useIsGuest } from '../auth/use-auth'
+import { CustomerServiceLockedView } from '../components/messaging/CustomerServiceGate'
+import { useCustomerServiceAccess } from '../components/messaging/use-customer-service-access'
 import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
 
@@ -74,6 +76,8 @@ function resolveInboundSpeaker(msg: FeishuMessage, conv: FeishuConversation) {
 
 export function FeishuPage() {
   const isGuest = useIsGuest()
+  const navigate = useNavigate()
+  const csAccess = useCustomerServiceAccess()
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<string>('PENDING')
   const [search, setSearch] = useState('')
@@ -104,12 +108,14 @@ export function FeishuPage() {
   const accountQuery = useQuery({
     queryKey: ['feishu-account'],
     queryFn: getFeishuAccount,
+    enabled: csAccess.available,
   })
 
   const conversationsQuery = useQuery({
     queryKey: ['feishu-conversations', filter, search],
     queryFn: () => getFeishuConversations(filter, search, 0, 40),
-    refetchInterval: isGuest ? false : 15_000,
+    enabled: csAccess.available,
+    refetchInterval: csAccess.available ? 15_000 : false,
   })
 
   const conversations = conversationsQuery.data?.content ?? []
@@ -120,8 +126,8 @@ export function FeishuPage() {
   const messagesQuery = useQuery({
     queryKey: ['feishu-messages', activeId],
     queryFn: () => getFeishuMessages(activeId!),
-    enabled: Boolean(activeId),
-    refetchInterval: isGuest ? false : 15_000,
+    enabled: csAccess.available && Boolean(activeId),
+    refetchInterval: csAccess.available ? 15_000 : false,
   })
 
   const customersQuery = useQuery({
@@ -242,6 +248,21 @@ export function FeishuPage() {
   }
   const activeIsGroup = activeConversation ? isGroupConversation(activeConversation) : false
 
+  if (csAccess.isLocked) {
+    return (
+      <CustomerServiceLockedView
+        title="飞书客服工作台未解锁"
+        reason={csAccess.unavailableReason}
+        highlights={[
+          '国内免翻墙接入飞书外部客户群与私聊，同时兼容海外 Lark 国际版',
+          '自动识别群名称与发言人真实昵称，支持群内精准引用回复',
+          'AI 意向分析、知识库查资料起草与一键建线索沉淀至 CRM',
+        ]}
+        onBack={() => void navigate('/app/today')}
+      />
+    )
+  }
+
   return (
     <section className="module-page telegram-page">
       <header className="page-heading module-heading">
@@ -250,6 +271,7 @@ export function FeishuPage() {
           <h1 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <ChatsCircle size={24} weight="duotone" color="#0d9488" />
             飞书客服工作台
+            <span className="cs-entitlement-pill">{csAccess.badgeLabel}</span>
           </h1>
           <p>免翻墙接入飞书（Feishu / Lark）外部客户群与单聊，支持一键建线索、AI 查知识库起草与精准引用回复。</p>
         </div>

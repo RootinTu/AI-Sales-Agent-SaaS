@@ -4,11 +4,28 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as feishuApi from '../api/feishu-api'
+import * as mcpChatApi from '../api/mcp-chat-api'
 import { FeishuPage } from './FeishuPage'
 
 vi.mock('../auth/use-auth', () => ({
   useAuth: () => ({ role: 'OWNER', displayName: '陈默' }),
   useIsGuest: () => false,
+}))
+
+vi.mock('../api/mcp-chat-api', () => ({
+  isDesktopClient: () => false,
+  getMcpCapabilities: vi.fn(async () => ({
+    planCode: 'SVIP',
+    svip: true,
+    desktopClient: false,
+    agentModeAvailable: true,
+    customerServiceAvailable: true,
+    defaultMode: 'LIGHT',
+    availableModes: ['LIGHT', 'AGENT'],
+    unavailableReason: null,
+    customerServiceUnavailableReason: null,
+    agentCapabilities: [],
+  })),
 }))
 
 vi.mock('../api/customers-api', () => ({
@@ -179,5 +196,38 @@ describe('FeishuPage', () => {
       company: '星辰新能源有限公司',
       contactName: '赵明远',
     }))
+  })
+
+  it('网页普通版直接访问飞书客服页时展示锁定页且不请求受限接口', async () => {
+    vi.spyOn(mcpChatApi, 'getMcpCapabilities').mockResolvedValueOnce({
+      planCode: 'PRO',
+      svip: false,
+      desktopClient: false,
+      agentModeAvailable: false,
+      customerServiceAvailable: false,
+      defaultMode: 'LIGHT',
+      availableModes: ['LIGHT'],
+      unavailableReason: '自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户',
+      customerServiceUnavailableReason: '智能客服通道（Telegram / 飞书）仅开放给桌面客户端和企业 SVIP 用户',
+      agentCapabilities: [],
+    })
+    const accountSpy = vi.spyOn(feishuApi, 'getFeishuAccount')
+    const convSpy = vi.spyOn(feishuApi, 'getFeishuConversations')
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <FeishuPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole('heading', { name: '飞书客服工作台未解锁' })).toBeInTheDocument()
+    expect(accountSpy).not.toHaveBeenCalled()
+    expect(convSpy).not.toHaveBeenCalled()
   })
 })

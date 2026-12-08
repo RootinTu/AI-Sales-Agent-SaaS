@@ -23,6 +23,8 @@ export interface AssistantCapabilities {
   availableModes: AssistantMode[]
   unavailableReason: string | null
   agentCapabilities: string[]
+  customerServiceAvailable?: boolean
+  customerServiceUnavailableReason?: string | null
 }
 
 export interface AssistantConversation {

@@ -3,8 +3,24 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SettingsPage } from './SettingsPage'
+import * as mcpChatApi from '../api/mcp-chat-api'
 import { fetchRequestJson, fetchRequestMethod, fetchRequestUrl } from '../test/fetch-request'
 vi.mock('../auth/use-auth', () => ({ useAuth: () => ({ role: 'OWNER' }), useIsGuest: () => false }))
+vi.mock('../api/mcp-chat-api', () => ({
+  isDesktopClient: () => false,
+  getMcpCapabilities: vi.fn(async () => ({
+    planCode: 'SVIP',
+    svip: true,
+    desktopClient: false,
+    agentModeAvailable: true,
+    customerServiceAvailable: true,
+    defaultMode: 'LIGHT',
+    availableModes: ['LIGHT', 'AGENT'],
+    unavailableReason: null,
+    customerServiceUnavailableReason: null,
+    agentCapabilities: [],
+  })),
+}))
 vi.mock('../api/mail-api', () => ({ getMailAccount: async () => ({ host: '', port: 993, username: '', ssl: true, folder: 'INBOX', enabled: false, passwordConfigured: false, version: -1, lastSyncAt: null, lastError: null, syncing: false }), saveMailAccount: vi.fn(), testMailAccount: vi.fn() }))
 vi.mock('../api/telegram-api', () => ({
   getTelegramAccount: async () => ({
@@ -396,5 +412,43 @@ describe('SettingsPage', () => {
 
     await user.click(screen.getByRole('button', { name: /飞书机器人（Feishu \/ Lark）/ }))
     expect(await screen.findByLabelText('飞书 App ID')).toBeInTheDocument()
+  })
+
+  it('网页普通版账号在设置页看到客服通道锁定提示，点击后进入解锁说明页', async () => {
+    vi.spyOn(mcpChatApi, 'getMcpCapabilities').mockResolvedValueOnce({
+      planCode: 'STARTER',
+      svip: false,
+      desktopClient: false,
+      agentModeAvailable: false,
+      customerServiceAvailable: false,
+      defaultMode: 'LIGHT',
+      availableModes: ['LIGHT'],
+      unavailableReason: '自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户',
+      customerServiceUnavailableReason: '智能客服通道（Telegram / 飞书）仅开放给桌面客户端和企业 SVIP 用户',
+      agentCapabilities: [],
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = fetchRequestUrl(input)
+      if (url.endsWith('/api/v1/ai/model')) {
+        return new Response(JSON.stringify({ provider: 'QWEN', model: 'qwen-plus', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKeyConfigured: true, ready: true, status: 'READY' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/api/v1/email/settings')) {
+        return new Response(JSON.stringify({ host: 'smtp.qq.com', port: 465, username: 'sales@qq.com', fromAddress: 'sales@qq.com', smtpAuth: true, starttlsEnabled: true, starttlsRequired: false, passwordConfigured: true, ready: true, status: 'READY' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ service: 'sales-agent', status: 'UP', timestamp: '2026-12-08T01:00:00Z' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const user = userEvent.setup()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SettingsPage />
+      </QueryClientProvider>,
+    )
+
+    expect((await screen.findAllByText('桌面端 / SVIP 专享')).length).toBe(2)
+    await user.click(screen.getByRole('button', { name: /飞书机器人（Feishu \/ Lark）/ }))
+    expect(await screen.findByRole('heading', { name: '飞书机器人配置未解锁' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('飞书 App ID')).not.toBeInTheDocument()
   })
 })

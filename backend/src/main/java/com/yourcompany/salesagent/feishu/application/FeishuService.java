@@ -114,6 +114,18 @@ public class FeishuService {
 		this.clock = clock;
 	}
 
+	public void requireCustomerServiceAccess(AuthPrincipal actor, boolean desktopClient) {
+		var orgId = BusinessAccess.organizationId(actor);
+		if (desktopClient) {
+			return;
+		}
+		var rawPlan = mapper.selectOrganizationPlanCode(orgId);
+		var planCode = StringUtils.hasText(rawPlan) ? rawPlan.strip().toUpperCase(Locale.ROOT) : "STARTER";
+		if (!"SVIP".equals(planCode)) {
+			throw new AccessDeniedException("智能客服通道（Telegram / 飞书）仅开放给桌面客户端和企业 SVIP 用户");
+		}
+	}
+
 	public FeishuAccountResponse getAccount(AuthPrincipal actor) {
 		var orgId = BusinessAccess.organizationId(actor);
 		return toAccountResponse(orgId, mapper.selectAccount(orgId));

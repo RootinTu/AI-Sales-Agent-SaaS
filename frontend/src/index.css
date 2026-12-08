@@ -8415,6 +8415,69 @@ a.metric-item:hover { background: var(--surface-subtle); }
   color: var(--muted);
 }
 
+.tg-locked-inline {
+  display: grid;
+  place-items: center;
+  padding: 40px 20px;
+}
+
+.tg-locked-highlights {
+  margin: 4px 0 6px;
+  padding: 12px 14px;
+  list-style: none;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.tg-locked-highlights li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tg-locked-highlights svg {
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.sidebar-lock-pill {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #b45309;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  flex-shrink: 0;
+}
+
+.navigation-item.is-locked-item {
+  color: var(--muted);
+}
+
+.cs-entitlement-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+}
+
 .agent-workspace-page {
   height: 100%;
   min-height: 0;

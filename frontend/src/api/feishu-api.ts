@@ -1,4 +1,9 @@
 import { getJson, requestJson } from './axios-client'
+import { isDesktopClient } from './mcp-chat-api'
+
+function clientHeaders() {
+  return isDesktopClient() ? { 'X-Sales-Agent-Client': 'DESKTOP' } : undefined
+}
 
 export interface FeishuAccount {
   configured: boolean
@@ -119,12 +124,13 @@ export interface FeishuDraftResult {
 }
 
 export function getFeishuAccount() {
-  return getJson<FeishuAccount>('/api/v1/feishu/account')
+  return getJson<FeishuAccount>('/api/v1/feishu/account', { headers: clientHeaders() })
 }
 
 export function saveFeishuAccount(input: FeishuAccountSaveInput) {
   return requestJson<FeishuAccount>('/api/v1/feishu/account', {
     method: 'PUT',
+    headers: clientHeaders(),
     data: input,
   })
 }
@@ -132,6 +138,7 @@ export function saveFeishuAccount(input: FeishuAccountSaveInput) {
 export function testFeishuAccount() {
   return requestJson<FeishuAccountTestResult>('/api/v1/feishu/account/test', {
     method: 'POST',
+    headers: clientHeaders(),
   })
 }
 
@@ -142,16 +149,21 @@ export function getFeishuConversations(filter: string, query: string, page = 0, 
     size: String(size),
   })
   if (query.trim()) params.set('query', query.trim())
-  return getJson<FeishuConversationPage>(`/api/v1/feishu/conversations?${params.toString()}`)
+  return getJson<FeishuConversationPage>(`/api/v1/feishu/conversations?${params.toString()}`, {
+    headers: clientHeaders(),
+  })
 }
 
 export function getFeishuMessages(conversationId: string) {
-  return getJson<FeishuMessage[]>(`/api/v1/feishu/conversations/${conversationId}/messages`)
+  return getJson<FeishuMessage[]>(`/api/v1/feishu/conversations/${conversationId}/messages`, {
+    headers: clientHeaders(),
+  })
 }
 
 export function linkFeishuCustomer(conversationId: string, customerId: string) {
   return requestJson<FeishuConversation>(`/api/v1/feishu/conversations/${conversationId}/link`, {
     method: 'POST',
+    headers: clientHeaders(),
     data: { customerId },
   })
 }
@@ -159,6 +171,7 @@ export function linkFeishuCustomer(conversationId: string, customerId: string) {
 export function createLeadFromFeishu(conversationId: string, input: FeishuCreateLeadInput) {
   return requestJson<FeishuConversation>(`/api/v1/feishu/conversations/${conversationId}/create-lead`, {
     method: 'POST',
+    headers: clientHeaders(),
     data: input,
   })
 }
@@ -166,12 +179,14 @@ export function createLeadFromFeishu(conversationId: string, input: FeishuCreate
 export function analyzeFeishuConversation(conversationId: string) {
   return requestJson<FeishuAnalysis>(`/api/v1/feishu/conversations/${conversationId}/analyze`, {
     method: 'POST',
+    headers: clientHeaders(),
   })
 }
 
 export function draftFeishuReply(conversationId: string, input: FeishuDraftInput) {
   return requestJson<FeishuDraftResult>(`/api/v1/feishu/conversations/${conversationId}/draft-reply`, {
     method: 'POST',
+    headers: clientHeaders(),
     data: input,
   })
 }
@@ -183,6 +198,7 @@ export function sendFeishuMessage(
 ) {
   return requestJson<FeishuMessage>(`/api/v1/feishu/conversations/${conversationId}/send`, {
     method: 'POST',
+    headers: clientHeaders(),
     data: {
       text,
       ...(replyToFeishuMessageId ? { replyToFeishuMessageId } : {}),

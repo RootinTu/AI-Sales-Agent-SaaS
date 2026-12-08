@@ -15,7 +15,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { getCustomers } from '../api/customers-api'
 import {
   analyzeTelegramConversation,
@@ -32,6 +32,8 @@ import {
   type TelegramMessage,
 } from '../api/telegram-api'
 import { useIsGuest } from '../auth/use-auth'
+import { CustomerServiceLockedView } from '../components/messaging/CustomerServiceGate'
+import { useCustomerServiceAccess } from '../components/messaging/use-customer-service-access'
 import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
 
@@ -82,6 +84,8 @@ function resolveInboundSpeaker(msg: TelegramMessage, conv: TelegramConversation)
 
 export function TelegramPage() {
   const isGuest = useIsGuest()
+  const navigate = useNavigate()
+  const csAccess = useCustomerServiceAccess()
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<string>('PENDING')
   const [search, setSearch] = useState('')
@@ -115,12 +119,14 @@ export function TelegramPage() {
   const accountQuery = useQuery({
     queryKey: ['telegram-account'],
     queryFn: getTelegramAccount,
+    enabled: csAccess.available,
   })
 
   const conversationsQuery = useQuery({
     queryKey: ['telegram-conversations', filter, search],
     queryFn: () => getTelegramConversations(filter, search, 0, 40),
-    refetchInterval: isGuest ? false : 15_000,
+    enabled: csAccess.available,
+    refetchInterval: csAccess.available ? 15_000 : false,
   })
 
   const conversations = conversationsQuery.data?.content ?? []
@@ -131,8 +137,8 @@ export function TelegramPage() {
   const messagesQuery = useQuery({
     queryKey: ['telegram-messages', activeId],
     queryFn: () => getTelegramMessages(activeId!),
-    enabled: Boolean(activeId),
-    refetchInterval: isGuest ? false : 15_000,
+    enabled: csAccess.available && Boolean(activeId),
+    refetchInterval: csAccess.available ? 15_000 : false,
   })
 
   const customersQuery = useQuery({
@@ -274,6 +280,21 @@ export function TelegramPage() {
   }
   const activeIsGroup = activeConversation ? isGroupConversation(activeConversation) : false
 
+  if (csAccess.isLocked) {
+    return (
+      <CustomerServiceLockedView
+        title="Telegram 外贸客服未解锁"
+        reason={csAccess.unavailableReason}
+        highlights={[
+          '零审核接入海外买家 Telegram 私聊与外部客户群，支持精准引用回复',
+          '一键建线索与关联 CRM 客户档案，自动沉淀历史沟通互动记录',
+          'AI 意向分析、企业知识库检索与多语种外贸回复起草直发',
+        ]}
+        onBack={() => void navigate('/app/today')}
+      />
+    )
+  }
+
   return (
     <section className="module-page telegram-page">
       <header className="page-heading module-heading">
@@ -282,6 +303,7 @@ export function TelegramPage() {
           <h1 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <TelegramLogo size={24} weight="duotone" color="#0284c7" />
             Telegram 客户工作台
+            <span className="cs-entitlement-pill">{csAccess.badgeLabel}</span>
           </h1>
           <p>统一接待来自 Telegram Bot 的海外买家询盘，支持一键建线索、AI 意向分析、多语种起草与人工核对直发。</p>
         </div>

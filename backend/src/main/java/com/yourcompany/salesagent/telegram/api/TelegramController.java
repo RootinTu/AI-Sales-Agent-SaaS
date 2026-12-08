@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,6 +31,8 @@ import jakarta.validation.constraints.Min;
 @RequestMapping("/api/v1/telegram")
 public class TelegramController {
 
+	private static final String CLIENT_HEADER = "X-Sales-Agent-Client";
+
 	private final TelegramService service;
 
 	public TelegramController(TelegramService service) {
@@ -37,82 +40,128 @@ public class TelegramController {
 	}
 
 	@GetMapping("/account")
-	public TelegramAccountResponse account(Authentication auth) {
-		return service.getAccount(actor(auth));
+	public TelegramAccountResponse account(
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.getAccount(principal);
 	}
 
 	@PutMapping("/account")
 	public TelegramAccountResponse saveAccount(
-			Authentication auth, @Valid @RequestBody TelegramAccountRequest request) {
-		return service.saveAccount(actor(auth), request);
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@Valid @RequestBody TelegramAccountRequest request) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.saveAccount(principal, request);
 	}
 
 	@PostMapping("/account/test")
-	public TelegramAccountTestResponse testAccount(Authentication auth) {
-		return service.testAccount(actor(auth));
+	public TelegramAccountTestResponse testAccount(
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.testAccount(principal);
 	}
 
 	@PostMapping("/account/webhook")
 	public TelegramAccountResponse bindWebhook(
-			Authentication auth, @Valid @RequestBody TelegramWebhookSetupRequest request) {
-		return service.bindWebhook(actor(auth), request.webhookUrl());
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@Valid @RequestBody TelegramWebhookSetupRequest request) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.bindWebhook(principal, request.webhookUrl());
 	}
 
 	@DeleteMapping("/account/webhook")
-	public TelegramAccountResponse unbindWebhook(Authentication auth) {
-		return service.unbindWebhook(actor(auth));
+	public TelegramAccountResponse unbindWebhook(
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.unbindWebhook(principal);
 	}
 
 	@PostMapping("/sync")
-	public TelegramSyncResponse sync(Authentication auth) {
-		return service.syncUpdates(actor(auth));
+	public TelegramSyncResponse sync(
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.syncUpdates(principal);
 	}
 
 	@GetMapping("/conversations")
 	public PageResponse<TelegramConversationResponse> conversations(
 			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
 			@RequestParam(defaultValue = "PENDING") String filter,
 			@RequestParam(required = false) String query,
 			@RequestParam(defaultValue = "0") @Min(0) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-		return PageResponse.from(service.findConversations(actor(auth), filter, query, page, size));
+		var principal = authorizedActor(auth, clientHeader);
+		return PageResponse.from(service.findConversations(principal, filter, query, page, size));
 	}
 
 	@GetMapping("/conversations/{id}/messages")
-	public List<TelegramMessageResponse> messages(Authentication auth, @PathVariable UUID id) {
-		return service.getMessages(actor(auth), id);
+	public List<TelegramMessageResponse> messages(
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID id) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.getMessages(principal, id);
 	}
 
 	@PostMapping("/conversations/{id}/link")
 	public TelegramConversationResponse link(
-			Authentication auth, @PathVariable UUID id, @Valid @RequestBody TelegramLinkRequest request) {
-		return service.linkCustomer(actor(auth), id, request);
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID id,
+			@Valid @RequestBody TelegramLinkRequest request) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.linkCustomer(principal, id, request);
 	}
 
 	@PostMapping("/conversations/{id}/create-lead")
 	public TelegramConversationResponse createLead(
-			Authentication auth, @PathVariable UUID id, @Valid @RequestBody TelegramCreateLeadRequest request) {
-		return service.createLeadFromConversation(actor(auth), id, request);
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID id,
+			@Valid @RequestBody TelegramCreateLeadRequest request) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.createLeadFromConversation(principal, id, request);
 	}
 
 	@PostMapping("/conversations/{id}/analyze")
-	public TelegramAnalysisResponse analyze(Authentication auth, @PathVariable UUID id) {
-		return service.analyzeConversation(actor(auth), id);
+	public TelegramAnalysisResponse analyze(
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID id) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.analyzeConversation(principal, id);
 	}
 
 	@PostMapping("/conversations/{id}/draft-reply")
 	public TelegramDraftResponse draftReply(
-			Authentication auth, @PathVariable UUID id, @Valid @RequestBody TelegramDraftRequest request) {
-		return service.draftReply(actor(auth), id, request);
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID id,
+			@Valid @RequestBody TelegramDraftRequest request) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.draftReply(principal, id, request);
 	}
 
 	@PostMapping("/conversations/{id}/send")
 	public TelegramMessageResponse send(
-			Authentication auth, @PathVariable UUID id, @Valid @RequestBody TelegramSendRequest request) {
-		return service.sendMessage(actor(auth), id, request);
+			Authentication auth,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID id,
+			@Valid @RequestBody TelegramSendRequest request) {
+		var principal = authorizedActor(auth, clientHeader);
+		return service.sendMessage(principal, id, request);
 	}
 
-	private static AuthPrincipal actor(Authentication auth) {
-		return (AuthPrincipal) auth.getPrincipal();
+	private AuthPrincipal authorizedActor(Authentication auth, String clientHeader) {
+		var principal = (AuthPrincipal) auth.getPrincipal();
+		service.requireCustomerServiceAccess(principal, "DESKTOP".equalsIgnoreCase(clientHeader));
+		return principal;
 	}
 }

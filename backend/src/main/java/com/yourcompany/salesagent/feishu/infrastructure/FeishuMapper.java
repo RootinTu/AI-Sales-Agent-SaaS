@@ -11,6 +11,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 public interface FeishuMapper {
 
+	String selectOrganizationPlanCode(@Param("organizationId") UUID organizationId);
+
 	FeishuBotAccountRow selectAccount(@Param("organizationId") UUID organizationId);
 
 	int insertAccount(FeishuBotAccountRow row);

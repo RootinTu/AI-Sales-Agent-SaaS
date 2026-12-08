@@ -3,12 +3,29 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as mcpChatApi from '../api/mcp-chat-api'
 import * as telegramApi from '../api/telegram-api'
 import { TelegramPage } from './TelegramPage'
 
 vi.mock('../auth/use-auth', () => ({
   useAuth: () => ({ role: 'OWNER', displayName: '陈默' }),
   useIsGuest: () => false,
+}))
+
+vi.mock('../api/mcp-chat-api', () => ({
+  isDesktopClient: () => false,
+  getMcpCapabilities: vi.fn(async () => ({
+    planCode: 'SVIP',
+    svip: true,
+    desktopClient: false,
+    agentModeAvailable: true,
+    customerServiceAvailable: true,
+    defaultMode: 'LIGHT',
+    availableModes: ['LIGHT', 'AGENT'],
+    unavailableReason: null,
+    customerServiceUnavailableReason: null,
+    agentCapabilities: [],
+  })),
 }))
 
 vi.mock('../api/customers-api', () => ({
@@ -295,5 +312,38 @@ describe('TelegramPage', () => {
       'Hi Tomasz, we offer a 5-year standard warranty for 300 pcs.',
       302,
     )
+  })
+
+  it('网页普通版直接访问时展示锁定页且不请求受限客服接口', async () => {
+    vi.spyOn(mcpChatApi, 'getMcpCapabilities').mockResolvedValueOnce({
+      planCode: 'STARTER',
+      svip: false,
+      desktopClient: false,
+      agentModeAvailable: false,
+      customerServiceAvailable: false,
+      defaultMode: 'LIGHT',
+      availableModes: ['LIGHT'],
+      unavailableReason: '自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户',
+      customerServiceUnavailableReason: '智能客服通道（Telegram / 飞书）仅开放给桌面客户端和企业 SVIP 用户',
+      agentCapabilities: [],
+    })
+    const accountSpy = vi.spyOn(telegramApi, 'getTelegramAccount')
+    const convSpy = vi.spyOn(telegramApi, 'getTelegramConversations')
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TelegramPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Telegram 外贸客服未解锁' })).toBeInTheDocument()
+    expect(accountSpy).not.toHaveBeenCalled()
+    expect(convSpy).not.toHaveBeenCalled()
   })
 })

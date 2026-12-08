@@ -51,6 +51,7 @@ interface NavItem {
   to: string
   label: string
   icon: ComponentType<IconProps>
+  requiresCustomerService?: boolean
 }
 
 const workNavigation: NavItem[] = [
@@ -60,8 +61,8 @@ const workNavigation: NavItem[] = [
   { to: '/app/opportunities', label: '商机', icon: Kanban },
   { to: '/app/follow-ups', label: '跟进任务', icon: Target },
   { to: '/app/mail', label: '客户邮件', icon: EnvelopeSimple },
-  { to: '/app/telegram', label: 'Telegram', icon: TelegramLogo },
-  { to: '/app/feishu', label: '飞书客服', icon: ChatsCircle },
+  { to: '/app/telegram', label: 'Telegram', icon: TelegramLogo, requiresCustomerService: true },
+  { to: '/app/feishu', label: '飞书客服', icon: ChatsCircle, requiresCustomerService: true },
   { to: '/app/approvals', label: '审批', icon: CheckSquareOffset },
 ]
 
@@ -90,26 +91,33 @@ function NavigationGroup({
   label,
   items,
   onNavigate,
+  customerServiceAvailable = true,
 }: {
   label: string
   items: NavItem[]
   onNavigate?: () => void
+  customerServiceAvailable?: boolean
 }) {
   return (
     <div className="navigation-group">
       <p className="navigation-label">{label}</p>
       <nav className="navigation-list" aria-label={label}>
-        {items.map(({ to, label: itemLabel, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            onClick={onNavigate}
-            className={({ isActive }) => `navigation-item${isActive ? ' is-active' : ''}`}
-          >
-            <Icon size={18} aria-hidden />
-            <span>{itemLabel}</span>
-          </NavLink>
-        ))}
+        {items.map(({ to, label: itemLabel, icon: Icon, requiresCustomerService }) => {
+          const locked = Boolean(requiresCustomerService && !customerServiceAvailable)
+          return (
+            <NavLink
+              key={to}
+              to={to}
+              onClick={onNavigate}
+              title={locked ? '智能客服通道仅开放给桌面客户端与企业 SVIP 用户' : undefined}
+              className={({ isActive }) => `navigation-item${isActive ? ' is-active' : ''}${locked ? ' is-locked-item' : ''}`}
+            >
+              {locked ? <Lock size={16} aria-hidden /> : <Icon size={18} aria-hidden />}
+              <span>{itemLabel}</span>
+              {locked ? <em className="sidebar-lock-pill">专享</em> : null}
+            </NavLink>
+          )
+        })}
       </nav>
     </div>
   )
@@ -138,6 +146,7 @@ function Sidebar({
   onManageTeams,
   onLogout,
   logoutPending,
+  customerServiceAvailable,
 }: {
   open: boolean
   onClose: () => void
@@ -152,6 +161,7 @@ function Sidebar({
   onManageTeams: () => void
   onLogout: () => void
   logoutPending: boolean
+  customerServiceAvailable: boolean
 }) {
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
   const switcherRef = useRef<HTMLDivElement>(null)
@@ -276,7 +286,7 @@ function Sidebar({
       </div>
 
       <div className="sidebar-navigation">
-        <NavigationGroup label="销售工作" items={workNavigation} onNavigate={onClose} />
+        <NavigationGroup label="销售工作" items={workNavigation} onNavigate={onClose} customerServiceAvailable={customerServiceAvailable} />
         <NavigationGroup label="报价与成交" items={commercialNavigation} onNavigate={onClose} />
         <NavigationGroup label="智能工具与管理" items={insightNavigation} onNavigate={onClose} />
         {role === 'OWNER' || role === 'ADMIN' ? (
@@ -414,6 +424,7 @@ export function AppShell() {
 
   const capabilities = capabilitiesQuery.data
   const agentModeAvailable = !guestMode && Boolean(capabilities?.agentModeAvailable || desktopClient)
+  const customerServiceAvailable = !guestMode && Boolean((capabilities?.customerServiceAvailable ?? capabilities?.agentModeAvailable) || desktopClient)
   const agentPillLabel = capabilities?.svip
     ? '企业 SVIP'
     : (capabilities?.desktopClient || desktopClient)
@@ -554,6 +565,7 @@ export function AppShell() {
             onManageTeams={() => navigate('/app/admin/team')}
             onLogout={exitSession}
             logoutPending={logoutMutation.isPending}
+            customerServiceAvailable={customerServiceAvailable}
           />
           {sidebarOpen ? (
             <button

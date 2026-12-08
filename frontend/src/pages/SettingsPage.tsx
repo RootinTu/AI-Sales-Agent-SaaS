@@ -7,6 +7,7 @@ import {
   CheckCircle,
   ClockCounterClockwise,
   EnvelopeOpen,
+  Lock,
   PaperPlaneTilt,
   ShieldCheck,
   Sparkle,
@@ -37,6 +38,8 @@ import { formatCompactNumber } from '../components/assistant/assistant-session'
 import { FeishuAccountSettings } from '../components/feishu/FeishuAccountSettings'
 import { SelectField } from '../components/forms/SelectField'
 import { MailAccountSettings } from '../components/mail/MailAccountSettings'
+import { CustomerServiceLockedView } from '../components/messaging/CustomerServiceGate'
+import { useCustomerServiceAccess } from '../components/messaging/use-customer-service-access'
 import { TelegramAccountSettings } from '../components/telegram/TelegramAccountSettings'
 import './settings-hub.css'
 
@@ -435,13 +438,14 @@ function SettingsPageView({
 }) {
   const isGuest = useIsGuest()
   const session = useAuth()
+  const csAccess = useCustomerServiceAccess()
 
   const healthQuery = useQuery({ queryKey: ['system-health'], queryFn: getSystemHealth })
   const modelQuery = useQuery({ queryKey: ['ai-model-status'], queryFn: getAiModelStatus })
   const emailQuery = useQuery({ queryKey: ['email-settings-status'], queryFn: getEmailSettingsStatus })
   const mailAccountQuery = useQuery({ queryKey: ['mail-account'], queryFn: getMailAccount })
-  const telegramQuery = useQuery({ queryKey: ['telegram-account'], queryFn: getTelegramAccount })
-  const feishuQuery = useQuery({ queryKey: ['feishu-account'], queryFn: getFeishuAccount })
+  const telegramQuery = useQuery({ queryKey: ['telegram-account'], queryFn: getTelegramAccount, enabled: csAccess.available })
+  const feishuQuery = useQuery({ queryKey: ['feishu-account'], queryFn: getFeishuAccount, enabled: csAccess.available })
 
   const modelStatus = modelQuery.data
   const emailStatus = emailQuery.data
@@ -475,10 +479,10 @@ function SettingsPageView({
           ? '同步未开启'
           : '待配置'
 
-  const telegramStatusLabel = telegramQuery.isPending
-    ? '检查中'
-    : isGuest
-      ? '演示配置'
+  const telegramStatusLabel = csAccess.isLocked
+    ? '桌面端 / SVIP 专享'
+    : telegramQuery.isPending
+      ? '检查中'
       : telegramAccount?.enabled
         ? telegramAccount.lastError
           ? '连接异常'
@@ -491,18 +495,20 @@ function SettingsPageView({
           ? '未开启'
           : '待配置'
 
-  const telegramBadgeClass = telegramAccount?.enabled && !isGuest
-    ? telegramAccount.lastError
-      ? 'status-error'
-      : 'status-success'
-    : telegramQuery.isError
-      ? 'status-error'
-      : 'status-muted'
+  const telegramBadgeClass = csAccess.isLocked
+    ? 'status-muted'
+    : telegramAccount?.enabled && !isGuest
+      ? telegramAccount.lastError
+        ? 'status-error'
+        : 'status-success'
+      : telegramQuery.isError
+        ? 'status-error'
+        : 'status-muted'
 
-  const feishuStatusLabel = feishuQuery.isPending
-    ? '检查中'
-    : isGuest
-      ? '演示配置'
+  const feishuStatusLabel = csAccess.isLocked
+    ? '桌面端 / SVIP 专享'
+    : feishuQuery.isPending
+      ? '检查中'
       : feishuAccount?.enabled
         ? feishuAccount.lastError
           ? '连接异常'
@@ -511,13 +517,15 @@ function SettingsPageView({
           ? '未开启'
           : '待配置'
 
-  const feishuBadgeClass = feishuAccount?.enabled && !isGuest
-    ? feishuAccount.lastError
-      ? 'status-error'
-      : 'status-success'
-    : feishuQuery.isError
-      ? 'status-error'
-      : 'status-muted'
+  const feishuBadgeClass = csAccess.isLocked
+    ? 'status-muted'
+    : feishuAccount?.enabled && !isGuest
+      ? feishuAccount.lastError
+        ? 'status-error'
+        : 'status-success'
+      : feishuQuery.isError
+        ? 'status-error'
+        : 'status-muted'
 
   const isAdmin = ['OWNER', 'ADMIN'].includes(session.role)
 
@@ -682,35 +690,39 @@ function SettingsPageView({
                     </div>
                   </div>
                   <span className={`status-badge ${telegramBadgeClass}`}>
-                    {telegramAccount?.enabled && !isGuest && !telegramAccount.lastError ? <CheckCircle size={11} /> : telegramAccount?.lastError ? <WarningCircle size={11} /> : null}
+                    {csAccess.isLocked ? <Lock size={11} /> : telegramAccount?.enabled && !isGuest && !telegramAccount.lastError ? <CheckCircle size={11} /> : telegramAccount?.lastError ? <WarningCircle size={11} /> : null}
                     {telegramStatusLabel}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
                     <span>机器人账号</span>
-                    <strong>{telegramAccount?.botUsername ? `@${telegramAccount.botUsername}` : '未绑定'}</strong>
+                    <strong>{csAccess.isLocked ? '需 SVIP / 桌面端解锁' : (telegramAccount?.botUsername ? `@${telegramAccount.botUsername}` : '未绑定')}</strong>
                   </div>
                   <div>
                     <span>收信模式</span>
                     <strong>
-                      {telegramAccount?.webhookUrl
-                        ? 'Webhook 实时推送'
-                        : telegramAccount?.pollingEnabled
-                          ? '后台轮询（免公网域名）'
-                          : '手动同步'}
+                      {csAccess.isLocked
+                        ? 'Webhook / 轮询'
+                        : telegramAccount?.webhookUrl
+                          ? 'Webhook 实时推送'
+                          : telegramAccount?.pollingEnabled
+                            ? '后台轮询（免公网域名）'
+                            : '手动同步'}
                     </strong>
                   </div>
                 </div>
                 <div className="settings-hub-card-foot">
                   <span className={telegramAccount?.lastError ? 'settings-hub-card-error' : undefined}>
-                    {telegramAccount?.lastError
-                      ? telegramAccount.lastError
-                      : telegramAccount?.botLink
-                        ? `获客链接：${telegramAccount.botLink}`
-                        : '@BotFather 30 秒免费创建，免审核'}
+                    {csAccess.isLocked
+                      ? '升级企业 SVIP 或使用桌面客户端解锁'
+                      : telegramAccount?.lastError
+                        ? telegramAccount.lastError
+                        : telegramAccount?.botLink
+                          ? `获客链接：${telegramAccount.botLink}`
+                          : '@BotFather 30 秒免费创建，免审核'}
                   </span>
-                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                  <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看解锁说明' : '进入配置'} <ArrowRight size={13} /></span>
                 </div>
               </button>
 
@@ -729,14 +741,14 @@ function SettingsPageView({
                     </div>
                   </div>
                   <span className={`status-badge ${feishuBadgeClass}`}>
-                    {feishuAccount?.enabled && !isGuest && !feishuAccount.lastError ? <CheckCircle size={11} /> : feishuAccount?.lastError ? <WarningCircle size={11} /> : null}
+                    {csAccess.isLocked ? <Lock size={11} /> : feishuAccount?.enabled && !isGuest && !feishuAccount.lastError ? <CheckCircle size={11} /> : feishuAccount?.lastError ? <WarningCircle size={11} /> : null}
                     {feishuStatusLabel}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
                     <span>机器人名称</span>
-                    <strong>{feishuAccount?.botName || (feishuAccount?.appId ? feishuAccount.appId : '未绑定')}</strong>
+                    <strong>{csAccess.isLocked ? '需 SVIP / 桌面端解锁' : (feishuAccount?.botName || (feishuAccount?.appId ? feishuAccount.appId : '未绑定'))}</strong>
                   </div>
                   <div>
                     <span>开放平台节点</span>
@@ -745,13 +757,15 @@ function SettingsPageView({
                 </div>
                 <div className="settings-hub-card-foot">
                   <span className={feishuAccount?.lastError ? 'settings-hub-card-error' : undefined}>
-                    {feishuAccount?.lastError
-                      ? feishuAccount.lastError
-                      : feishuAccount?.lastEventAt
-                        ? `最近收信：${formatShortTime(feishuAccount.lastEventAt)}`
-                        : '支持外部客户群 @ 触发与精准引用回复'}
+                    {csAccess.isLocked
+                      ? '升级企业 SVIP 或使用桌面客户端解锁'
+                      : feishuAccount?.lastError
+                        ? feishuAccount.lastError
+                        : feishuAccount?.lastEventAt
+                          ? `最近收信：${formatShortTime(feishuAccount.lastEventAt)}`
+                          : '支持外部客户群与精准引用回复'}
                   </span>
-                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
+                  <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看解锁说明' : '进入配置'} <ArrowRight size={13} /></span>
                 </div>
               </button>
             </div>
@@ -860,9 +874,39 @@ function SettingsPageView({
 
           {section === 'mailbox' ? <MailAccountSettings /> : null}
 
-          {section === 'telegram' ? <TelegramAccountSettings /> : null}
+          {section === 'telegram' ? (
+            csAccess.isLocked ? (
+              <CustomerServiceLockedView
+                compact
+                title="Telegram Bot 外贸客服未解锁"
+                reason={csAccess.unavailableReason}
+                highlights={[
+                  '支持 @BotFather Bot Token 加密保存、一键绑定 Webhook 与后台自动轮询',
+                  '自动生成海外买家 t.me 获客链接与 /start 欢迎语',
+                  '支持私聊与外部客户群收发、AI 多语种起草与 CRM 线索打通',
+                ]}
+                backLabel="返回全部设置"
+                onBack={() => setSection('hub')}
+              />
+            ) : <TelegramAccountSettings />
+          ) : null}
 
-          {section === 'feishu' ? <FeishuAccountSettings /> : null}
+          {section === 'feishu' ? (
+            csAccess.isLocked ? (
+              <CustomerServiceLockedView
+                compact
+                title="飞书机器人配置未解锁"
+                reason={csAccess.unavailableReason}
+                highlights={[
+                  '支持飞书中国版与 Lark 国际版自建应用接入，App Secret 密文存储',
+                  '自动完成飞书事件回调验证、支持 AES-256-CBC 加密与签名校验',
+                  '外部客户群自动识别群名与发言人昵称，支持精准引用回复与建线索',
+                ]}
+                backLabel="返回全部设置"
+                onBack={() => setSection('hub')}
+              />
+            ) : <FeishuAccountSettings />
+          ) : null}
         </div>
       )}
     </section>

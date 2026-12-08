@@ -11,6 +11,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 public interface TelegramMapper {
 
+	String selectOrganizationPlanCode(@Param("organizationId") UUID organizationId);
+
 	TelegramBotAccountRow selectAccount(@Param("organizationId") UUID organizationId);
 
 	List<TelegramBotAccountRow> selectPollingAccounts();
