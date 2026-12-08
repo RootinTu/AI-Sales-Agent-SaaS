@@ -8551,6 +8551,14 @@ a.metric-item:hover { background: var(--surface-subtle); }
   font-weight: 700;
 }
 
+.agent-ws-primary-actions {
+  display: contents;
+}
+
+.agent-history-toggle {
+  display: none;
+}
+
 .agent-new-task-button {
   width: 100%;
   justify-content: center;
@@ -8769,38 +8777,67 @@ a.metric-item:hover { background: var(--surface-subtle); }
 }
 
 @media (max-width: 900px) {
-  .app-shell:has(.mcp-page),
-  .app-shell.is-agent-workspace {
+  .app-shell:has(.mcp-page) {
     height: auto;
     min-height: 100dvh;
     overflow: visible;
   }
+  .app-shell.is-agent-workspace {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .app-shell.is-agent-workspace .app-topbar {
+    flex-shrink: 0;
+  }
+  .app-shell.is-agent-workspace .shell-content {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .app-shell.is-agent-workspace .app-main {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+  }
   .agent-workspace-page {
-    height: auto;
-    overflow: visible;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
   }
   .agent-workspace-layout {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
   }
   .agent-ws-sidebar {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
     border-right: 0;
     border-bottom: 1px solid var(--border);
     overflow: visible;
   }
   .agent-ws-sidebar-top {
-    padding: 10px 12px;
+    display: flex;
+    align-items: center;
     gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 0;
   }
   .agent-ws-brand {
     display: none;
   }
   .agent-ws-nav {
+    order: 1;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
-    gap: 6px;
+    gap: 4px;
   }
   .agent-ws-nav::-webkit-scrollbar {
     display: none;
@@ -8808,12 +8845,63 @@ a.metric-item:hover { background: var(--surface-subtle); }
   .agent-ws-nav button {
     width: auto;
     flex-shrink: 0;
-    padding: 6px 10px;
+    padding: 6px 9px;
+    font-size: 12px;
+    white-space: nowrap;
+    gap: 5px;
+  }
+  .agent-ws-nav button svg {
+    width: 14px;
+    height: 14px;
+  }
+  .agent-ws-primary-actions {
+    order: 2;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .agent-history-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: #fff;
+    color: #334155;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .agent-history-toggle.is-open {
+    border-color: #93c5fd;
+    background: #eff6ff;
+    color: var(--blue-700);
+  }
+  .agent-new-task-button {
+    width: auto;
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    gap: 4px;
     white-space: nowrap;
   }
+  .agent-new-task-suffix {
+    display: none;
+  }
   .agent-ws-history {
-    max-height: 132px;
+    display: none;
+  }
+  .agent-ws-history.is-mobile-open {
+    display: grid;
+    max-height: 220px;
     overflow-y: auto;
+    border-top: 1px solid #e5eaf2;
+    background: #f8fafd;
   }
   .agent-ws-history .mcp-empty-history {
     padding: 8px 12px 10px;
@@ -8827,14 +8915,70 @@ a.metric-item:hover { background: var(--surface-subtle); }
     display: none;
   }
   .agent-ws-main {
-    overflow: visible;
-    min-height: 540px;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
   }
   .agent-ws-main > .agent-chat-panel,
   .agent-ws-main > .agent-subview-container {
-    flex: 1 1 auto;
+    flex: 1 1 0;
+    height: 100%;
+    min-height: 0;
+  }
+  .agent-chat-panel .mcp-chat-header {
     height: auto;
-    min-height: 540px;
+    min-height: 40px;
+    padding: 6px 12px;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .agent-chat-panel .agent-chat-title {
+    gap: 7px;
+  }
+  .agent-chat-panel .agent-chat-title h1 {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .agent-chat-panel .agent-chat-title p {
+    display: none;
+  }
+  .agent-chat-panel .mcp-header-actions {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .agent-chat-panel .agent-header-model-badge {
+    height: 28px;
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .agent-chat-panel .agent-header-model-name {
+    display: none;
+  }
+  .agent-chat-panel .agent-header-model-badge em {
+    padding: 1px 6px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .agent-chat-panel .mcp-status {
+    display: none;
+  }
+  .agent-chat-panel .mcp-empty-chat {
+    padding: 20px 18px 10px;
+    gap: 6px;
+  }
+  .agent-chat-panel .mcp-empty-chat h2 {
+    display: none;
+  }
+  .agent-chat-panel .mcp-empty-intro {
+    font-size: 12.5px;
+    line-height: 1.55;
+    max-width: 320px;
+  }
+  .agent-chat-panel .mcp-composer {
+    width: calc(100% - 20px);
+    margin: 0 auto 10px;
   }
 }
 
@@ -8843,6 +8987,10 @@ a.metric-item:hover { background: var(--surface-subtle); }
     height: auto;
     padding: 10px 14px;
     flex-wrap: wrap;
+  }
+  .agent-chat-panel .mcp-chat-header {
+    padding: 6px 12px;
+    flex-wrap: nowrap;
   }
   .topbar-agent-pill {
     display: none;

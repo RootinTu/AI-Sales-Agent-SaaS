@@ -234,6 +234,8 @@ function AgentAuthorizedWorkspace({
     readOnly: previewOnly,
   })
 
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false)
+
   function handleSelectModel(nextModel: string) {
     if (previewOnly) return
     setPreferredModel(nextModel)
@@ -245,6 +247,11 @@ function AgentAuthorizedWorkspace({
     setStorageMode(nextMode)
     savePreferredAgentStorageMode(storageScope, nextMode)
     chat.startNewConversation()
+  }
+
+  function handleSelectTab(nextTab: AgentWorkspaceTab) {
+    setMobileHistoryOpen(false)
+    onChangeTab(nextTab)
   }
 
   return (
@@ -259,39 +266,52 @@ function AgentAuthorizedWorkspace({
                 <small>{previewOnly ? '预览模式（未开通）' : '企业 SVIP'}</small>
               </div>
             </div>
-            <button
-              type="button"
-              className="button button-primary agent-new-task-button"
-              disabled={previewOnly || chat.isPending}
-              onClick={() => {
-                chat.startNewConversation()
-                onChangeTab('chat')
-              }}
-            >
-              <PlusSquare size={16} />
-              <span>新建 Agent 任务</span>
-            </button>
+            <div className="agent-ws-primary-actions">
+              <button
+                type="button"
+                className={`agent-history-toggle${mobileHistoryOpen ? ' is-open' : ''}`}
+                aria-expanded={mobileHistoryOpen}
+                aria-label="展开或收起 Agent 会话"
+                onClick={() => setMobileHistoryOpen((open) => !open)}
+              >
+                <Clock size={14} />
+                <span>会话{chat.conversations.length > 0 ? ` (${chat.conversations.length})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                className="button button-primary agent-new-task-button"
+                aria-label="新建 Agent 任务"
+                disabled={previewOnly || chat.isPending}
+                onClick={() => {
+                  chat.startNewConversation()
+                  handleSelectTab('chat')
+                }}
+              >
+                <PlusSquare size={15} />
+                <span>新建<span className="agent-new-task-suffix">{' '}Agent 任务</span></span>
+              </button>
+            </div>
             <nav className="agent-ws-nav" aria-label="Agent 工作台视图">
-              <button type="button" className={activeTab === 'chat' ? 'is-active' : ''} onClick={() => onChangeTab('chat')}>
-                <ChatCircleDots size={16} />
+              <button type="button" className={activeTab === 'chat' ? 'is-active' : ''} onClick={() => handleSelectTab('chat')}>
+                <ChatCircleDots size={15} />
                 <span>自主对话与执行</span>
               </button>
-              <button type="button" className={activeTab === 'runs' ? 'is-active' : ''} onClick={() => onChangeTab('runs')}>
-                <Clock size={16} />
+              <button type="button" className={activeTab === 'runs' ? 'is-active' : ''} onClick={() => handleSelectTab('runs')}>
+                <Clock size={15} />
                 <span>运行历史与轨迹</span>
               </button>
-              <button type="button" className={activeTab === 'tools' ? 'is-active' : ''} onClick={() => onChangeTab('tools')}>
-                <BookOpen size={16} />
+              <button type="button" className={activeTab === 'tools' ? 'is-active' : ''} onClick={() => handleSelectTab('tools')}>
+                <BookOpen size={15} />
                 <span>工具与知识范围</span>
               </button>
-              <button type="button" className={activeTab === 'usage' ? 'is-active' : ''} onClick={() => onChangeTab('usage')}>
-                <ChartBar size={16} />
+              <button type="button" className={activeTab === 'usage' ? 'is-active' : ''} onClick={() => handleSelectTab('usage')}>
+                <ChartBar size={15} />
                 <span>通道与用量</span>
               </button>
             </nav>
           </div>
 
-          <div className="agent-ws-history">
+          <div className={`agent-ws-history${mobileHistoryOpen ? ' is-mobile-open' : ''}`}>
             <div className="agent-ws-history-head">
               <p className="agent-ws-section-label">Agent 会话</p>
               <div className="agent-storage-switch" role="group" aria-label="Agent 会话存储方式">
@@ -340,7 +360,7 @@ function AgentAuthorizedWorkspace({
                       disabled={chat.isPending}
                       onClick={() => {
                         chat.selectConversation(conversation.id)
-                        onChangeTab('chat')
+                        handleSelectTab('chat')
                       }}
                     >
                       <strong>{conversation.title}</strong>
@@ -718,7 +738,7 @@ function AgentHeaderUsagePill({
         onClick={() => setOpen((value) => !value)}
       >
         <Sparkle size={13} />
-        <span>{activeModel}</span>
+        <span className="agent-header-model-name">{activeModel}</span>
         <em>
           {loading
             ? '读取中'
