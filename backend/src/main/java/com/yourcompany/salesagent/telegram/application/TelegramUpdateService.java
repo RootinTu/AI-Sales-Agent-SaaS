@@ -50,8 +50,8 @@ public class TelegramUpdateService {
 		this.clock = clock;
 	}
 
-	public void handleWebhook(UUID organizationId, String secretTokenHeader, JsonNode update) {
-		var account = mapper.selectAccount(organizationId);
+	public void handleWebhook(UUID accountKey, String secretTokenHeader, JsonNode update) {
+		var account = mapper.selectAccountByWebhookKey(accountKey);
 		if (account == null || !account.isEnabled()) {
 			throw new AccessDeniedException("Telegram Bot 未启用或不存在");
 		}
@@ -65,13 +65,13 @@ public class TelegramUpdateService {
 		ingestUpdate(account, update);
 		var now = clock.instant();
 		transactionTemplate.executeWithoutResult(status ->
-				mapper.updateSyncCursor(organizationId, updateId, now, null));
+				mapper.updateSyncCursor(account.getOrganizationId(), account.getMemberId(), updateId, now, null));
 	}
 
-	public SyncResult syncNow(UUID organizationId) {
-		var account = mapper.selectAccount(organizationId);
+	public SyncResult syncNow(UUID organizationId, UUID memberId) {
+		var account = mapper.selectAccount(organizationId, memberId);
 		if (account == null || !StringUtils.hasText(account.getEncryptedBotToken())) {
-			throw new TelegramWorkflowException("请先在设置页配置 Telegram Bot Token");
+			throw new TelegramWorkflowException("请先在设置页配置个人 Telegram Bot Token");
 		}
 		if (!account.isEnabled()) {
 			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先开启后再同步");
@@ -89,10 +89,10 @@ public class TelegramUpdateService {
 		}
 		catch (Exception exception) {
 			var message = truncate(exception.getMessage(), 480);
-			log.warn("Telegram 后台轮询失败 orgId={}: {}", account.getOrganizationId(), message);
+			log.warn("Telegram 后台轮询失败 orgId={} memberId={}: {}", account.getOrganizationId(), account.getMemberId(), message);
 			var now = clock.instant();
 			transactionTemplate.executeWithoutResult(status ->
-					mapper.updateSyncCursor(account.getOrganizationId(), account.getLastUpdateId(), now, message));
+					mapper.updateSyncCursor(account.getOrganizationId(), account.getMemberId(), account.getLastUpdateId(), now, message));
 		}
 	}
 
@@ -115,14 +115,14 @@ public class TelegramUpdateService {
 			var finalMaxUpdateId = maxUpdateId;
 			var now = clock.instant();
 			transactionTemplate.executeWithoutResult(status ->
-					mapper.updateSyncCursor(account.getOrganizationId(), finalMaxUpdateId, now, null));
+					mapper.updateSyncCursor(account.getOrganizationId(), account.getMemberId(), finalMaxUpdateId, now, null));
 			return new SyncResult(imported, finalMaxUpdateId);
 		}
 		catch (TelegramWorkflowException exception) {
 			var now = clock.instant();
 			var errorMsg = truncate(exception.getMessage(), 480);
 			transactionTemplate.executeWithoutResult(status ->
-					mapper.updateSyncCursor(account.getOrganizationId(), account.getLastUpdateId(), now, errorMsg));
+					mapper.updateSyncCursor(account.getOrganizationId(), account.getMemberId(), account.getLastUpdateId(), now, errorMsg));
 			throw exception;
 		}
 	}
@@ -173,12 +173,14 @@ public class TelegramUpdateService {
 
 		var ingestResult = transactionTemplate.execute(status -> {
 			var orgId = account.getOrganizationId();
-			var conversation = mapper.selectConversationByChatId(orgId, chatId);
+			var ownerMemberId = account.getMemberId();
+			var conversation = mapper.selectConversationByChatId(orgId, ownerMemberId, chatId);
 			var createdConversation = false;
 			if (conversation == null) {
 				conversation = new TelegramConversationRow();
 				conversation.setId(UUID.randomUUID());
 				conversation.setOrganizationId(orgId);
+				conversation.setOwnerMemberId(ownerMemberId);
 				conversation.setChatId(chatId);
 				conversation.setChatType(chatType);
 				conversation.setUsername(conversationUsername);

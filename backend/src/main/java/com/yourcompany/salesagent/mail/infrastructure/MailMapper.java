@@ -8,12 +8,12 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 public interface MailMapper {
-    MailAccountRow account(@Param("org") UUID org);
+    MailAccountRow account(@Param("org") UUID org, @Param("member") UUID member);
     int insertAccount(@Param("row") MailAccountRow row, @Param("now") Instant now);
     int updateAccount(@Param("row") MailAccountRow row, @Param("version") long version, @Param("now") Instant now);
-    List<UUID> dueAccounts(@Param("now") Instant now);
-    int claim(@Param("org") UUID org, @Param("token") UUID token, @Param("now") Instant now);
-    int finishSync(@Param("org") UUID org, @Param("token") UUID token, @Param("validity") long validity, @Param("uid") long uid, @Param("error") String error, @Param("now") Instant now);
+    List<MailAccountRow> dueAccounts(@Param("now") Instant now);
+    int claim(@Param("org") UUID org, @Param("member") UUID member, @Param("token") UUID token, @Param("now") Instant now);
+    int finishSync(@Param("org") UUID org, @Param("member") UUID member, @Param("token") UUID token, @Param("validity") long validity, @Param("uid") long uid, @Param("error") String error, @Param("now") Instant now);
     int insertMessage(@Param("row") MailMessageRow row);
     MailMessageRow message(@Param("org") UUID org, @Param("id") UUID id);
     MailMessageRow parent(@Param("org") UUID org, @Param("references") List<String> references, @Param("sender") String sender, @Param("recipients") List<String> recipients);

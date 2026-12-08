@@ -44,7 +44,14 @@ export interface CreateMemberInput {
   displayName: string
   email: string
   role: MemberRole
-  initialPassword: string
+  initialPassword?: string
+}
+
+export interface AdminDirectoryCandidate {
+  userId: string
+  displayName: string
+  email: string
+  organizationNames: string[]
 }
 
 export interface UpdateMemberInput {
@@ -91,6 +98,13 @@ export function getMembers(query: MemberQuery) {
     size: String(query.size),
   })
   return getJson<AdminMemberPage>(`/api/v1/admin/members?${params.toString()}`)
+}
+
+export function getDirectoryCandidates(keyword = '') {
+  const params = new URLSearchParams()
+  if (keyword.trim()) params.set('keyword', keyword.trim())
+  const suffix = params.toString() ? `?${params.toString()}` : ''
+  return getJson<AdminDirectoryCandidate[]>(`/api/v1/admin/members/directory${suffix}`)
 }
 
 export function createMember(input: CreateMemberInput) {

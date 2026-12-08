@@ -20,7 +20,7 @@ public class MailSyncScheduler {
         catch(TaskRejectedException ignored) { /* The previous mailbox batch is still running. */ }
     }
     private void scanMailboxes() {
-        try { mapper.expireSending(clock.instant()); for(var org:mapper.dueAccounts(clock.instant())) { try { service.sync(org); } catch(RuntimeException ignored) { /* Error is persisted for the mailbox owner. */ } } }
+        try { mapper.expireSending(clock.instant()); for(var account:mapper.dueAccounts(clock.instant())) { try { service.sync(account.getOrganizationId(), account.getMemberId()); } catch(RuntimeException ignored) { /* Error is persisted for the mailbox owner. */ } } }
         catch(RuntimeException error) { LoggerFactory.getLogger(getClass()).warn("Mailbox scan failed ({})",error.getClass().getSimpleName()); }
     }
 }

@@ -42,7 +42,7 @@ public class AiModelController {
 	public AiModelStatusResponse update(
 			Authentication authentication,
 			@Valid @RequestBody AiModelUpdateRequest request) {
-		return modelService.update(organizationId(authentication), request);
+		return modelService.update(organizationId(authentication), memberId(authentication), request);
 	}
 
 	@PostMapping("/test")
@@ -50,32 +50,33 @@ public class AiModelController {
 			Authentication authentication,
 			@RequestParam(defaultValue = "default") String target) {
 		var orgId = organizationId(authentication);
+		var currentMemberId = memberId(authentication);
 		return "agent".equalsIgnoreCase(target)
-				? modelService.testAgentConnection(orgId)
-				: modelService.testConnection(orgId);
+				? modelService.testAgentConnection(orgId, currentMemberId)
+				: modelService.testConnection(orgId, currentMemberId);
 	}
 
 	@PostMapping("/agent/test")
 	public AiModelTestResponse testAgentConnection(Authentication authentication) {
-		return modelService.testAgentConnection(organizationId(authentication));
+		return modelService.testAgentConnection(organizationId(authentication), memberId(authentication));
 	}
 
 	@PostMapping("/agent/sync-models")
 	public AiAgentModelSyncResponse syncAgentModels(Authentication authentication) {
-		UUID memberId = authentication != null && authentication.getPrincipal() instanceof AuthPrincipal principal
-				? principal.memberId()
-				: null;
-		return modelService.syncAgentModels(organizationId(authentication), memberId);
+		return modelService.syncAgentModels(organizationId(authentication), memberId(authentication));
 	}
 
 	@PutMapping("/agent/afp-calibration")
 	public AiModelStatusResponse calibrateAgentAfp(
 			Authentication authentication,
 			@Valid @RequestBody AiAgentAfpCalibrationRequest request) {
-		UUID memberId = authentication != null && authentication.getPrincipal() instanceof AuthPrincipal principal
+		return modelService.calibrateAgentAfp(organizationId(authentication), memberId(authentication), request);
+	}
+
+	private UUID memberId(Authentication authentication) {
+		return authentication != null && authentication.getPrincipal() instanceof AuthPrincipal principal
 				? principal.memberId()
 				: null;
-		return modelService.calibrateAgentAfp(organizationId(authentication), memberId, request);
 	}
 
 	private UUID organizationId(Authentication authentication) {

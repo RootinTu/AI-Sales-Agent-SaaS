@@ -555,10 +555,10 @@ function SettingsPageView({
 
       {section === 'hub' ? (
         <div className="settings-content">
-          <section className="settings-hub-block" aria-label="核心集成配置">
+          <section className="settings-hub-block" aria-label="个人专属配置">
             <div className="settings-hub-block-head">
-              <h2>核心通道与集成</h2>
-              <p>点击任意卡片进入对应的详细设置页</p>
+              <h2>个人专属配置</h2>
+              <p>以下通道与模型配置仅对你本人在当前团队生效，成员之间完全隔离互不覆盖</p>
             </div>
 
             <div className="settings-hub-grid">
@@ -572,7 +572,10 @@ function SettingsPageView({
                   <div className="settings-hub-card-title">
                     <span className="settings-hub-icon tone-ai"><Sparkle size={20} weight="duotone" /></span>
                     <div>
-                      <h3>AI 模型与自主 Agent</h3>
+                      <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        AI 模型与自主 Agent
+                        <span className="settings-scope-badge is-personal">个人配置</span>
+                      </h3>
                       <p>默认主模型、知识库向量模型与方舟 Agent Plan 独立通道</p>
                     </div>
                   </div>
@@ -586,50 +589,22 @@ function SettingsPageView({
                     <strong>{modelStatus?.model || '未配置'}</strong>
                   </div>
                   <div>
-                    <span>自主 Agent 通道</span>
-                    <strong>{modelStatus?.agent?.enabled ? (modelStatus.agent.model || '已启用') : '沿用默认模型'}</strong>
+                    <span>配置来源</span>
+                    <strong>
+                      {modelStatus?.configScope === 'PERSONAL'
+                        ? '已配置个人模型'
+                        : modelStatus?.configScope === 'TEAM_FALLBACK'
+                          ? '沿用团队默认兜底'
+                          : '待配置个人 Key'}
+                    </strong>
                   </div>
                 </div>
                 <div className="settings-hub-card-foot">
                   <span>
                     {modelStatus?.usage
                       ? `累计用量 ${formatCompactNumber(modelStatus.usage.totalTokens)} Token · ${modelStatus.usage.successfulCalls} 次调用`
-                      : '配置 API Key 后支持一键测试连接'}
+                      : '配置个人 API Key 后支持一键测试连接'}
                   </span>
-                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                id="email-settings"
-                className="settings-hub-card"
-                onClick={() => setSection('email')}
-              >
-                <div className="settings-hub-card-top">
-                  <div className="settings-hub-card-title">
-                    <span className="settings-hub-icon tone-smtp"><PaperPlaneTilt size={20} weight="duotone" /></span>
-                    <div>
-                      <h3>发件邮箱（SMTP）</h3>
-                      <p>审批通过后自动发送客户跟进邮件与报价单附件</p>
-                    </div>
-                  </div>
-                  <span className={`status-badge ${emailStatus?.ready ? 'status-success' : emailQuery.isError ? 'status-error' : 'status-muted'}`}>
-                    {emailStatus?.ready ? <CheckCircle size={11} /> : null}{emailStatusLabel}
-                  </span>
-                </div>
-                <div className="settings-hub-meta">
-                  <div>
-                    <span>SMTP 服务器</span>
-                    <strong>{emailStatus?.host ? `${emailStatus.host}:${emailStatus.port ?? 587}` : '未配置'}</strong>
-                  </div>
-                  <div>
-                    <span>发件人地址</span>
-                    <strong>{emailStatus?.fromAddress || '未配置'}</strong>
-                  </div>
-                </div>
-                <div className="settings-hub-card-foot">
-                  <span>{emailStatus?.passwordConfigured ? '授权码已加密存储' : '支持 SSL / STARTTLS 加密传输'}</span>
                   <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
                 </div>
               </button>
@@ -644,8 +619,11 @@ function SettingsPageView({
                   <div className="settings-hub-card-title">
                     <span className="settings-hub-icon tone-imap"><EnvelopeOpen size={20} weight="duotone" /></span>
                     <div>
-                      <h3>邮件回复接收（IMAP）</h3>
-                      <p>自动同步客户回信、关联客户会话并生成回复待办</p>
+                      <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        邮件回复接收（IMAP）
+                        <span className="settings-scope-badge is-personal">个人配置</span>
+                      </h3>
+                      <p>绑定你本人的收件箱，自动同步客户回信并生成跟进待办</p>
                     </div>
                   </div>
                   <span className={`status-badge ${mailAccount?.enabled && !isGuest ? 'status-success' : mailAccountQuery.isError ? 'status-error' : 'status-muted'}`}>
@@ -658,7 +636,7 @@ function SettingsPageView({
                     <strong>{mailAccount?.host ? `${mailAccount.host}:${mailAccount.port}` : '未配置'}</strong>
                   </div>
                   <div>
-                    <span>收信账号</span>
+                    <span>个人收信账号</span>
                     <strong>{mailAccount?.username || '未配置'}</strong>
                   </div>
                 </div>
@@ -668,7 +646,7 @@ function SettingsPageView({
                       ? mailAccount.lastError
                       : mailAccount?.lastSyncAt
                         ? `最近同步：${formatShortTime(mailAccount.lastSyncAt)}`
-                        : '按组织配置团队共享收信箱'}
+                        : '个人独立收信箱，成员间互不干扰'}
                   </span>
                   <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
                 </div>
@@ -684,8 +662,11 @@ function SettingsPageView({
                   <div className="settings-hub-card-title">
                     <span className="settings-hub-icon tone-telegram"><TelegramLogo size={20} weight="duotone" /></span>
                     <div>
-                      <h3>Telegram Bot 外贸客服</h3>
-                      <p>零费用接入海外买家询盘，支持 AI 多语种起草与人工确认直发</p>
+                      <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        Telegram Bot 外贸客服
+                        <span className="settings-scope-badge is-personal">个人配置</span>
+                      </h3>
+                      <p>绑定你自己的外贸 Bot，接待海外买家询盘并 AI 起草直发</p>
                     </div>
                   </div>
                   <span className={`status-badge ${telegramBadgeClass}`}>
@@ -695,7 +676,7 @@ function SettingsPageView({
                 </div>
                 <div className="settings-hub-meta">
                   <div>
-                    <span>机器人账号</span>
+                    <span>个人机器人</span>
                     <strong>{csAccess.isLocked ? '仅企业 SVIP 可用' : (telegramAccount?.botUsername ? `@${telegramAccount.botUsername}` : '未绑定')}</strong>
                   </div>
                   <div>
@@ -719,7 +700,7 @@ function SettingsPageView({
                         ? telegramAccount.lastError
                         : telegramAccount?.botLink
                           ? `获客链接：${telegramAccount.botLink}`
-                          : '@BotFather 30 秒免费创建，免审核'}
+                          : '@BotFather 30 秒免费创建，个人独立隔离'}
                   </span>
                   <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看说明' : '进入配置'} <ArrowRight size={13} /></span>
                 </div>
@@ -735,8 +716,11 @@ function SettingsPageView({
                   <div className="settings-hub-card-title">
                     <span className="settings-hub-icon tone-feishu"><ChatsCircle size={20} weight="duotone" /></span>
                     <div>
-                      <h3>飞书机器人（Feishu / Lark）</h3>
-                      <p>国内免翻墙免费接入外部客户群与私聊，AI 辅助回复直达飞书</p>
+                      <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        飞书机器人（Feishu / Lark）
+                        <span className="settings-scope-badge is-personal">个人配置</span>
+                      </h3>
+                      <p>绑定你自己的飞书应用，接入外部客户群与私聊并 AI 起草回复</p>
                     </div>
                   </div>
                   <span className={`status-badge ${feishuBadgeClass}`}>
@@ -746,7 +730,7 @@ function SettingsPageView({
                 </div>
                 <div className="settings-hub-meta">
                   <div>
-                    <span>机器人名称</span>
+                    <span>个人机器人</span>
                     <strong>{csAccess.isLocked ? '仅企业 SVIP 可用' : (feishuAccount?.botName || (feishuAccount?.appId ? feishuAccount.appId : '未绑定'))}</strong>
                   </div>
                   <div>
@@ -762,9 +746,55 @@ function SettingsPageView({
                         ? feishuAccount.lastError
                         : feishuAccount?.lastEventAt
                           ? `最近收信：${formatShortTime(feishuAccount.lastEventAt)}`
-                          : '支持外部客户群与精准引用回复'}
+                          : '个人独立回调地址，支持外部群引用回复'}
                   </span>
                   <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看说明' : '进入配置'} <ArrowRight size={13} /></span>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <section className="settings-hub-block" aria-label="团队共享配置">
+            <div className="settings-hub-block-head">
+              <h2>团队共享配置</h2>
+              <p>全团队共用的统一对外发信通道，避免每位成员重复配置企业发件邮箱</p>
+            </div>
+
+            <div className="settings-hub-grid">
+              <button
+                type="button"
+                id="email-settings"
+                className="settings-hub-card"
+                onClick={() => setSection('email')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-smtp"><PaperPlaneTilt size={20} weight="duotone" /></span>
+                    <div>
+                      <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        发件邮箱（SMTP）
+                        <span className="settings-scope-badge is-team">团队共享</span>
+                      </h3>
+                      <p>审批通过后自动发送客户跟进邮件与报价单附件（团队共用）</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${emailStatus?.ready ? 'status-success' : emailQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {emailStatus?.ready ? <CheckCircle size={11} /> : null}{emailStatusLabel}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>SMTP 服务器</span>
+                    <strong>{emailStatus?.host ? `${emailStatus.host}:${emailStatus.port ?? 587}` : '未配置'}</strong>
+                  </div>
+                  <div>
+                    <span>发件人地址</span>
+                    <strong>{emailStatus?.fromAddress || '未配置'}</strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span>{emailStatus?.passwordConfigured ? '团队授权码已加密存储' : '支持 SSL / STARTTLS 加密传输'}</span>
+                  <span className="settings-hub-card-cta">进入配置 <ArrowRight size={13} /></span>
                 </div>
               </button>
             </div>

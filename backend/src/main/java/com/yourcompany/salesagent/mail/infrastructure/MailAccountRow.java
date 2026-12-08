@@ -4,6 +4,9 @@ public class MailAccountRow {
     private java.util.UUID organizationId;
     public java.util.UUID getOrganizationId() { return organizationId; }
     public void setOrganizationId(java.util.UUID value) { organizationId = value; }
+    private java.util.UUID memberId;
+    public java.util.UUID getMemberId() { return memberId; }
+    public void setMemberId(java.util.UUID value) { memberId = value; }
     private String host;
     public String getHost() { return host; }
     public void setHost(String value) { host = value; }

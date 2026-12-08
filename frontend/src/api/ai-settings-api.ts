@@ -58,6 +58,8 @@ export interface AiModelStatus {
   status: AiModelStatusCode
   usage?: AiModelUsage
   agent?: AiAgentModelStatus
+  configScope?: 'PERSONAL' | 'TEAM_FALLBACK' | 'UNCONFIGURED'
+  personalConfigured?: boolean
 }
 
 export interface AiModelUsage {

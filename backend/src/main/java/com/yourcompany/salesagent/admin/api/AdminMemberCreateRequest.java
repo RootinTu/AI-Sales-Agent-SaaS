@@ -5,7 +5,6 @@ import com.yourcompany.salesagent.admin.domain.MemberRole;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public record AdminMemberCreateRequest(
@@ -18,10 +17,5 @@ public record AdminMemberCreateRequest(
 		String email,
 		@NotNull(message = "请选择成员角色")
 		MemberRole role,
-		@NotBlank(message = "请输入初始密码")
-		@Size(min = 10, max = 72, message = "初始密码长度需为 10 到 72 个字符")
-		@Pattern(
-				regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$",
-				message = "初始密码必须同时包含大写字母、小写字母和数字")
 		String initialPassword) {
 }

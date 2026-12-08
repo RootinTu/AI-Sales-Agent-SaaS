@@ -61,12 +61,12 @@ class MailPostgresTests {
                 var session=new MybatisSqlSessionFactoryBuilder().build(config).openSession(connection);
                 var mapper=session.getMapper(MailMapper.class); var agent=session.getMapper(AgentWorkflowMapper.class); var approvals=session.getMapper(ApprovalMapper.class); var tools=session.getMapper(ToolExecutionMapper.class);
                 var now=Instant.now(); var clock=Clock.fixed(now,ZoneOffset.UTC); var actor=new AuthPrincipal(null,user,org,member,"sales@test.local","Sales","Team","OWNER",now.plusSeconds(900));
-                var account=new MailAccountRow(); account.setOrganizationId(org); account.setHost("imap.test.local"); account.setUsername("sales@test.local"); account.setEncryptedPassword("encrypted"); account.setPort(993); account.setSsl(true); account.setFolder("INBOX"); account.setEnabled(true);
+                var account=new MailAccountRow(); account.setOrganizationId(org); account.setMemberId(member); account.setHost("imap.test.local"); account.setUsername("sales@test.local"); account.setEncryptedPassword("encrypted"); account.setPort(993); account.setSsl(true); account.setFolder("INBOX"); account.setEnabled(true);
                 assertThat(mapper.insertAccount(account,now)).isEqualTo(1); assertThat(mapper.insertAccount(account,now)).isZero();
-                var token=UUID.randomUUID(); assertThat(mapper.claim(org,token,now)).isEqualTo(1); assertThat(mapper.claim(org,UUID.randomUUID(),now)).isZero();
-                assertThat(mapper.updateAccount(account,0,now)).isZero(); assertThat(mapper.finishSync(org,token,10,30,null,now)).isEqualTo(1);
-                assertThat(mapper.account(org).getLastUid()).isEqualTo(30); assertThat(mapper.updateAccount(account,0,now)).isEqualTo(1);
-                assertThat(mapper.dueAccounts(now.plusSeconds(90))).contains(org);
+                var token=UUID.randomUUID(); assertThat(mapper.claim(org,member,token,now)).isEqualTo(1); assertThat(mapper.claim(org,member,UUID.randomUUID(),now)).isZero();
+                assertThat(mapper.updateAccount(account,0,now)).isZero(); assertThat(mapper.finishSync(org,member,token,10,30,null,now)).isEqualTo(1);
+                assertThat(mapper.account(org,member).getLastUid()).isEqualTo(30); assertThat(mapper.updateAccount(account,0,now)).isEqualTo(1);
+                assertThat(mapper.dueAccounts(now.plusSeconds(90))).extracting(MailAccountRow::getMemberId).contains(member);
                 var sync=new MailSyncService(mapper,mock(MailAccountService.class),mock(ImapMailboxClient.class),mock(PlatformTransactionManager.class),clock);
                 var incoming=new InboundMail("<incoming@test.local>","buyer@test.local",List.of("sales@test.local"),"Quote","Please confirm delivery",List.of("requirements.pdf"),List.of(),now,false);
                 assertThat(sync.importMessage(org,incoming)).isEqualTo(1); assertThat(sync.importMessage(org,incoming)).isEqualTo(-1);

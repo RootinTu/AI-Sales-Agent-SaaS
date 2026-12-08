@@ -100,6 +100,37 @@
         LIMIT 1
     </select>
 
+    <select id="selectDirectoryCandidates" resultType="com.yourcompany.salesagent.admin.infrastructure.AdminDirectoryUserRow">
+        SELECT u.id AS user_id,
+               u.display_name,
+               u.email,
+               string_agg(DISTINCT o.name, '、' ORDER BY o.name) AS organization_names_csv
+        FROM app_user u
+        JOIN organization_member peer ON peer.user_id = u.id AND peer.status = 'ACTIVE'
+        JOIN organization o ON o.id = peer.organization_id AND o.status = 'ACTIVE'
+        WHERE peer.organization_id IN (
+            SELECT my_m.organization_id
+            FROM organization_member my_m
+            WHERE my_m.user_id = #{actorUserId}
+              AND my_m.status = 'ACTIVE'
+        )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM organization_member existing
+            WHERE existing.organization_id = #{organizationId}
+              AND existing.user_id = u.id
+          )
+        <if test="keyword != null and keyword != ''">
+            AND (
+                lower(u.display_name) LIKE lower(concat('%', #{keyword}, '%'))
+                OR lower(u.email) LIKE lower(concat('%', #{keyword}, '%'))
+            )
+        </if>
+        GROUP BY u.id, u.display_name, u.email
+        ORDER BY u.display_name ASC, u.email ASC
+        LIMIT 50
+    </select>
+
     <select id="selectTeam" resultType="com.yourcompany.salesagent.admin.infrastructure.AdminTeamRow">
         SELECT organization.id,
                organization.slug,

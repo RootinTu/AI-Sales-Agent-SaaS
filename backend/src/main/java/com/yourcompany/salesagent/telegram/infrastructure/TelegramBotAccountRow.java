@@ -5,6 +5,7 @@ import java.util.UUID;
 
 public class TelegramBotAccountRow {
 	private UUID organizationId;
+	private UUID memberId;
 	private String encryptedBotToken;
 	private String botId;
 	private String botUsername;
@@ -24,6 +25,8 @@ public class TelegramBotAccountRow {
 
 	public UUID getOrganizationId() { return organizationId; }
 	public void setOrganizationId(UUID organizationId) { this.organizationId = organizationId; }
+	public UUID getMemberId() { return memberId; }
+	public void setMemberId(UUID memberId) { this.memberId = memberId; }
 	public String getEncryptedBotToken() { return encryptedBotToken; }
 	public void setEncryptedBotToken(String encryptedBotToken) { this.encryptedBotToken = encryptedBotToken; }
 	public String getBotId() { return botId; }

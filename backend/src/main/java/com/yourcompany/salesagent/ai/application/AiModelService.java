@@ -33,6 +33,7 @@ import com.yourcompany.salesagent.ai.infrastructure.AiModelConfigurationMapper;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelDefaultsProperties;
 import com.yourcompany.salesagent.ai.infrastructure.AiOrchestrationClient;
 import com.yourcompany.salesagent.ai.infrastructure.HttpAgentModelCatalogSyncClient;
+import com.yourcompany.salesagent.ai.infrastructure.MemberAiModelConfigurationMapper;
 import com.yourcompany.salesagent.ai.infrastructure.ModelCallMapper;
 import com.yourcompany.salesagent.ai.infrastructure.ModelUsageSummaryRow;
 import com.yourcompany.salesagent.shared.security.SecretCipher;
@@ -99,8 +100,14 @@ public class AiModelService {
 			boolean independentChannel) {
 	}
 
+	private record ResolvedStoredConfig(
+			AiModelConfiguration configuration,
+			boolean personal) {
+	}
+
 	private final AiOrchestrationClient modelClient;
 	private final AiModelConfigurationMapper configurationMapper;
+	private final MemberAiModelConfigurationMapper memberConfigurationMapper;
 	private final ModelCallMapper modelCallMapper;
 	private final SecretCipher secretCipher;
 	private final AiModelDefaultsProperties properties;
@@ -114,11 +121,10 @@ public class AiModelService {
 			SecretCipher secretCipher,
 			AiModelDefaultsProperties properties,
 			Clock clock) {
-		this(modelClient, configurationMapper, modelCallMapper, secretCipher, properties, clock,
+		this(modelClient, configurationMapper, null, modelCallMapper, secretCipher, properties, clock,
 				new HttpAgentModelCatalogSyncClient(clock));
 	}
 
-	@Autowired
 	public AiModelService(
 			AiOrchestrationClient modelClient,
 			AiModelConfigurationMapper configurationMapper,
@@ -127,13 +133,38 @@ public class AiModelService {
 			AiModelDefaultsProperties properties,
 			Clock clock,
 			AgentModelCatalogSyncClient catalogSyncClient) {
+		this(modelClient, configurationMapper, null, modelCallMapper, secretCipher, properties, clock, catalogSyncClient);
+	}
+
+	@Autowired
+	public AiModelService(
+			AiOrchestrationClient modelClient,
+			AiModelConfigurationMapper configurationMapper,
+			MemberAiModelConfigurationMapper memberConfigurationMapper,
+			ModelCallMapper modelCallMapper,
+			SecretCipher secretCipher,
+			AiModelDefaultsProperties properties,
+			Clock clock,
+			AgentModelCatalogSyncClient catalogSyncClient) {
 		this.modelClient = modelClient;
 		this.configurationMapper = configurationMapper;
+		this.memberConfigurationMapper = memberConfigurationMapper;
 		this.modelCallMapper = modelCallMapper;
 		this.secretCipher = secretCipher;
 		this.properties = properties;
 		this.clock = clock;
 		this.catalogSyncClient = catalogSyncClient;
+	}
+
+	private ResolvedStoredConfig resolveStoredConfiguration(UUID organizationId, UUID memberId) {
+		if (memberId != null && memberConfigurationMapper != null) {
+			var personal = memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId);
+			if (personal != null) {
+				return new ResolvedStoredConfig(personal, true);
+			}
+		}
+		var team = configurationMapper.selectById(organizationId);
+		return team != null ? new ResolvedStoredConfig(team, false) : null;
 	}
 
 	@Transactional(readOnly = true)
@@ -143,8 +174,8 @@ public class AiModelService {
 
 	@Transactional(readOnly = true)
 	public AiModelStatusResponse status(UUID organizationId, UUID memberId) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
+		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		if (resolved == null) {
 			return new AiModelStatusResponse(
 					"QWEN",
 					properties.model(),
@@ -154,8 +185,11 @@ public class AiModelService {
 					false,
 					"MISSING_API_KEY",
 					usageSummary(organizationId, memberId, null),
-					defaultAgentStatus());
+					defaultAgentStatus(),
+					"UNCONFIGURED",
+					false);
 		}
+		var configuration = resolved.configuration();
 		var ready = canDecrypt(organizationId, configuration.getEncryptedApiKey());
 		return new AiModelStatusResponse(
 				configuration.getProvider(),
@@ -166,7 +200,9 @@ public class AiModelService {
 				ready,
 				ready ? "READY" : "ENCRYPTION_KEY_UNAVAILABLE",
 				usageSummary(organizationId, memberId, configuration),
-				agentStatus(organizationId, configuration));
+				agentStatus(organizationId, configuration),
+				resolved.personal() ? "PERSONAL" : "TEAM_FALLBACK",
+				resolved.personal());
 	}
 
 	/**
@@ -175,10 +211,11 @@ public class AiModelService {
 	 */
 	@Transactional
 	public AiModelStatusResponse calibrateAgentAfp(UUID organizationId, UUID memberId, AiAgentAfpCalibrationRequest request) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
+		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		if (resolved == null) {
 			throw new AiModelNotConfiguredException("请先在设置中配置并保存 AI 模型后再校准 AFP 用量。");
 		}
+		var configuration = resolved.configuration();
 		var now = clock.instant();
 		var fiveHour = normalizeAfp(request.fiveHourUsedAfp());
 		var weekly = normalizeAfp(request.weeklyUsedAfp());
@@ -192,7 +229,12 @@ public class AiModelService {
 			var resolved30d = monthly != null ? monthly.max(resolved7d) : resolved7d;
 			configuration.updateAgentAfpCalibration(resolved5h, resolved7d, resolved30d, now, now);
 		}
-		configurationMapper.updateById(configuration);
+		if (resolved.personal()) {
+			memberConfigurationMapper.update(configuration);
+		}
+		else {
+			configurationMapper.updateById(configuration);
+		}
 		return status(organizationId, memberId);
 	}
 
@@ -202,14 +244,22 @@ public class AiModelService {
 
 	@Transactional
 	public AiModelStatusResponse update(UUID organizationId, AiModelUpdateRequest request) {
+		return update(organizationId, null, request);
+	}
+
+	@Transactional
+	public AiModelStatusResponse update(UUID organizationId, UUID memberId, AiModelUpdateRequest request) {
 		validateBaseUrl(request.baseUrl(), "API 地址必须是有效的 HTTPS 地址");
-		var configuration = configurationMapper.selectById(organizationId);
+		boolean usePersonalStore = memberId != null && memberConfigurationMapper != null;
+		var configuration = usePersonalStore
+				? memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId)
+				: configurationMapper.selectById(organizationId);
 		var encryptedApiKey = configuration == null ? null : configuration.getEncryptedApiKey();
 		if (StringUtils.hasText(request.apiKey())) {
 			encryptedApiKey = secretCipher.encrypt(organizationId, request.apiKey().strip());
 		}
 		if (!StringUtils.hasText(encryptedApiKey)) {
-			throw new AiModelConfigurationException("首次保存时必须输入 API Key");
+			throw new AiModelConfigurationException("首次保存个人 AI 模型时必须输入 API Key");
 		}
 
 		var now = clock.instant();
@@ -225,6 +275,9 @@ public class AiModelService {
 					request.baseUrl().strip(),
 					encryptedApiKey,
 					now);
+			if (usePersonalStore) {
+				configuration.setMemberId(memberId);
+			}
 		}
 		else {
 			configuration.update(
@@ -284,24 +337,43 @@ public class AiModelService {
 			configuration.clearAgentConfiguration(now);
 		}
 
-		if (inserting) {
+		if (usePersonalStore) {
+			if (inserting) {
+				memberConfigurationMapper.insert(configuration);
+			}
+			else {
+				memberConfigurationMapper.update(configuration);
+			}
+		}
+		else if (inserting) {
 			configurationMapper.insert(configuration);
 		}
 		else {
 			configurationMapper.updateById(configuration);
 		}
-		return status(organizationId);
+		return status(organizationId, memberId);
 	}
 
 	@Transactional(readOnly = true)
 	public AiModelTestResponse testConnection(UUID organizationId) {
-		var configuration = requireRuntimeConfiguration(organizationId);
+		return testConnection(organizationId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public AiModelTestResponse testConnection(UUID organizationId, UUID memberId) {
+		var configuration = decryptStoredRuntimeConfiguration(organizationId, memberId);
 		return executeConnectionTest(configuration);
 	}
 
 	@Transactional(readOnly = true)
 	public AiModelTestResponse testAgentConnection(UUID organizationId) {
-		var stored = configurationMapper.selectById(organizationId);
+		return testAgentConnection(organizationId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public AiModelTestResponse testAgentConnection(UUID organizationId, UUID memberId) {
+		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		var stored = resolved == null ? null : resolved.configuration();
 		if (stored == null || !stored.hasCustomAgentConfiguration()) {
 			throw new AiModelNotConfiguredException("尚未配置自主 Agent 专用模型，请先开启并保存配置。");
 		}
@@ -315,7 +387,8 @@ public class AiModelService {
 	 */
 	@Transactional
 	public AiAgentModelSyncResponse syncAgentModels(UUID organizationId, UUID memberId) {
-		var configuration = configurationMapper.selectById(organizationId);
+		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		var configuration = resolved == null ? null : resolved.configuration();
 		if (configuration == null || !configuration.hasCustomAgentConfiguration()) {
 			throw new AiModelNotConfiguredException("尚未启用自主 Agent 专用通道，请先在「设置 → AI 模型」开启并保存配置。");
 		}
@@ -355,7 +428,12 @@ public class AiModelService {
 		var now = clock.instant();
 		var serialized = serializeAvailableModels(configuration.getAgentModelName(), fetchedModels);
 		configuration.updateAgentSyncedModels(serialized, now, now);
-		configurationMapper.updateById(configuration);
+		if (resolved.personal()) {
+			memberConfigurationMapper.update(configuration);
+		}
+		else {
+			configurationMapper.updateById(configuration);
+		}
 		var resolvedModels = resolveAvailableAgentModels(configuration);
 		return new AiAgentModelSyncResponse(
 				provider,
@@ -385,10 +463,15 @@ public class AiModelService {
 
 	@Transactional(readOnly = true)
 	public AiModelRuntimeConfiguration requireRuntimeConfiguration(UUID organizationId) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
+		return decryptStoredRuntimeConfiguration(organizationId, null);
+	}
+
+	private AiModelRuntimeConfiguration decryptStoredRuntimeConfiguration(UUID organizationId, UUID memberId) {
+		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		if (resolved == null) {
 			throw new AiModelNotConfiguredException("请先在设置中配置 AI 模型 API Key。");
 		}
+		var configuration = resolved.configuration();
 		try {
 			var apiKey = secretCipher.decrypt(organizationId, configuration.getEncryptedApiKey());
 			return new AiModelRuntimeConfiguration(
@@ -405,8 +488,8 @@ public class AiModelService {
 
 	/**
 	 * 获取自主 Agent 模式的运行时模型配置。
-	 * 若组织已配置独立的自主 Agent 专用模型（例如火山引擎方舟 Agent Plan），优先返回该专用配置；
-	 * 否则自动平滑回退到组织默认主模型。
+	 * 若成员或组织已配置独立的自主 Agent 专用模型（例如火山引擎方舟 Agent Plan），优先返回个人配置，未配置时平滑回退团队默认配置；
+	 * 否则回退主模型。
 	 */
 	@Transactional(readOnly = true)
 	public AiModelRuntimeConfiguration requireAgentRuntimeConfiguration(UUID organizationId) {
@@ -427,15 +510,15 @@ public class AiModelService {
 
 	/**
 	 * 解析自主 Agent 运行时模型配置（支持对话内一键切换模型）。
-	 * - 当请求命中独立 Agent 通道（如火山方舟 Agent Plan）模型列表时，直接走独立通道，不消耗也不受限于 MCP 免费对话额度；
-	 * - 当用户显式切回组织默认模型或未启用独立通道时，走默认通道并校验 MCP 普通对话模型配额。
+	 * 优先读取成员个人专属 AI 配置，未配置时自动回退团队默认配置。
 	 */
 	@Transactional(readOnly = true)
 	public ResolvedAgentModel resolveAgentRuntimeConfiguration(UUID organizationId, UUID memberId, String requestedModel) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
+		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		if (resolved == null) {
 			throw new AiModelNotConfiguredException("请先在设置中配置 AI 模型 API Key。");
 		}
+		var configuration = resolved.configuration();
 		var targetModel = StringUtils.hasText(requestedModel) ? requestedModel.strip() : null;
 		if (configuration.hasCustomAgentConfiguration()) {
 			var availableModels = resolveAvailableAgentModels(configuration);
@@ -451,7 +534,7 @@ public class AiModelService {
 			}
 			if (targetModel.equals(configuration.getModelName())) {
 				requireAvailableTokenQuota(organizationId, memberId);
-				return new ResolvedAgentModel(requireRuntimeConfiguration(organizationId), false);
+				return new ResolvedAgentModel(decryptStoredRuntimeConfiguration(organizationId, memberId), false);
 			}
 			throw new AiModelConfigurationException("不支持切换到未配置的 Agent 模型：" + targetModel);
 		}
@@ -459,7 +542,7 @@ public class AiModelService {
 			throw new AiModelConfigurationException("当前未启用自主 Agent 独立通道，不支持切换到模型：" + targetModel);
 		}
 		requireAvailableTokenQuota(organizationId, memberId);
-		return new ResolvedAgentModel(requireRuntimeConfiguration(organizationId), false);
+		return new ResolvedAgentModel(decryptStoredRuntimeConfiguration(organizationId, memberId), false);
 	}
 
 	@Transactional(readOnly = true)
@@ -538,7 +621,7 @@ public class AiModelService {
 	@Transactional(readOnly = true)
 	public AiModelRuntimeConfiguration requireRuntimeConfiguration(UUID organizationId, UUID memberId) {
 		requireAvailableTokenQuota(organizationId, memberId);
-		return requireRuntimeConfiguration(organizationId);
+		return decryptStoredRuntimeConfiguration(organizationId, memberId);
 	}
 
 	@Transactional(readOnly = true)

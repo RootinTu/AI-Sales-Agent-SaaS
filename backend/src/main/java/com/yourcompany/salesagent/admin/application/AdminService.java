@@ -1,6 +1,7 @@
 package com.yourcompany.salesagent.admin.application;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -13,6 +14,7 @@ import org.springframework.util.StringUtils;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yourcompany.salesagent.admin.api.AdminDirectoryCandidateResponse;
 import com.yourcompany.salesagent.admin.api.AdminMemberCreateRequest;
 import com.yourcompany.salesagent.admin.api.AdminMemberPasswordResetRequest;
 import com.yourcompany.salesagent.admin.api.AdminMemberResponse;
@@ -39,6 +41,7 @@ public class AdminService {
 			MemberStatus.ACTIVE, MemberStatus.SUSPENDED, MemberStatus.LEFT);
 	private static final Set<String> ALLOWED_PLAN_CODES = Set.of("STARTER", "PRO", "SVIP");
 	private static final Pattern TEAM_SLUG_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$");
+	private static final Pattern PASSWORD_COMPLEXITY = Pattern.compile("^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$");
 
 	private final AdminMapper adminMapper;
 	private final PasswordEncoder passwordEncoder;
@@ -64,6 +67,14 @@ public class AdminService {
 				.setRecords(rows.getRecords().stream().map(AdminMemberResponse::from).toList());
 	}
 
+	@Transactional(readOnly = true)
+	public List<AdminDirectoryCandidateResponse> findDirectoryCandidates(AuthPrincipal actor, String keyword) {
+		return adminMapper.selectDirectoryCandidates(actor.organizationId(), actor.userId(), trimToNull(keyword))
+				.stream()
+				.map(AdminDirectoryCandidateResponse::from)
+				.toList();
+	}
+
 	@Transactional
 	public AdminMemberResponse createMember(AuthPrincipal actor, AdminMemberCreateRequest request) {
 		validateAssignableRole(actor, request.role());
@@ -81,10 +92,17 @@ public class AdminService {
 		if (adminMapper.countEmail(email) > 0) {
 			throw new AdminValidationException("该邮箱已被其他账号使用");
 		}
+		var rawPassword = request.initialPassword();
+		if (!StringUtils.hasText(rawPassword)
+				|| rawPassword.length() < 10
+				|| rawPassword.length() > 72
+				|| !PASSWORD_COMPLEXITY.matcher(rawPassword).matches()) {
+			throw new AdminValidationException("创建新账号时，初始密码长度需为 10 到 72 位，且同时包含大小写字母和数字");
+		}
 
 		var userId = UUID.randomUUID();
 		adminMapper.insertUser(userId, email, request.displayName().strip(), "local-" + userId, now);
-		adminMapper.insertCredential(userId, passwordEncoder.encode(request.initialPassword()), now);
+		adminMapper.insertCredential(userId, passwordEncoder.encode(rawPassword), now);
 		adminMapper.insertMember(memberId, actor.organizationId(), userId, request.role(), now);
 		return AdminMemberResponse.from(requireMember(actor.organizationId(), memberId));
 	}

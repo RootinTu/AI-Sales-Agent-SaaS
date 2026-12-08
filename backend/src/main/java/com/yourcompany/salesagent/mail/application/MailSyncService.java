@@ -20,31 +20,35 @@ public class MailSyncService {
         this.mapper=mapper; this.accounts=accounts; this.client=client; this.transactions=new TransactionTemplate(manager); this.clock=clock;
     }
     public record SyncResult(int imported, int unmatched, boolean busy) {}
-    public SyncResult sync(UUID org) {
-        var token=UUID.randomUUID(); var account=accounts.require(org);
+    public SyncResult sync(UUID org, UUID member) {
+        var token=UUID.randomUUID(); var account=accounts.require(org, member);
         if (!account.isEnabled()) throw new MailWorkflowException("请先开启收信同步");
-        if (mapper.claim(org, token, clock.instant()) != 1) return new SyncResult(0,0,true);
-        account=accounts.require(org);
+        if (mapper.claim(org, member, token, clock.instant()) != 1) return new SyncResult(0,0,true);
+        account=accounts.require(org, member);
         long validity=account.getUidValidity(), uid=account.getLastUid();
         try {
             var batch=client.fetch(account, accounts.password(account), clock.instant());
             int count=0, unmatched=0;
             for(var message:batch.messages()) {
-                var result=transactions.execute(status -> importMessage(org, message));
+                var result=transactions.execute(status -> importMessage(org, member, message));
                 if(result!=null && result>=0) { count++; if(result==0) unmatched++; }
             }
             validity=batch.validity(); uid=batch.lastUid();
-            mapper.finishSync(org,token,validity,uid,null,clock.instant());
+            mapper.finishSync(org, member, token, validity, uid, null, clock.instant());
             return new SyncResult(count,unmatched,false);
         } catch(Exception error) {
-            LOG.warn("Mailbox synchronization failed for organization {} ({})", org, error.getClass().getSimpleName());
-            mapper.finishSync(org,token,validity,uid,"收信失败，请检查 IMAP 配置、网络和授权码后重试。",clock.instant());
+            LOG.warn("Mailbox synchronization failed for organization {} member {} ({})", org, member, error.getClass().getSimpleName());
+            mapper.finishSync(org, member, token, validity, uid, "收信失败，请检查 IMAP 配置、网络和授权码后重试。", clock.instant());
             throw new EmailConnectionException("收信失败，请检查 IMAP 配置、网络和授权码后重试",error);
         }
     }
     int importMessage(UUID org, InboundMail input) {
+        return importMessage(org, null, input);
+    }
+    int importMessage(UUID org, UUID ownerMemberId, InboundMail input) {
         if(input.fromAddress().isBlank() || input.recipients().isEmpty()) return -1;
         var now=clock.instant(); var row=new MailMessageRow(); row.setId(UUID.randomUUID()); row.setOrganizationId(org);
+        row.setOwnerMemberId(ownerMemberId);
         row.setDirection("INBOUND"); row.setStatus(input.automatic()?"IGNORED":"UNMATCHED"); row.setMessageId(input.messageId());
         row.setFromAddress(input.fromAddress()); row.setRecipients(input.recipients()); row.setSubject(input.subject()); row.setBodyText(input.body());
         row.setAttachmentNames(input.attachmentNames()); row.setReferencesHeader(String.join(" ",input.references())); row.setOccurredAt(input.occurredAt()); row.setCreatedAt(now); row.setThreadId(row.getId());
@@ -54,7 +58,7 @@ public class MailSyncService {
             if(parent!=null) { customer=mapper.customer(org,parent.getCustomerId()); if(customer!=null) { row.setParentId(parent.getId()); row.setThreadId(parent.getThreadId()); } }
             if(customer==null) { var matches=mapper.customersByEmail(org,input.fromAddress()); if(matches.size()==1) customer=matches.get(0); }
         }
-        if(customer!=null) { row.setCustomerId(customer.getId()); row.setOwnerMemberId(customer.getOwnerMemberId()); row.setStatus("RECEIVED"); }
+        if(customer!=null) { row.setCustomerId(customer.getId()); row.setOwnerMemberId(customer.getOwnerMemberId() != null ? customer.getOwnerMemberId() : ownerMemberId); row.setStatus("RECEIVED"); }
         if(mapper.insertMessage(row)!=1) return -1;
         if(customer!=null) { persistIncoming(row); return 1; }
         return input.automatic()?1:0;

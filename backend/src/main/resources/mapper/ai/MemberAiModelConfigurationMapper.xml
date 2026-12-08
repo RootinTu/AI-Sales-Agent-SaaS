@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.ai.infrastructure.MemberAiModelConfigurationMapper">
+
+    <select id="selectByOrgAndMember" resultType="com.yourcompany.salesagent.ai.domain.AiModelConfiguration">
+        SELECT member_id, organization_id, provider, model_name, embedding_model, base_url,
+               encrypted_api_key, agent_provider, agent_model_name, agent_base_url,
+               encrypted_agent_api_key, agent_available_models, encrypted_agent_access_key,
+               encrypted_agent_secret_key, agent_models_synced_at, agent_afp_baseline_5h,
+               agent_afp_baseline_7d, agent_afp_baseline_30d, agent_afp_calibrated_at,
+               encryption_version, created_at, updated_at, version
+        FROM member_ai_model_configuration
+        WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
+        LIMIT 1
+    </select>
+
+    <insert id="insert">
+        INSERT INTO member_ai_model_configuration (
+            member_id, organization_id, provider, model_name, embedding_model, base_url,
+            encrypted_api_key, agent_provider, agent_model_name, agent_base_url,
+            encrypted_agent_api_key, agent_available_models, encrypted_agent_access_key,
+            encrypted_agent_secret_key, agent_models_synced_at, agent_afp_baseline_5h,
+            agent_afp_baseline_7d, agent_afp_baseline_30d, agent_afp_calibrated_at,
+            encryption_version, created_at, updated_at, version
+        ) VALUES (
+            #{memberId}, #{organizationId}, #{provider}, #{modelName}, #{embeddingModel}, #{baseUrl},
+            #{encryptedApiKey}, #{agentProvider}, #{agentModelName}, #{agentBaseUrl},
+            #{encryptedAgentApiKey}, #{agentAvailableModels}, #{encryptedAgentAccessKey},
+            #{encryptedAgentSecretKey}, #{agentModelsSyncedAt}, #{agentAfpBaseline5h},
+            #{agentAfpBaseline7d}, #{agentAfpBaseline30d}, #{agentAfpCalibratedAt},
+            #{encryptionVersion}, #{createdAt}, #{updatedAt}, 0
+        )
+    </insert>
+
+    <update id="update">
+        UPDATE member_ai_model_configuration
+        SET provider = #{provider},
+            model_name = #{modelName},
+            embedding_model = #{embeddingModel},
+            base_url = #{baseUrl},
+            encrypted_api_key = #{encryptedApiKey},
+            agent_provider = #{agentProvider},
+            agent_model_name = #{agentModelName},
+            agent_base_url = #{agentBaseUrl},
+            encrypted_agent_api_key = #{encryptedAgentApiKey},
+            agent_available_models = #{agentAvailableModels},
+            encrypted_agent_access_key = #{encryptedAgentAccessKey},
+            encrypted_agent_secret_key = #{encryptedAgentSecretKey},
+            agent_models_synced_at = #{agentModelsSyncedAt},
+            agent_afp_baseline_5h = #{agentAfpBaseline5h},
+            agent_afp_baseline_7d = #{agentAfpBaseline7d},
+            agent_afp_baseline_30d = #{agentAfpBaseline30d},
+            agent_afp_calibrated_at = #{agentAfpCalibratedAt},
+            encryption_version = #{encryptionVersion},
+            updated_at = #{updatedAt},
+            version = version + 1
+        WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
+    </update>
+
+</mapper>

@@ -12,17 +12,30 @@
     </select>
 
     <select id="selectAccount" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow">
-        SELECT organization_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+        SELECT organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
                api_base_url, webhook_secret, webhook_url, welcome_message,
                enabled, polling_enabled, last_update_id, last_sync_at, last_error,
                version, created_at, updated_at
         FROM telegram_bot_account
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
+        LIMIT 1
+    </select>
+
+    <select id="selectAccountByWebhookKey" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow">
+        SELECT organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+               api_base_url, webhook_secret, webhook_url, welcome_message,
+               enabled, polling_enabled, last_update_id, last_sync_at, last_error,
+               version, created_at, updated_at
+        FROM telegram_bot_account
+        WHERE member_id = #{accountKey}
+           OR organization_id = #{accountKey}
+        ORDER BY CASE WHEN member_id = #{accountKey} THEN 0 ELSE 1 END, created_at ASC
         LIMIT 1
     </select>
 
     <select id="selectPollingAccounts" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow">
-        SELECT organization_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+        SELECT organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
                api_base_url, webhook_secret, webhook_url, welcome_message,
                enabled, polling_enabled, last_update_id, last_sync_at, last_error,
                version, created_at, updated_at
@@ -33,12 +46,12 @@
 
     <insert id="insertAccount">
         INSERT INTO telegram_bot_account (
-            organization_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+            organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
             api_base_url, webhook_secret, webhook_url, welcome_message,
             enabled, polling_enabled, last_update_id, last_sync_at, last_error,
             version, created_at, updated_at
         ) VALUES (
-            #{organizationId}, #{encryptedBotToken}, #{botId}, #{botUsername}, #{botDisplayName},
+            #{organizationId}, #{memberId}, #{encryptedBotToken}, #{botId}, #{botUsername}, #{botDisplayName},
             #{apiBaseUrl}, #{webhookSecret}, #{webhookUrl}, #{welcomeMessage},
             #{enabled}, #{pollingEnabled}, 0, #{lastSyncAt}, #{lastError},
             0, #{createdAt}, #{updatedAt}
@@ -57,6 +70,7 @@
             version = version + 1,
             updated_at = #{updatedAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
           AND version = #{version}
     </update>
 
@@ -68,6 +82,7 @@
             last_error = #{lastError},
             updated_at = #{updatedAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
     </update>
 
     <update id="updateWebhookState">
@@ -77,6 +92,7 @@
             last_error = #{lastError},
             updated_at = #{updatedAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
     </update>
 
     <update id="updateSyncCursor">
@@ -86,6 +102,7 @@
             last_error = #{lastError},
             updated_at = #{lastSyncAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
     </update>
 
     <select id="selectCustomer" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramCustomerMatchRow">
@@ -109,6 +126,7 @@
         LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
         LEFT JOIN app_user u ON u.id = m.user_id
         WHERE conv.organization_id = #{organizationId}
+          AND conv.owner_member_id = #{ownerMemberId}
           AND conv.chat_id = #{chatId}
         LIMIT 1
     </select>
@@ -142,7 +160,7 @@
         LEFT JOIN app_user u ON u.id = m.user_id
         WHERE conv.organization_id = #{organizationId}
         <if test="!teamScope">
-            AND (conv.owner_member_id IS NULL OR conv.owner_member_id = #{memberId})
+            AND conv.owner_member_id = #{memberId}
         </if>
         <if test="filter == 'PENDING'">
             AND conv.status IN ('OPEN', 'UNMATCHED')

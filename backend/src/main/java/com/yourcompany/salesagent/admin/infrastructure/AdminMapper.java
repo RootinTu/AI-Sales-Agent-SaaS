@@ -1,6 +1,7 @@
 package com.yourcompany.salesagent.admin.infrastructure;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.apache.ibatis.annotations.Param;
@@ -20,6 +21,11 @@ public interface AdminMapper {
 			@Param("status") MemberStatus status);
 
 	AdminMemberRow selectMember(@Param("organizationId") UUID organizationId, @Param("memberId") UUID memberId);
+
+	List<AdminDirectoryUserRow> selectDirectoryCandidates(
+			@Param("organizationId") UUID organizationId,
+			@Param("actorUserId") UUID actorUserId,
+			@Param("keyword") String keyword);
 
 	AdminTeamRow selectTeam(@Param("organizationId") UUID organizationId);
 

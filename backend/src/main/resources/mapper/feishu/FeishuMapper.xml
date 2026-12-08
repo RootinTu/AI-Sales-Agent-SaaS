@@ -12,21 +12,33 @@
     </select>
 
     <select id="selectAccount" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow">
-        SELECT organization_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+        SELECT organization_id, member_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
                api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
                version, created_at, updated_at
         FROM feishu_bot_account
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
+        LIMIT 1
+    </select>
+
+    <select id="selectAccountByWebhookKey" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow">
+        SELECT organization_id, member_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+               api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
+               version, created_at, updated_at
+        FROM feishu_bot_account
+        WHERE member_id = #{accountKey}
+           OR organization_id = #{accountKey}
+        ORDER BY CASE WHEN member_id = #{accountKey} THEN 0 ELSE 1 END, created_at ASC
         LIMIT 1
     </select>
 
     <insert id="insertAccount">
         INSERT INTO feishu_bot_account (
-            organization_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+            organization_id, member_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
             api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
             version, created_at, updated_at
         ) VALUES (
-            #{organizationId}, #{appId}, #{encryptedAppSecret}, #{verificationToken}, #{encryptedEncryptKey},
+            #{organizationId}, #{memberId}, #{appId}, #{encryptedAppSecret}, #{verificationToken}, #{encryptedEncryptKey},
             #{apiBaseUrl}, #{botOpenId}, #{botName}, #{enabled}, #{lastEventAt}, #{lastError},
             0, #{createdAt}, #{updatedAt}
         )
@@ -44,6 +56,7 @@
             version = version + 1,
             updated_at = #{updatedAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
           AND version = #{version}
     </update>
 
@@ -54,6 +67,7 @@
             last_error = #{lastError},
             updated_at = #{updatedAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
     </update>
 
     <update id="updateLastEvent">
@@ -62,6 +76,7 @@
             last_error = #{lastError},
             updated_at = #{lastEventAt}
         WHERE organization_id = #{organizationId}
+          AND member_id = #{memberId}
     </update>
 
     <select id="selectCustomer" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuCustomerMatchRow">
@@ -84,6 +99,7 @@
         LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
         LEFT JOIN app_user u ON u.id = m.user_id
         WHERE conv.organization_id = #{organizationId}
+          AND conv.owner_member_id = #{ownerMemberId}
           AND conv.chat_id = #{chatId}
         LIMIT 1
     </select>
@@ -115,7 +131,7 @@
         LEFT JOIN app_user u ON u.id = m.user_id
         WHERE conv.organization_id = #{organizationId}
         <if test="!teamScope">
-            AND (conv.owner_member_id IS NULL OR conv.owner_member_id = #{memberId})
+            AND conv.owner_member_id = #{memberId}
         </if>
         <if test="filter == 'PENDING'">
             AND conv.status IN ('OPEN', 'UNMATCHED')

@@ -6,10 +6,10 @@ import { SelectField } from '../forms/SelectField'
 
 export function MailAccountSettings() {
   const session = useAuth()
-  const writable = ['OWNER', 'ADMIN'].includes(session.role)
+  const writable = ['OWNER', 'ADMIN', 'MANAGER', 'SALES'].includes(session.role)
   const query = useQuery({ queryKey: ['mail-account'], queryFn: getMailAccount })
   return <section className="surface settings-section" id="mailbox-settings">
-    <div className="panel-header"><div><h2>邮件回复接收</h2><p>团队收信邮箱 · IMAP</p></div><span className="status-badge status-muted">{session.role === 'GUEST' ? '演示配置' : query.data?.enabled ? '同步已开启' : '同步未开启'}</span></div>
+    <div className="panel-header"><div><h2>邮件回复接收</h2><p>个人专属收信邮箱 · IMAP（仅对你本人有效，不影响团队其他成员）</p></div><span className="status-badge status-muted">{session.role === 'GUEST' ? '演示配置' : query.data?.enabled ? '同步已开启' : '同步未开启'}</span></div>
     {query.isPending ? <p className="audit-state">正在读取收信配置…</p> : query.isError ? <p className="audit-state is-error" role="alert">{query.error.message}</p> : <AccountForm key={query.data.version} account={query.data} writable={writable} />}
   </section>
 }

@@ -13,7 +13,11 @@ public interface TelegramMapper {
 
 	String selectOrganizationPlanCode(@Param("organizationId") UUID organizationId);
 
-	TelegramBotAccountRow selectAccount(@Param("organizationId") UUID organizationId);
+	TelegramBotAccountRow selectAccount(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId);
+
+	TelegramBotAccountRow selectAccountByWebhookKey(@Param("accountKey") UUID accountKey);
 
 	List<TelegramBotAccountRow> selectPollingAccounts();
 
@@ -23,6 +27,7 @@ public interface TelegramMapper {
 
 	int updateAccountProfile(
 			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
 			@Param("botId") String botId,
 			@Param("botUsername") String botUsername,
 			@Param("botDisplayName") String botDisplayName,
@@ -31,6 +36,7 @@ public interface TelegramMapper {
 
 	int updateWebhookState(
 			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
 			@Param("webhookUrl") String webhookUrl,
 			@Param("pollingEnabled") boolean pollingEnabled,
 			@Param("lastError") String lastError,
@@ -38,6 +44,7 @@ public interface TelegramMapper {
 
 	int updateSyncCursor(
 			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
 			@Param("lastUpdateId") long lastUpdateId,
 			@Param("lastSyncAt") Instant lastSyncAt,
 			@Param("lastError") String lastError);
@@ -48,6 +55,7 @@ public interface TelegramMapper {
 
 	TelegramConversationRow selectConversationByChatId(
 			@Param("organizationId") UUID organizationId,
+			@Param("ownerMemberId") UUID ownerMemberId,
 			@Param("chatId") String chatId);
 
 	TelegramConversationRow selectConversation(

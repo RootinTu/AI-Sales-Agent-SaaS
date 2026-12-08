@@ -47,6 +47,7 @@ class FeishuEventServiceTests {
 	private ObjectMapper objectMapper;
 	private FeishuEventService service;
 	private UUID orgId;
+	private UUID memberId;
 
 	@BeforeEach
 	void setUp() {
@@ -59,19 +60,20 @@ class FeishuEventServiceTests {
 		var clock = Clock.fixed(Instant.parse("2026-12-07T02:00:00Z"), ZoneOffset.UTC);
 		service = new FeishuEventService(mapper, botClient, secretCipher, objectMapper, txManager, clock);
 		orgId = UUID.randomUUID();
+		memberId = UUID.randomUUID();
 	}
 
 	@Test
 	void urlVerificationReturnsChallengeAndRejectsInvalidToken() {
 		var account = enabledAccount();
-		when(mapper.selectAccount(orgId)).thenReturn(account);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
 
 		var validBody = "{\"type\":\"url_verification\",\"token\":\"verify-tok\",\"challenge\":\"ch-12345\"}";
-		var result = service.handleCallback(orgId, null, null, null, validBody);
+		var result = service.handleCallback(memberId, null, null, null, validBody);
 		assertThat(result).containsEntry("challenge", "ch-12345");
 
 		var invalidBody = "{\"type\":\"url_verification\",\"token\":\"wrong-tok\",\"challenge\":\"ch-12345\"}";
-		assertThatThrownBy(() -> service.handleCallback(orgId, null, null, null, invalidBody))
+		assertThatThrownBy(() -> service.handleCallback(memberId, null, null, null, invalidBody))
 				.isInstanceOf(AccessDeniedException.class);
 	}
 
@@ -79,7 +81,7 @@ class FeishuEventServiceTests {
 	void encryptedCallbackDecryptsAndVerifiesSignature() throws Exception {
 		var account = enabledAccount();
 		account.setEncryptedEncryptKey("v1.enc-key");
-		when(mapper.selectAccount(orgId)).thenReturn(account);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
 		when(secretCipher.decrypt(orgId, "v1.enc-key")).thenReturn("my-feishu-encrypt-key");
 
 		var plainJson = "{\"type\":\"url_verification\",\"token\":\"verify-tok\",\"challenge\":\"enc-ch-999\"}";
@@ -90,18 +92,18 @@ class FeishuEventServiceTests {
 		var sig = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
 				.digest((timestamp + nonce + "my-feishu-encrypt-key" + rawBody).getBytes(StandardCharsets.UTF_8)));
 
-		var result = service.handleCallback(orgId, timestamp, nonce, sig, rawBody);
+		var result = service.handleCallback(memberId, timestamp, nonce, sig, rawBody);
 		assertThat(result).containsEntry("challenge", "enc-ch-999");
 
-		assertThatThrownBy(() -> service.handleCallback(orgId, timestamp, nonce, "bad-sig", rawBody))
+		assertThatThrownBy(() -> service.handleCallback(memberId, timestamp, nonce, "bad-sig", rawBody))
 				.isInstanceOf(AccessDeniedException.class);
 	}
 
 	@Test
 	void groupMessageStripsBotMentionCapturesGroupNameAndReplyTarget() {
 		var account = enabledAccount();
-		when(mapper.selectAccount(orgId)).thenReturn(account);
-		when(mapper.selectConversationByChatId(orgId, "oc_group_888")).thenReturn(null);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "oc_group_888")).thenReturn(null);
 		when(mapper.insertMessageIfAbsent(any(FeishuMessageRow.class))).thenReturn(1);
 		when(secretCipher.decrypt(orgId, "v1.app-secret")).thenReturn("plain-secret");
 		when(botClient.getChatMemberNameBestEffort(
@@ -139,11 +141,12 @@ class FeishuEventServiceTests {
 				}
 				""";
 
-		var resp = service.handleCallback(orgId, null, null, null, rawBody);
+		var resp = service.handleCallback(memberId, null, null, null, rawBody);
 		assertThat(resp).containsEntry("code", 0);
 
 		var convCaptor = ArgumentCaptor.forClass(FeishuConversationRow.class);
 		verify(mapper).insertConversation(convCaptor.capture());
+		assertThat(convCaptor.getValue().getOwnerMemberId()).isEqualTo(memberId);
 		assertThat(convCaptor.getValue().getChatType()).isEqualTo("GROUP");
 		assertThat(convCaptor.getValue().getDisplayName()).isEqualTo("星辰新能源采购群");
 		assertThat(convCaptor.getValue().getLastMessagePreview()).isEqualTo("赵明远: 请问20套含税报价多少？");
@@ -153,7 +156,7 @@ class FeishuEventServiceTests {
 		assertThat(msgCaptor.getValue().getBodyText()).isEqualTo("请问20套含税报价多少？");
 		assertThat(msgCaptor.getValue().getSenderDisplayName()).isEqualTo("赵明远");
 		assertThat(msgCaptor.getValue().getReplyToFeishuMessageId()).isEqualTo("om_msg_101");
-		verify(mapper).updateLastEvent(eq(orgId), any(Instant.class), eq(null));
+		verify(mapper).updateLastEvent(eq(orgId), eq(memberId), any(Instant.class), eq(null));
 	}
 
 	@Test
@@ -162,10 +165,11 @@ class FeishuEventServiceTests {
 		var existing = new FeishuConversationRow();
 		existing.setId(UUID.randomUUID());
 		existing.setOrganizationId(orgId);
+		existing.setOwnerMemberId(memberId);
 		existing.setChatId("oc_p2p_1");
 		existing.setDisplayName("林婉清");
-		when(mapper.selectAccount(orgId)).thenReturn(account);
-		when(mapper.selectConversationByChatId(orgId, "oc_p2p_1")).thenReturn(existing);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "oc_p2p_1")).thenReturn(existing);
 		when(mapper.insertMessageIfAbsent(any(FeishuMessageRow.class))).thenReturn(0);
 		when(secretCipher.decrypt(orgId, "v1.app-secret")).thenReturn("plain-secret");
 
@@ -186,7 +190,7 @@ class FeishuEventServiceTests {
 				}
 				""";
 
-		service.handleCallback(orgId, null, null, null, rawBody);
+		service.handleCallback(memberId, null, null, null, rawBody);
 		verify(mapper, never()).updateConversationInbound(any(), any(), any(), any(), any(), any(), any(), any());
 	}
 
@@ -197,11 +201,12 @@ class FeishuEventServiceTests {
 		var existing = new FeishuConversationRow();
 		existing.setId(UUID.randomUUID());
 		existing.setOrganizationId(orgId);
+		existing.setOwnerMemberId(memberId);
 		existing.setChatId("oc_p2p_2");
 		existing.setDisplayName("林婉清");
 		existing.setCustomerId(customerId);
-		when(mapper.selectAccount(orgId)).thenReturn(account);
-		when(mapper.selectConversationByChatId(orgId, "oc_p2p_2")).thenReturn(existing);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "oc_p2p_2")).thenReturn(existing);
 		when(mapper.insertMessageIfAbsent(any(FeishuMessageRow.class))).thenReturn(1);
 		when(secretCipher.decrypt(orgId, "v1.app-secret")).thenReturn("plain-secret");
 		when(botClient.getUserNameBestEffort(anyString(), anyString(), anyString(), eq("ou_lin"))).thenReturn("林婉清");
@@ -225,7 +230,7 @@ class FeishuEventServiceTests {
 				}
 				""";
 
-		service.handleCallback(orgId, null, null, null, rawBody);
+		service.handleCallback(memberId, null, null, null, rawBody);
 		verify(mapper).insertInteraction(any(), eq(orgId), eq(customerId), eq("INBOUND"), anyString(),
 				eq("请发一下最新报价单"), anyString(), eq("fs:oc_p2p_2:om_200"), any(), any());
 		verify(mapper).touchCustomerLastInteraction(eq(orgId), eq(customerId), any(), any());
@@ -234,6 +239,7 @@ class FeishuEventServiceTests {
 	private FeishuBotAccountRow enabledAccount() {
 		var account = new FeishuBotAccountRow();
 		account.setOrganizationId(orgId);
+		account.setMemberId(memberId);
 		account.setAppId("cli_app_1");
 		account.setEncryptedAppSecret("v1.app-secret");
 		account.setVerificationToken("verify-tok");

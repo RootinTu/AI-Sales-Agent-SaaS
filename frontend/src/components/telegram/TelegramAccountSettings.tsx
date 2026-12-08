@@ -303,7 +303,7 @@ function TelegramAccountForm({ account, disabled }: { account: TelegramAccount; 
 export function TelegramAccountSettings() {
   const isGuest = useIsGuest()
   const session = useAuth()
-  const canEdit = !isGuest && ['OWNER', 'ADMIN'].includes(session.role)
+  const canEdit = !isGuest && ['OWNER', 'ADMIN', 'MANAGER', 'SALES'].includes(session.role)
   const accountQuery = useQuery({
     queryKey: ['telegram-account'],
     queryFn: getTelegramAccount,
@@ -336,7 +336,7 @@ export function TelegramAccountSettings() {
             <TelegramLogo size={20} weight="duotone" color="#0284c7" />
             Telegram Bot 外贸客服
           </h2>
-          <p>永久免费（$0/月）、30 秒零审核接入；支持海外买家直接发消息询盘、AI 多语种起草与人工确认直发。</p>
+          <p>个人专属配置（仅对你本人有效）：永久免费（$0/月）、30 秒零审核接入，支持海外买家询盘、AI 多语种起草与直发。</p>
         </div>
         <span className={`status-badge ${badgeClass}`}>
           {account?.enabled && !isGuest && !account.lastError ? <CheckCircle size={11} /> : null}
@@ -346,7 +346,7 @@ export function TelegramAccountSettings() {
       </div>
 
       {!canEdit && !isGuest ? (
-        <div className="settings-form" role="status">仅组织负责人或管理员可修改 Telegram Bot 配置，你可在左侧「Telegram」工作台直接接待客户。</div>
+        <div className="settings-form" role="status">只读角色暂不可修改个人 Telegram Bot 配置，请联系管理员调整成员角色。</div>
       ) : null}
 
       {accountQuery.isPending ? (

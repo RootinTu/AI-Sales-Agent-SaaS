@@ -1,6 +1,7 @@
 package com.yourcompany.salesagent.admin.api;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -49,6 +50,13 @@ public class AdminController {
 			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 		return PageResponse.from(adminService.findMembers(
 				principal(authentication), keyword, role, status, page, size));
+	}
+
+	@GetMapping("/members/directory")
+	public List<AdminDirectoryCandidateResponse> findDirectoryCandidates(
+			Authentication authentication,
+			@RequestParam(defaultValue = "") String keyword) {
+		return adminService.findDirectoryCandidates(principal(authentication), keyword);
 	}
 
 	@PostMapping("/members")

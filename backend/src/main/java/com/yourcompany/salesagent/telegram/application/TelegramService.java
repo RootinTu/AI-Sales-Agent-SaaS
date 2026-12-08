@@ -134,25 +134,28 @@ public class TelegramService {
 
 	public TelegramAccountResponse getAccount(AuthPrincipal actor) {
 		var orgId = BusinessAccess.organizationId(actor);
-		var row = mapper.selectAccount(orgId);
-		return toAccountResponse(orgId, row);
+		var memberId = actor.memberId();
+		var row = mapper.selectAccount(orgId, memberId);
+		return toAccountResponse(orgId, memberId, row);
 	}
 
 	public TelegramAccountResponse saveAccount(AuthPrincipal actor, TelegramAccountRequest request) {
-		requireAdmin(actor);
+		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
+		var memberId = actor.memberId();
 		var apiBaseUrl = validateApiBaseUrl(request.apiBaseUrl());
 		var welcomeMessage = trimToNull(request.welcomeMessage());
 		var now = clock.instant();
 
 		var saved = transactionTemplate.execute(status -> {
-			var existing = mapper.selectAccount(orgId);
+			var existing = mapper.selectAccount(orgId, memberId);
 			if (existing == null) {
 				if (!StringUtils.hasText(request.botToken())) {
 					throw new TelegramWorkflowException("首次配置请填写 @BotFather 下发的 Bot Token");
 				}
 				var row = new TelegramBotAccountRow();
 				row.setOrganizationId(orgId);
+				row.setMemberId(memberId);
 				row.setEncryptedBotToken(secretCipher.encrypt(orgId, request.botToken().strip()));
 				row.setApiBaseUrl(apiBaseUrl);
 				row.setWebhookSecret(generateWebhookSecret());
@@ -167,7 +170,7 @@ public class TelegramService {
 			}
 			else {
 				if (request.version() != null && request.version() != existing.getVersion()) {
-					throw new OptimisticLockingFailureException("Telegram 配置已被其他成员修改，请刷新后重试");
+					throw new OptimisticLockingFailureException("Telegram 配置已被修改，请刷新后重试");
 				}
 				if (StringUtils.hasText(request.botToken())) {
 					existing.setEncryptedBotToken(secretCipher.encrypt(orgId, request.botToken().strip()));
@@ -182,24 +185,25 @@ public class TelegramService {
 				existing.setLastError(null);
 				existing.setUpdatedAt(now);
 				if (mapper.updateAccount(existing) == 0) {
-					throw new OptimisticLockingFailureException("Telegram 配置已被其他成员修改，请刷新后重试");
+					throw new OptimisticLockingFailureException("Telegram 配置已被修改，请刷新后重试");
 				}
 			}
-			return mapper.selectAccount(orgId);
+			return mapper.selectAccount(orgId, memberId);
 		});
-		return toAccountResponse(orgId, saved);
+		return toAccountResponse(orgId, memberId, saved);
 	}
 
 	public TelegramAccountTestResponse testAccount(AuthPrincipal actor) {
-		requireAdmin(actor);
+		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
-		var account = requireConfiguredAccount(orgId);
+		var memberId = actor.memberId();
+		var account = requireConfiguredAccount(orgId, memberId);
 		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
 		var now = clock.instant();
 		try {
 			var profile = botClient.getMe(account.getApiBaseUrl(), token);
 			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
-					orgId, profile.botId(), profile.username(), profile.displayName(), null, now));
+					orgId, memberId, profile.botId(), profile.username(), profile.displayName(), null, now));
 			var botLink = buildBotLink(profile.username());
 			return new TelegramAccountTestResponse(
 					true,
@@ -212,44 +216,46 @@ public class TelegramService {
 		catch (TelegramWorkflowException exception) {
 			var errorMsg = truncate(exception.getMessage(), 480);
 			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
-					orgId, null, null, null, errorMsg, now));
+					orgId, memberId, null, null, null, errorMsg, now));
 			throw exception;
 		}
 	}
 
 	public TelegramAccountResponse bindWebhook(AuthPrincipal actor, String rawWebhookUrl) {
-		requireAdmin(actor);
+		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
+		var memberId = actor.memberId();
 		var webhookUrl = validateWebhookUrl(rawWebhookUrl);
-		var account = requireConfiguredAccount(orgId);
+		var account = requireConfiguredAccount(orgId, memberId);
 		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
 		var secret = StringUtils.hasText(account.getWebhookSecret()) ? account.getWebhookSecret() : generateWebhookSecret();
 		botClient.setWebhook(account.getApiBaseUrl(), token, webhookUrl, secret);
 		var now = clock.instant();
 		var updated = transactionTemplate.execute(status -> {
-			mapper.updateWebhookState(orgId, webhookUrl, false, null, now);
-			return mapper.selectAccount(orgId);
+			mapper.updateWebhookState(orgId, memberId, webhookUrl, false, null, now);
+			return mapper.selectAccount(orgId, memberId);
 		});
-		return toAccountResponse(orgId, updated);
+		return toAccountResponse(orgId, memberId, updated);
 	}
 
 	public TelegramAccountResponse unbindWebhook(AuthPrincipal actor) {
-		requireAdmin(actor);
+		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
-		var account = requireConfiguredAccount(orgId);
+		var memberId = actor.memberId();
+		var account = requireConfiguredAccount(orgId, memberId);
 		var token = secretCipher.decrypt(orgId, account.getEncryptedBotToken());
 		botClient.deleteWebhook(account.getApiBaseUrl(), token);
 		var now = clock.instant();
 		var updated = transactionTemplate.execute(status -> {
-			mapper.updateWebhookState(orgId, null, true, null, now);
-			return mapper.selectAccount(orgId);
+			mapper.updateWebhookState(orgId, memberId, null, true, null, now);
+			return mapper.selectAccount(orgId, memberId);
 		});
-		return toAccountResponse(orgId, updated);
+		return toAccountResponse(orgId, memberId, updated);
 	}
 
 	public TelegramSyncResponse syncUpdates(AuthPrincipal actor) {
 		BusinessAccess.requireWriter(actor);
-		var result = updateService.syncNow(actor.organizationId());
+		var result = updateService.syncNow(actor.organizationId(), actor.memberId());
 		var message = result.imported() > 0
 				? "已同步 " + result.imported() + " 条新的 Telegram 客户消息"
 				: "当前暂无新的 Telegram 客户消息";
@@ -264,7 +270,7 @@ public class TelegramService {
 				Page.of(page + 1L, size),
 				orgId,
 				actor.memberId(),
-				hasTeamScope(actor),
+				false,
 				normalizedFilter,
 				trimToNull(query));
 		return rows.convert(TelegramConversationResponse::from);
@@ -498,7 +504,7 @@ public class TelegramService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
-		var account = requireConfiguredAccount(orgId);
+		var account = requireConfiguredAccount(orgId, actor.memberId());
 		if (!account.isEnabled()) {
 			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先在设置中启用");
 		}
@@ -610,10 +616,10 @@ public class TelegramService {
 		}
 	}
 
-	private TelegramBotAccountRow requireConfiguredAccount(UUID organizationId) {
-		var account = mapper.selectAccount(organizationId);
+	private TelegramBotAccountRow requireConfiguredAccount(UUID organizationId, UUID memberId) {
+		var account = mapper.selectAccount(organizationId, memberId);
 		if (account == null || !StringUtils.hasText(account.getEncryptedBotToken())) {
-			throw new TelegramWorkflowException("请先在系统设置中保存 Telegram Bot Token");
+			throw new TelegramWorkflowException("请先在个人设置中保存你的 Telegram Bot Token");
 		}
 		return account;
 	}
@@ -623,16 +629,15 @@ public class TelegramService {
 		if (conversation == null) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的 Telegram 会话");
 		}
-		if (!hasTeamScope(actor)
-				&& conversation.getOwnerMemberId() != null
+		if (conversation.getOwnerMemberId() != null
 				&& !conversation.getOwnerMemberId().equals(actor.memberId())) {
-			throw new AccessDeniedException("你无权查看该 Telegram 客户会话");
+			throw new AccessDeniedException("你无权查看其他成员的 Telegram 客户会话");
 		}
 		return conversation;
 	}
 
-	private TelegramAccountResponse toAccountResponse(UUID organizationId, TelegramBotAccountRow row) {
-		var recommendedWebhookPath = "/api/public/telegram/webhook/" + organizationId;
+	private TelegramAccountResponse toAccountResponse(UUID organizationId, UUID memberId, TelegramBotAccountRow row) {
+		var recommendedWebhookPath = "/api/public/telegram/webhook/" + memberId;
 		if (row == null) {
 			return new TelegramAccountResponse(
 					false,

@@ -5,6 +5,7 @@ import java.util.UUID;
 
 public class FeishuBotAccountRow {
 	private UUID organizationId;
+	private UUID memberId;
 	private String appId;
 	private String encryptedAppSecret;
 	private String verificationToken;
@@ -21,6 +22,8 @@ public class FeishuBotAccountRow {
 
 	public UUID getOrganizationId() { return organizationId; }
 	public void setOrganizationId(UUID organizationId) { this.organizationId = organizationId; }
+	public UUID getMemberId() { return memberId; }
+	public void setMemberId(UUID memberId) { this.memberId = memberId; }
 	public String getAppId() { return appId; }
 	public void setAppId(String appId) { this.appId = appId; }
 	public String getEncryptedAppSecret() { return encryptedAppSecret; }

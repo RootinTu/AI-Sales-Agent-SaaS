@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createMember,
   createTeam,
+  getDirectoryCandidates,
   getMembers,
   getTeam,
   getTeamTokenBudget,
@@ -26,6 +28,7 @@ vi.mock('../auth/use-auth', () => ({
 
 vi.mock('../api/admin-api', () => ({
   getMembers: vi.fn(),
+  getDirectoryCandidates: vi.fn(),
   createMember: vi.fn(),
   updateMember: vi.fn(),
   updateMemberTokenQuota: vi.fn(),
@@ -224,6 +227,39 @@ describe('Admin Console Enhancements', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+  })
+
+  it('支持在添加成员时从跨团队通讯录直接拉入已有同事（无需密码）', async () => {
+    vi.mocked(getDirectoryCandidates).mockResolvedValue([
+      { userId: 'u-peer', displayName: '陈拓客', email: 'chen@example.com', organizationNames: ['华东销售部'] },
+    ])
+    vi.mocked(createMember).mockResolvedValue({
+      id: 'member-new',
+      userId: 'u-peer',
+      email: 'chen@example.com',
+      displayName: '陈拓客',
+      role: 'SALES',
+      status: 'ACTIVE',
+      joinedAt: '2026-12-08T03:00:00Z',
+      lastLoginAt: null,
+      createdAt: '2026-12-08T03:00:00Z',
+      allocatedTokens: null,
+      usedTokens: 0,
+      remainingTokens: null,
+    })
+    const user = userEvent.setup()
+    wrap(<AdminMembersPage />)
+
+    await user.click(await screen.findByRole('button', { name: /添加成员/ }))
+    expect(await screen.findByText('来自：华东销售部')).toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: /陈拓客/ }))
+    await user.click(screen.getByRole('button', { name: '加入当前团队' }))
+
+    await waitFor(() => expect(createMember).toHaveBeenCalledWith({
+      displayName: '陈拓客',
+      email: 'chen@example.com',
+      role: 'SALES',
+    }))
   })
 
   it('成员管理支持查看并调整 Token 额度、重置密码和强制下线', async () => {

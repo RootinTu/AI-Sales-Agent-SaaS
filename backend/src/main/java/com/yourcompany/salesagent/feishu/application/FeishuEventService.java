@@ -57,14 +57,14 @@ public class FeishuEventService {
 	}
 
 	public Map<String, Object> handleCallback(
-			UUID organizationId,
+			UUID accountKey,
 			String timestamp,
 			String nonce,
 			String signature,
 			String rawBody) {
-		var account = mapper.selectAccount(organizationId);
+		var account = mapper.selectAccountByWebhookKey(accountKey);
 		if (account == null) {
-			throw new AccessDeniedException("未找到该组织的飞书机器人配置");
+			throw new AccessDeniedException("未找到对应的飞书机器人配置");
 		}
 		var payload = parseAndDecrypt(account, timestamp, nonce, signature, rawBody);
 
@@ -92,7 +92,7 @@ public class FeishuEventService {
 			ingestReceiveMessageEvent(account, payload.path("event"));
 			var now = clock.instant();
 			transactionTemplate.executeWithoutResult(status ->
-					mapper.updateLastEvent(organizationId, now, null));
+					mapper.updateLastEvent(account.getOrganizationId(), account.getMemberId(), now, null));
 		}
 		return Map.of("code", 0);
 	}
@@ -161,7 +161,8 @@ public class FeishuEventService {
 
 		// 事务外尽力补全群名与发言人姓名（超时 3 秒，缺通讯录权限时静默降级，确保 3 秒内返回飞书 200）
 		var orgId = account.getOrganizationId();
-		var existingConv = mapper.selectConversationByChatId(orgId, chatId);
+		var ownerMemberId = account.getMemberId();
+		var existingConv = mapper.selectConversationByChatId(orgId, ownerMemberId, chatId);
 		String resolvedSenderName = null;
 		String resolvedGroupName = existingConv != null && isGroup ? existingConv.getDisplayName() : null;
 		try {
@@ -198,12 +199,13 @@ public class FeishuEventService {
 		final var now = clock.instant();
 
 		transactionTemplate.executeWithoutResult(status -> {
-			var conversation = mapper.selectConversationByChatId(orgId, chatId);
+			var conversation = mapper.selectConversationByChatId(orgId, ownerMemberId, chatId);
 			var createdConversation = false;
 			if (conversation == null) {
 				conversation = new FeishuConversationRow();
 				conversation.setId(UUID.randomUUID());
 				conversation.setOrganizationId(orgId);
+				conversation.setOwnerMemberId(ownerMemberId);
 				conversation.setChatId(chatId);
 				conversation.setChatType(chatType);
 				conversation.setDisplayName(conversationTitle);

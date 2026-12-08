@@ -6,31 +6,31 @@
         <result property="recipients" column="recipients" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbStringListTypeHandler" />
         <result property="attachmentNames" column="attachment_names" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbStringListTypeHandler" />
     </resultMap>
-    <select id="account" resultType="com.yourcompany.salesagent.mail.infrastructure.MailAccountRow">SELECT * FROM mail_account WHERE organization_id = #{org}</select>
+    <select id="account" resultType="com.yourcompany.salesagent.mail.infrastructure.MailAccountRow">SELECT * FROM mail_account WHERE organization_id = #{org} AND member_id = #{member}</select>
     <insert id="insertAccount">
-        INSERT INTO mail_account (organization_id, host, port, username, encrypted_password, ssl, folder, enabled, updated_at)
-        VALUES (#{row.organizationId}, #{row.host}, #{row.port}, #{row.username}, #{row.encryptedPassword}, #{row.ssl}, #{row.folder}, #{row.enabled}, #{now}) ON CONFLICT DO NOTHING
+        INSERT INTO mail_account (organization_id, member_id, host, port, username, encrypted_password, ssl, folder, enabled, updated_at)
+        VALUES (#{row.organizationId}, #{row.memberId}, #{row.host}, #{row.port}, #{row.username}, #{row.encryptedPassword}, #{row.ssl}, #{row.folder}, #{row.enabled}, #{now}) ON CONFLICT DO NOTHING
     </insert>
     <update id="updateAccount">
         UPDATE mail_account SET uid_validity = CASE WHEN host = #{row.host} AND username = #{row.username} AND folder = #{row.folder} THEN uid_validity ELSE 0 END,
             last_uid = CASE WHEN host = #{row.host} AND username = #{row.username} AND folder = #{row.folder} THEN last_uid ELSE 0 END,
             host = #{row.host}, port = #{row.port}, username = #{row.username}, encrypted_password = #{row.encryptedPassword}, ssl = #{row.ssl},
             folder = #{row.folder}, enabled = #{row.enabled}, version = version + 1, updated_at = #{now}, last_error = NULL
-        WHERE organization_id = #{row.organizationId} AND version = #{version} AND (lease_until IS NULL OR lease_until &lt; #{now})
+        WHERE organization_id = #{row.organizationId} AND member_id = #{row.memberId} AND version = #{version} AND (lease_until IS NULL OR lease_until &lt; #{now})
     </update>
-    <select id="dueAccounts" resultType="java.util.UUID">
-        SELECT a.organization_id FROM mail_account a JOIN organization o ON o.id = a.organization_id AND o.status = 'ACTIVE'
+    <select id="dueAccounts" resultType="com.yourcompany.salesagent.mail.infrastructure.MailAccountRow">
+        SELECT a.organization_id, a.member_id FROM mail_account a JOIN organization o ON o.id = a.organization_id AND o.status = 'ACTIVE'
         WHERE a.enabled AND a.next_sync_at &lt;= #{now} AND (a.lease_until IS NULL OR a.lease_until &lt; #{now}) ORDER BY a.next_sync_at LIMIT 10
     </select>
     <update id="claim">
         UPDATE mail_account SET lease_token = #{token}, lease_until = CAST(#{now} AS timestamptz) + interval '5 minutes'
-        WHERE organization_id = #{org} AND enabled AND (lease_until IS NULL OR lease_until &lt; #{now})
+        WHERE organization_id = #{org} AND member_id = #{member} AND enabled AND (lease_until IS NULL OR lease_until &lt; #{now})
     </update>
     <update id="finishSync">
         UPDATE mail_account SET uid_validity = #{validity}, last_uid = #{uid}, last_error = #{error},
             last_sync_at = CASE WHEN #{error,jdbcType=VARCHAR} IS NULL THEN CAST(#{now} AS timestamptz) ELSE last_sync_at END,
             next_sync_at = CAST(#{now} AS timestamptz) + interval '1 minute', lease_until = NULL, lease_token = NULL
-        WHERE organization_id = #{org} AND lease_token = #{token}
+        WHERE organization_id = #{org} AND member_id = #{member} AND lease_token = #{token}
     </update>
     <insert id="insertMessage">
         INSERT INTO mail_message (id, organization_id, customer_id, owner_member_id, action_request_id, interaction_id, thread_id, parent_id,
@@ -46,7 +46,7 @@
         LEFT JOIN action_request ar ON ar.organization_id = a.organization_id AND ar.id = a.action_request_id
     </sql>
     <sql id="Scope">m.organization_id = #{org} AND (m.customer_id IS NULL OR c.deleted_at IS NULL)
-        <if test="owner != null">AND m.customer_id IS NOT NULL AND (c.owner_member_id = #{owner} OR c.owner_member_id IS NULL)</if>
+        <if test="owner != null">AND (m.owner_member_id = #{owner} OR (m.customer_id IS NOT NULL AND (c.owner_member_id = #{owner} OR c.owner_member_id IS NULL)))</if>
     </sql>
     <select id="message" resultMap="Message">
         SELECT m.*, c.name AS customer_name, c.owner_member_id, a.status AS approval_status, ar.status AS action_status,

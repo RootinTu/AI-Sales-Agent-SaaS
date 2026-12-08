@@ -13,7 +13,11 @@ public interface FeishuMapper {
 
 	String selectOrganizationPlanCode(@Param("organizationId") UUID organizationId);
 
-	FeishuBotAccountRow selectAccount(@Param("organizationId") UUID organizationId);
+	FeishuBotAccountRow selectAccount(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId);
+
+	FeishuBotAccountRow selectAccountByWebhookKey(@Param("accountKey") UUID accountKey);
 
 	int insertAccount(FeishuBotAccountRow row);
 
@@ -21,6 +25,7 @@ public interface FeishuMapper {
 
 	int updateAccountProfile(
 			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
 			@Param("botOpenId") String botOpenId,
 			@Param("botName") String botName,
 			@Param("lastError") String lastError,
@@ -28,6 +33,7 @@ public interface FeishuMapper {
 
 	int updateLastEvent(
 			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
 			@Param("lastEventAt") Instant lastEventAt,
 			@Param("lastError") String lastError);
 
@@ -37,6 +43,7 @@ public interface FeishuMapper {
 
 	FeishuConversationRow selectConversationByChatId(
 			@Param("organizationId") UUID organizationId,
+			@Param("ownerMemberId") UUID ownerMemberId,
 			@Param("chatId") String chatId);
 
 	FeishuConversationRow selectConversation(

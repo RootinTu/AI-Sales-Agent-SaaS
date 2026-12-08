@@ -125,25 +125,28 @@ public class FeishuService {
 
 	public FeishuAccountResponse getAccount(AuthPrincipal actor) {
 		var orgId = BusinessAccess.organizationId(actor);
-		return toAccountResponse(orgId, mapper.selectAccount(orgId));
+		var memberId = actor.memberId();
+		return toAccountResponse(orgId, memberId, mapper.selectAccount(orgId, memberId));
 	}
 
 	public FeishuAccountResponse saveAccount(AuthPrincipal actor, FeishuAccountRequest request) {
-		requireAdmin(actor);
+		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
+		var memberId = actor.memberId();
 		var appId = request.appId().strip();
 		var apiBaseUrl = validateApiBaseUrl(request.apiBaseUrl());
 		var verificationToken = trimToNull(request.verificationToken());
 		var now = clock.instant();
 
 		var saved = transactionTemplate.execute(status -> {
-			var existing = mapper.selectAccount(orgId);
+			var existing = mapper.selectAccount(orgId, memberId);
 			if (existing == null) {
 				if (!StringUtils.hasText(request.appSecret())) {
 					throw new FeishuWorkflowException("首次配置请填写飞书开放平台的 App Secret");
 				}
 				var row = new FeishuBotAccountRow();
 				row.setOrganizationId(orgId);
+				row.setMemberId(memberId);
 				row.setAppId(appId);
 				row.setEncryptedAppSecret(secretCipher.encrypt(orgId, request.appSecret().strip()));
 				row.setVerificationToken(verificationToken);
@@ -160,7 +163,7 @@ public class FeishuService {
 			}
 			else {
 				if (request.version() != null && request.version() != existing.getVersion()) {
-					throw new OptimisticLockingFailureException("飞书配置已被其他成员修改，请刷新后重试");
+					throw new OptimisticLockingFailureException("飞书配置已被修改，请刷新后重试");
 				}
 				existing.setAppId(appId);
 				if (StringUtils.hasText(request.appSecret())) {
@@ -177,25 +180,26 @@ public class FeishuService {
 				existing.setLastError(null);
 				existing.setUpdatedAt(now);
 				if (mapper.updateAccount(existing) == 0) {
-					throw new OptimisticLockingFailureException("飞书配置已被其他成员修改，请刷新后重试");
+					throw new OptimisticLockingFailureException("飞书配置已被修改，请刷新后重试");
 				}
 			}
-			return mapper.selectAccount(orgId);
+			return mapper.selectAccount(orgId, memberId);
 		});
 		botClient.invalidateToken(apiBaseUrl, appId);
-		return toAccountResponse(orgId, saved);
+		return toAccountResponse(orgId, memberId, saved);
 	}
 
 	public FeishuAccountTestResponse testAccount(AuthPrincipal actor) {
-		requireAdmin(actor);
+		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
-		var account = requireConfiguredAccount(orgId);
+		var memberId = actor.memberId();
+		var account = requireConfiguredAccount(orgId, memberId);
 		var appSecret = secretCipher.decrypt(orgId, account.getEncryptedAppSecret());
 		var now = clock.instant();
 		try {
 			var info = botClient.getBotInfo(account.getApiBaseUrl(), account.getAppId(), appSecret);
 			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
-					orgId, info.openId(), info.appName(), null, now));
+					orgId, memberId, info.openId(), info.appName(), null, now));
 			return new FeishuAccountTestResponse(
 					true,
 					info.openId(),
@@ -205,7 +209,7 @@ public class FeishuService {
 		catch (FeishuWorkflowException exception) {
 			var errorMsg = truncate(exception.getMessage(), 480);
 			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
-					orgId, null, null, errorMsg, now));
+					orgId, memberId, null, null, errorMsg, now));
 			throw exception;
 		}
 	}
@@ -217,7 +221,7 @@ public class FeishuService {
 				Page.of(page + 1L, size),
 				orgId,
 				actor.memberId(),
-				hasTeamScope(actor),
+				false,
 				normalizeFilter(filter),
 				trimToNull(query));
 		return rows.convert(FeishuConversationResponse::from);
@@ -448,7 +452,7 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
-		var account = requireConfiguredAccount(orgId);
+		var account = requireConfiguredAccount(orgId, actor.memberId());
 		if (!account.isEnabled()) {
 			throw new FeishuWorkflowException("飞书机器人当前处于停用状态，请先在设置中启用");
 		}
@@ -557,10 +561,10 @@ public class FeishuService {
 		}
 	}
 
-	private FeishuBotAccountRow requireConfiguredAccount(UUID organizationId) {
-		var account = mapper.selectAccount(organizationId);
+	private FeishuBotAccountRow requireConfiguredAccount(UUID organizationId, UUID memberId) {
+		var account = mapper.selectAccount(organizationId, memberId);
 		if (account == null || !StringUtils.hasText(account.getAppId()) || !StringUtils.hasText(account.getEncryptedAppSecret())) {
-			throw new FeishuWorkflowException("请先在系统设置中保存飞书 App ID 与 App Secret");
+			throw new FeishuWorkflowException("请先在个人设置中保存你的飞书 App ID 与 App Secret");
 		}
 		return account;
 	}
@@ -570,16 +574,15 @@ public class FeishuService {
 		if (conversation == null) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的飞书会话");
 		}
-		if (!hasTeamScope(actor)
-				&& conversation.getOwnerMemberId() != null
+		if (conversation.getOwnerMemberId() != null
 				&& !conversation.getOwnerMemberId().equals(actor.memberId())) {
-			throw new AccessDeniedException("你无权查看该飞书客户会话");
+			throw new AccessDeniedException("你无权查看其他成员的飞书客户会话");
 		}
 		return conversation;
 	}
 
-	private FeishuAccountResponse toAccountResponse(UUID organizationId, FeishuBotAccountRow row) {
-		var recommendedWebhookPath = "/api/public/feishu/webhook/" + organizationId;
+	private FeishuAccountResponse toAccountResponse(UUID organizationId, UUID memberId, FeishuBotAccountRow row) {
+		var recommendedWebhookPath = "/api/public/feishu/webhook/" + memberId;
 		if (row == null) {
 			return new FeishuAccountResponse(
 					false,

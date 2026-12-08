@@ -23,6 +23,7 @@ import com.yourcompany.salesagent.admin.api.AdminTeamUpdateRequest;
 import com.yourcompany.salesagent.admin.api.TeamTokenBudgetRequest;
 import com.yourcompany.salesagent.admin.domain.MemberRole;
 import com.yourcompany.salesagent.admin.domain.MemberStatus;
+import com.yourcompany.salesagent.admin.infrastructure.AdminDirectoryUserRow;
 import com.yourcompany.salesagent.admin.infrastructure.AdminMapper;
 import com.yourcompany.salesagent.admin.infrastructure.AdminMemberRow;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
@@ -36,6 +37,34 @@ class AdminServiceTests {
 	private static final UUID OTHER_ADMIN_MEMBER_ID = UUID.fromString("20000000-0000-0000-0000-000000000003");
 	private static final UUID OTHER_ADMIN_USER_ID = UUID.fromString("10000000-0000-0000-0000-000000000003");
 	private static final Instant NOW = Instant.parse("2026-08-28T02:00:00Z");
+
+	@Test
+	void ownerCanListDirectoryCandidatesAndAddExistingColleagueWithoutPassword() {
+		var mapper = mock(AdminMapper.class);
+		var actor = principal("OWNER", OWNER_MEMBER_ID);
+		var peerUserId = UUID.randomUUID();
+		when(mapper.selectDirectoryCandidates(ORGANIZATION_ID, actor.userId(), "陈"))
+				.thenReturn(java.util.List.of(new AdminDirectoryUserRow(peerUserId, "陈拓客", "chen@example.com", "华东销售部、外贸团队")));
+		when(mapper.selectUserIdByEmail("chen@example.com")).thenReturn(peerUserId);
+		when(mapper.countOrganizationMemberByUser(ORGANIZATION_ID, peerUserId)).thenReturn(0L);
+		when(mapper.selectMember(eq(ORGANIZATION_ID), any())).thenAnswer(invocation -> new AdminMemberRow(
+				invocation.getArgument(1), peerUserId, "chen@example.com", "陈拓客", MemberRole.SALES, MemberStatus.ACTIVE,
+				NOW, null, NOW, null, 0L, null, 0L, null));
+		var service = service(mapper);
+
+		var candidates = service.findDirectoryCandidates(actor, "陈");
+		assertThat(candidates).hasSize(1);
+		assertThat(candidates.get(0).organizationNames()).containsExactly("华东销售部", "外贸团队");
+
+		var added = service.createMember(actor, new AdminMemberCreateRequest("陈拓客", "chen@example.com", MemberRole.SALES, null));
+		assertThat(added.email()).isEqualTo("chen@example.com");
+		verify(mapper).insertMember(any(), eq(ORGANIZATION_ID), eq(peerUserId), eq(MemberRole.SALES), eq(NOW));
+
+		// 创建全新账号时仍校验密码强度
+		assertThatThrownBy(() -> service.createMember(actor, new AdminMemberCreateRequest("新同事", "brandnew@example.com", MemberRole.SALES, null)))
+				.isInstanceOf(AdminValidationException.class)
+				.hasMessageContaining("初始密码");
+	}
 
 	@Test
 	void ownerCanCreateAnAdministratorWithHashedPassword() {

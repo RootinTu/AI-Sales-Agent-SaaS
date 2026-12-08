@@ -403,12 +403,13 @@ describe('SettingsPage', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
+    expect(await screen.findByText('个人专属配置')).toBeInTheDocument()
+    expect(screen.getByText('团队共享配置')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Telegram Bot 外贸客服/ }))
     expect(await screen.findByLabelText('Telegram Bot Token')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /返回全部设置/ }))
-    expect(await screen.findByText('核心通道与集成')).toBeInTheDocument()
+    expect(await screen.findByText('个人专属配置')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /飞书机器人（Feishu \/ Lark）/ }))
     expect(await screen.findByLabelText('飞书 App ID')).toBeInTheDocument()

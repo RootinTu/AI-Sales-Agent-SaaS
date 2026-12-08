@@ -1,9 +1,10 @@
-import { Buildings, Key, MagnifyingGlass, Plus, ShieldCheck, SignOut, Sparkle, UserCircle, X } from '@phosphor-icons/react'
+import { Buildings, Check, Key, MagnifyingGlass, Plus, ShieldCheck, SignOut, Sparkle, UserCircle, UsersThree, X } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
   createMember,
+  getDirectoryCandidates,
   getMembers,
   getTeamTokenBudget,
   resetMemberPassword,
@@ -11,6 +12,7 @@ import {
   updateMember,
   updateMemberTokenQuota,
   updateMemberWeComBinding,
+  type AdminDirectoryCandidate,
   type AdminMember,
   type CreateMemberInput,
   type MemberRole,
@@ -180,11 +182,21 @@ function MemberEditor({
   onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const [addMode, setAddMode] = useState<'directory' | 'create'>('directory')
+  const [directorySearch, setDirectorySearch] = useState('')
+  const [selectedCandidate, setSelectedCandidate] = useState<AdminDirectoryCandidate | null>(null)
   const [displayName, setDisplayName] = useState(member?.displayName ?? '')
   const [email, setEmail] = useState(member?.email ?? '')
   const [role, setRole] = useState<MemberRole>(member?.role ?? 'SALES')
   const [status, setStatus] = useState<MemberStatus>(member?.status ?? 'ACTIVE')
   const [initialPassword, setInitialPassword] = useState('')
+
+  const directoryQuery = useQuery({
+    queryKey: ['admin-directory-candidates', directorySearch],
+    queryFn: () => getDirectoryCandidates(directorySearch),
+    enabled: !member,
+  })
+  const directoryCandidates = directoryQuery.data ?? []
   const [quotaInput, setQuotaInput] = useState(member?.allocatedTokens == null ? '' : String(member.allocatedTokens))
   const [embeddingQuotaInput, setEmbeddingQuotaInput] = useState(
     member?.embeddingAllocatedTokens == null ? '' : String(member.embeddingAllocatedTokens),
@@ -217,11 +229,27 @@ function MemberEditor({
   ], [actorRole])
 
   const mutation = useMutation({
-    mutationFn: () => member
-      ? updateMember(member.id, { displayName: displayName.trim(), role, status } satisfies UpdateMemberInput)
-      : createMember({ displayName: displayName.trim(), email: email.trim(), role, initialPassword } satisfies CreateMemberInput),
+    mutationFn: () => {
+      if (member) {
+        return updateMember(member.id, { displayName: displayName.trim(), role, status } satisfies UpdateMemberInput)
+      }
+      if (addMode === 'directory' && selectedCandidate) {
+        return createMember({
+          displayName: selectedCandidate.displayName,
+          email: selectedCandidate.email,
+          role,
+        } satisfies CreateMemberInput)
+      }
+      return createMember({
+        displayName: displayName.trim(),
+        email: email.trim(),
+        role,
+        initialPassword: initialPassword.trim() ? initialPassword : undefined,
+      } satisfies CreateMemberInput)
+    },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['admin-members'] })
+      await queryClient.invalidateQueries({ queryKey: ['admin-directory-candidates'] })
       await queryClient.invalidateQueries({ queryKey: ['admin-team'] })
       await queryClient.invalidateQueries({ queryKey: ['auth-workspaces'] })
       onClose()
@@ -275,30 +303,120 @@ function MemberEditor({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canManageAccount) return
+    if (!member && addMode === 'directory' && !selectedCandidate) return
     mutation.mutate()
   }
 
   return (
     <div className="admin-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <section className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="member-editor-title">
-        <header><span className="drawer-title-icon"><UserCircle size={20} /></span><div><h2 id="member-editor-title">{member ? `管理成员 · ${member.displayName}` : '添加团队成员'}</h2><p>{member ? '修改成员职责、配置 AI Token 额度或执行账号安全操作。' : '输入新邮箱创建账号，或输入已有同事邮箱直接拉入当前团队。'}</p></div><button className="icon-button" type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button></header>
+        <header><span className="drawer-title-icon"><UserCircle size={20} /></span><div><h2 id="member-editor-title">{member ? `管理成员 · ${member.displayName}` : '添加团队成员'}</h2><p>{member ? '修改成员职责、配置 AI Token 额度或执行账号安全操作。' : '可直接从你的多团队通讯录中点选已有同事加入，或创建全新账号。'}</p></div><button className="icon-button" type="button" onClick={onClose} aria-label="关闭"><X size={18} /></button></header>
+
+        {!member ? (
+          <div className="admin-add-mode-tabs" role="tablist" aria-label="添加成员方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addMode === 'directory'}
+              className={addMode === 'directory' ? 'is-active' : ''}
+              onClick={() => { setAddMode('directory'); mutation.reset() }}
+            >
+              <UsersThree size={15} />
+              <span>从通讯录添加</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addMode === 'create'}
+              className={addMode === 'create' ? 'is-active' : ''}
+              onClick={() => { setAddMode('create'); mutation.reset() }}
+            >
+              <Plus size={15} />
+              <span>新建成员账号</span>
+            </button>
+          </div>
+        ) : null}
 
         <form onSubmit={submit}>
-          <label><span>姓名</span><input required maxLength={120} disabled={!canManageAccount} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-          <label><span>邮箱</span><input required type="email" maxLength={320} disabled={Boolean(member)} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-          {canManageAccount ? (
+          {!member && addMode === 'directory' ? (
             <>
-              <div className="admin-form-field"><span>角色</span><SelectField value={role} onChange={(value) => setRole(value as MemberRole)} ariaLabel="成员角色" options={roleOptions} /></div>
-              {member ? <div className="admin-form-field"><span>账号状态</span><SelectField value={status} onChange={(value) => setStatus(value as MemberStatus)} ariaLabel="账号状态" options={statusOptions.filter((option) => option.value)} /></div> : (
-                <label><span>初始密码</span><input required type="password" minLength={10} maxLength={72} autoComplete="new-password" value={initialPassword} onChange={(event) => setInitialPassword(event.target.value)} placeholder="至少 10 位，包含大小写字母和数字" /><small>仅新账号生效；若该邮箱已在其他团队注册，将直接加入当前团队并保留其原登录密码。</small></label>
-              )}
+              <label>
+                <span>搜索跨团队通讯录</span>
+                <input
+                  type="search"
+                  aria-label="搜索通讯录同事"
+                  placeholder="输入姓名或邮箱筛选其他团队同事"
+                  value={directorySearch}
+                  onChange={(event) => setDirectorySearch(event.target.value)}
+                />
+              </label>
+
+              <div className="admin-directory-list" role="listbox" aria-label="通讯录可选同事">
+                {directoryQuery.isPending ? (
+                  <p className="admin-directory-empty">正在读取通讯录同事…</p>
+                ) : directoryCandidates.length === 0 ? (
+                  <div className="admin-directory-empty">
+                    <p>{directorySearch.trim() ? '未找到匹配的通讯录同事' : '暂无可跨团队拉入的同事（你管理的其他团队成员都已在当前团队中，或尚未创建其他成员）'}</p>
+                    <button type="button" className="text-link" onClick={() => setAddMode('create')}>改为新建成员账号</button>
+                  </div>
+                ) : (
+                  directoryCandidates.map((candidate) => {
+                    const selected = selectedCandidate?.userId === candidate.userId
+                    return (
+                      <button
+                        key={candidate.userId}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={`admin-directory-item${selected ? ' is-selected' : ''}`}
+                        onClick={() => setSelectedCandidate(candidate)}
+                      >
+                        <span className="admin-directory-avatar">{candidate.displayName.slice(0, 1)}</span>
+                        <span className="admin-directory-copy">
+                          <strong>{candidate.displayName}</strong>
+                          <small>{candidate.email}</small>
+                          {candidate.organizationNames.length > 0 ? (
+                            <em>来自：{candidate.organizationNames.join('、')}</em>
+                          ) : null}
+                        </span>
+                        {selected ? <Check size={16} className="admin-directory-check" /> : null}
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+
+              <div className="admin-form-field"><span>在本团队中的角色</span><SelectField value={role} onChange={(value) => setRole(value as MemberRole)} ariaLabel="成员角色" options={roleOptions} /></div>
+              <small style={{ color: 'var(--muted)' }}>从通讯录直接加入无需重置或填写密码，同事将保留原登录密码并可直接在左上角切换团队。</small>
             </>
           ) : (
-            <p className="admin-form-hint">当前账号角色（所有者/本人/同级管理员）不支持修改基础角色与状态，但可调整 AI Token 额度。</p>
+            <>
+              <label><span>姓名</span><input required maxLength={120} disabled={!canManageAccount} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
+              <label><span>邮箱</span><input required type="email" maxLength={320} disabled={Boolean(member)} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+              {canManageAccount ? (
+                <>
+                  <div className="admin-form-field"><span>角色</span><SelectField value={role} onChange={(value) => setRole(value as MemberRole)} ariaLabel="成员角色" options={roleOptions} /></div>
+                  {member ? <div className="admin-form-field"><span>账号状态</span><SelectField value={status} onChange={(value) => setStatus(value as MemberStatus)} ariaLabel="账号状态" options={statusOptions.filter((option) => option.value)} /></div> : (
+                    <label><span>初始密码（已有账号可留空）</span><input type="password" maxLength={72} autoComplete="new-password" value={initialPassword} onChange={(event) => setInitialPassword(event.target.value)} placeholder="新账号需 10 位以上含大小写字母与数字；已有邮箱可留空" /><small>若该邮箱已在其他团队注册，留空密码即可直接拉入当前团队并保留原密码。</small></label>
+                  )}
+                </>
+              ) : (
+                <p className="admin-form-hint">当前账号角色（所有者/本人/同级管理员）不支持修改基础角色与状态，但可调整 AI Token 额度。</p>
+              )}
+            </>
           )}
           {mutation.isError ? <p className="admin-form-error">{mutation.error.message}</p> : null}
           {canManageAccount ? (
-            <footer><button className="button button-secondary" type="button" onClick={onClose}>取消</button><button className="button button-primary" type="submit" disabled={mutation.isPending}>{mutation.isPending ? '保存中…' : member ? '保存修改' : '创建成员'}</button></footer>
+            <footer>
+              <button className="button button-secondary" type="button" onClick={onClose}>取消</button>
+              <button
+                className="button button-primary"
+                type="submit"
+                disabled={mutation.isPending || (!member && addMode === 'directory' && !selectedCandidate)}
+              >
+                {mutation.isPending ? '保存中…' : member ? '保存修改' : addMode === 'directory' ? '加入当前团队' : '创建成员'}
+              </button>
+            </footer>
           ) : null}
         </form>
 

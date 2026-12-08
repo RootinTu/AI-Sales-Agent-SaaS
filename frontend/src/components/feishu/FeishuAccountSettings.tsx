@@ -239,7 +239,7 @@ function FeishuAccountForm({ account, disabled }: { account: FeishuAccount; disa
 export function FeishuAccountSettings() {
   const isGuest = useIsGuest()
   const session = useAuth()
-  const canEdit = !isGuest && ['OWNER', 'ADMIN'].includes(session.role)
+  const canEdit = !isGuest && ['OWNER', 'ADMIN', 'MANAGER', 'SALES'].includes(session.role)
   const accountQuery = useQuery({
     queryKey: ['feishu-account'],
     queryFn: getFeishuAccount,
@@ -272,7 +272,7 @@ export function FeishuAccountSettings() {
             <ChatsCircle size={20} weight="duotone" color="#0d9488" />
             飞书机器人（Feishu / Lark）
           </h2>
-          <p>国内免翻墙直连、\$0 免费版即可拉进外部客户群与私聊，支持 AI 查知识库起草、精准引用回复与一键建线索。</p>
+          <p>个人专属配置（仅对你本人有效）：国内免翻墙直连、$0 免费版即可接入外部客户群与私聊，支持 AI 查知识库起草与精准引用回复。</p>
         </div>
         <span className={`status-badge ${badgeClass}`}>
           {account?.enabled && !isGuest && !account.lastError ? <CheckCircle size={11} /> : null}
@@ -282,7 +282,7 @@ export function FeishuAccountSettings() {
       </div>
 
       {!canEdit && !isGuest ? (
-        <div className="settings-form" role="status">仅组织负责人或管理员可修改飞书机器人配置，你可在左侧「飞书客服」工作台直接接待客户。</div>
+        <div className="settings-form" role="status">只读角色暂不可修改个人飞书机器人配置，请联系管理员调整成员角色。</div>
       ) : null}
 
       {accountQuery.isPending ? (
