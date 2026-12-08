@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.1"
+        default: "desktop-v2.0.2"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.1。
+            AI Sales Agent 2.0.2。
 
-            - 个人配置升级为跨团队个人账号级（`user_id`）绑定（Flyway `V31`）：AI 模型与自主 Agent、邮件回复接收（IMAP）、Telegram Bot 外贸客服、飞书机器人随当前登录账号跨团队自动跟随，切换团队不再消失；SMTP 发件邮箱继续保持团队共享。
-            - 完整兼容既有加密凭据（保留原行 `organization_id` 作为 AES-GCM AAD），升级后无需重填任何 API Key、邮箱密码或 Bot Token。
-            - Telegram / 飞书推荐 Webhook 路径升级为稳定的 `/api/public/{telegram|feishu}/webhook/{userId}`，切团队无需重新配置回调地址，并向下兼容旧 `memberId` / `organizationId` 路径。
+            - 「默认 AI 模型」与「自主 Agent 专用模型」彻底分开保存（Flyway `V32`）：支持单独保存默认模型或单独保存自主 Agent 专用通道（如火山引擎方舟 Agent Plan），无需先配置默认模型 Key 即可开启并保存 Agent 通道，两者修改互不覆盖。
+            - 新增独立后端接口 `PUT /api/v1/ai/model/agent`，并与默认模型拆分独立解析链路，连接测试、控制面模型同步与 AFP 校准均互不阻断。
+            - 设置页拆分为「默认 AI 模型」与「自主 Agent 专用模型」两张独立配置卡片，分别配备独立状态徽标、连接测试与保存按钮；设置总览卡片同步直观展示双通道就绪状态。
 
-            完整发布说明见仓库 docs/releases/2.0.1.md。
+            完整发布说明见仓库 docs/releases/2.0.2.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
