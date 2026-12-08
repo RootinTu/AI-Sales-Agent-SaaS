@@ -45,6 +45,13 @@ public class AiModelController {
 		return modelService.update(organizationId(authentication), memberId(authentication), request);
 	}
 
+	@PutMapping("/agent")
+	public AiModelStatusResponse updateAgent(
+			Authentication authentication,
+			@Valid @RequestBody AiAgentModelUpdateRequest request) {
+		return modelService.updateAgent(organizationId(authentication), memberId(authentication), request);
+	}
+
 	@PostMapping("/test")
 	public AiModelTestResponse testConnection(
 			Authentication authentication,

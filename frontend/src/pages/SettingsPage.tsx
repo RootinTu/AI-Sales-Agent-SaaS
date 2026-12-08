@@ -19,6 +19,7 @@ import { type FormEvent, useState } from 'react'
 import { Link, useInRouterContext, useLocation, useNavigate } from 'react-router'
 import {
   getAiModelStatus,
+  saveAgentModelConfiguration,
   saveAiModelConfiguration,
   syncAgentModels,
   testAgentModelConnection,
@@ -118,7 +119,7 @@ export function SettingsPage() {
   return inRouter ? <RouterSettingsPage /> : <StandaloneSettingsPage />
 }
 
-function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
+function DefaultAiModelForm({ status, isGuest }: AiModelSettingsFormProps) {
   const queryClient = useQueryClient()
   const [provider, setProvider] = useState<AiModelProvider>(status?.provider ?? 'QWEN')
   const [model, setModel] = useState(status?.model ?? 'qwen-plus')
@@ -126,39 +127,14 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
   const [baseUrl, setBaseUrl] = useState(status?.baseUrl ?? PROVIDER_DEFAULT_BASE_URLS.QWEN)
   const [apiKey, setApiKey] = useState('')
 
-  const initialAgentEnabled = Boolean(status?.agent?.enabled)
-  const [agentEnabled, setAgentEnabled] = useState(initialAgentEnabled)
-  const [agentProvider, setAgentProvider] = useState<AiModelProvider>(status?.agent?.provider ?? 'VOLCENGINE_ARK')
-  const [agentModel, setAgentModel] = useState(status?.agent?.model ?? '')
-  const [agentBaseUrl, setAgentBaseUrl] = useState(status?.agent?.baseUrl ?? PROVIDER_DEFAULT_BASE_URLS.VOLCENGINE_ARK)
-  const [agentApiKey, setAgentApiKey] = useState('')
-  const [agentAccessKey, setAgentAccessKey] = useState('')
-  const [agentSecretKey, setAgentSecretKey] = useState('')
-
   const modelTest = useMutation({ mutationFn: testAiModelConnection })
-  const agentTest = useMutation({ mutationFn: testAgentModelConnection })
-  const agentModelSync = useMutation({
-    mutationFn: syncAgentModels,
-    onSuccess: (result) => {
-      queryClient.setQueryData(['ai-model-status'], result.status)
-    },
-  })
   const modelSave = useMutation({
     mutationFn: saveAiModelConfiguration,
     onSuccess: (savedStatus) => {
       queryClient.setQueryData(['ai-model-status'], savedStatus)
       if (savedStatus.embeddingModel) setEmbeddingModel(savedStatus.embeddingModel)
-      setAgentEnabled(Boolean(savedStatus.agent?.enabled))
-      if (savedStatus.agent?.provider) setAgentProvider(savedStatus.agent.provider)
-      if (savedStatus.agent?.model !== undefined) setAgentModel(savedStatus.agent.model)
-      if (savedStatus.agent?.baseUrl) setAgentBaseUrl(savedStatus.agent.baseUrl)
       setApiKey('')
-      setAgentApiKey('')
-      setAgentAccessKey('')
-      setAgentSecretKey('')
       modelTest.reset()
-      agentTest.reset()
-      agentModelSync.reset()
     },
   })
 
@@ -171,6 +147,77 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
     }
   }
 
+  function saveDefaultModel(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    modelSave.mutate({
+      provider,
+      model: model.trim(),
+      embeddingModel: embeddingModel.trim() || undefined,
+      baseUrl: baseUrl.trim(),
+      apiKey: apiKey.trim() || undefined,
+    })
+  }
+
+  return (
+    <form className="settings-form" onSubmit={saveDefaultModel}>
+      <div className="settings-field"><span>模型提供商</span><SelectField value={provider} onChange={handleProviderChange} ariaLabel="模型提供商" disabled={isGuest || modelSave.isPending} options={MODEL_PROVIDER_OPTIONS} /><small>用于 MCP 轻辅助模式、企业知识库问答与聊天分析。</small></div>
+      <label><span>模型名称</span><input aria-label="模型名称" type="text" required maxLength={120} value={model} disabled={isGuest || modelSave.isPending} onChange={(event) => setModel(event.target.value)} placeholder="例如：qwen4-max 或 qwen3.7-plus" /><small>保存后立即用于新的模型调用，无需重启服务。</small></label>
+      <label><span>向量模型（Embedding）</span><input aria-label="向量模型" type="text" maxLength={120} value={embeddingModel} disabled={isGuest || modelSave.isPending} onChange={(event) => setEmbeddingModel(event.target.value)} placeholder="默认：qwen3.7-text-embedding-flash" /><small>{status?.agent?.ready && status.agent.embeddingModel ? `已启用火山方舟 Agent 通道，知识库向量化与检索默认优先走豆包 ${status.agent.embeddingModel}（0.5x AFP，不扣百炼向量额度）；旧文档可在知识库页点击「补齐向量索引」一键迁移。` : '用于企业知识库语义检索，复用上方 API Key 与地址；留空使用系统默认（1024 维）。'}</small></label>
+      <label><span>API Key</span><input aria-label="API Key" type="password" maxLength={500} autoComplete="new-password" value={apiKey} disabled={isGuest || modelSave.isPending} onChange={(event) => setApiKey(event.target.value)} placeholder={status?.apiKeyConfigured ? '已加密保存，留空表示不修改' : '请输入百炼 API Key'} /><small>{status?.apiKeyConfigured ? '密钥已加密保存，页面不会读取或回显原文。' : '首次保存必须输入 Key，数据库只保存 AES-GCM 密文。'}</small></label>
+      <label className="field-span-2"><span>API 地址</span><input aria-label="API 地址" type="url" required maxLength={500} value={baseUrl} disabled={isGuest || modelSave.isPending} onChange={(event) => setBaseUrl(event.target.value)} /><small>仅接受 HTTPS 地址，默认使用百炼中国大陆兼容端点。</small></label>
+      <div className="settings-form-actions">
+        <span className={`model-test-result${modelTest.isError || modelSave.isError ? ' is-error' : ''}`} role="status">
+          {modelTest.isSuccess
+            ? `连接成功 · ${modelTest.data.latencyMs} ms · ${modelTest.data.responsePreview}`
+            : modelTest.isError
+              ? modelTest.error.message
+              : modelSave.isSuccess
+                ? '默认 AI 模型配置已加密保存。'
+                : modelSave.isError
+                  ? modelSave.error.message
+                  : '请先保存默认模型配置，再测试连接。测试会产生一次极少量模型调用。'}
+        </span>
+        <button className="button button-secondary" type="button" disabled={isGuest || !status?.apiKeyConfigured || modelTest.isPending || modelSave.isPending} title={isGuest ? '游客模式不能调用模型' : undefined} onClick={() => modelTest.mutate()}>{modelTest.isPending ? '正在连接…' : '测试连接'}</button>
+        <button className="button button-primary" type="submit" disabled={isGuest || modelSave.isPending || !model.trim() || !baseUrl.trim() || (!status?.apiKeyConfigured && !apiKey.trim())}>{modelSave.isPending ? '保存中…' : '保存默认模型'}</button>
+      </div>
+    </form>
+  )
+}
+
+function AgentAiModelForm({ status, isGuest }: AiModelSettingsFormProps) {
+  const queryClient = useQueryClient()
+  const initialAgentEnabled = Boolean(status?.agent?.enabled)
+  const [agentEnabled, setAgentEnabled] = useState(initialAgentEnabled)
+  const [agentProvider, setAgentProvider] = useState<AiModelProvider>(status?.agent?.provider ?? 'VOLCENGINE_ARK')
+  const [agentModel, setAgentModel] = useState(status?.agent?.model ?? '')
+  const [agentBaseUrl, setAgentBaseUrl] = useState(status?.agent?.baseUrl ?? PROVIDER_DEFAULT_BASE_URLS.VOLCENGINE_ARK)
+  const [agentApiKey, setAgentApiKey] = useState('')
+  const [agentAccessKey, setAgentAccessKey] = useState('')
+  const [agentSecretKey, setAgentSecretKey] = useState('')
+
+  const agentTest = useMutation({ mutationFn: testAgentModelConnection })
+  const agentModelSync = useMutation({
+    mutationFn: syncAgentModels,
+    onSuccess: (result) => {
+      queryClient.setQueryData(['ai-model-status'], result.status)
+    },
+  })
+  const agentSave = useMutation({
+    mutationFn: saveAgentModelConfiguration,
+    onSuccess: (savedStatus) => {
+      queryClient.setQueryData(['ai-model-status'], savedStatus)
+      setAgentEnabled(Boolean(savedStatus.agent?.enabled))
+      if (savedStatus.agent?.provider) setAgentProvider(savedStatus.agent.provider)
+      if (savedStatus.agent?.model !== undefined) setAgentModel(savedStatus.agent.model)
+      if (savedStatus.agent?.baseUrl) setAgentBaseUrl(savedStatus.agent.baseUrl)
+      setAgentApiKey('')
+      setAgentAccessKey('')
+      setAgentSecretKey('')
+      agentTest.reset()
+      agentModelSync.reset()
+    },
+  })
+
   function handleAgentProviderChange(nextValue: string) {
     const next = nextValue as AiModelProvider
     const prevDefault = PROVIDER_DEFAULT_BASE_URLS[agentProvider]
@@ -180,181 +227,178 @@ function AiModelSettingsForm({ status, isGuest }: AiModelSettingsFormProps) {
     }
   }
 
-  function saveModel(event: FormEvent<HTMLFormElement>) {
+  function saveAgentModel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const payload: Parameters<typeof saveAiModelConfiguration>[0] = {
-      provider,
-      model: model.trim(),
-      embeddingModel: embeddingModel.trim() || undefined,
-      baseUrl: baseUrl.trim(),
-      apiKey: apiKey.trim() || undefined,
+    if (!agentEnabled) {
+      agentSave.mutate({ enabled: false })
+      return
     }
-    if (agentEnabled) {
-      payload.agentEnabled = true
-      payload.agentProvider = agentProvider
-      payload.agentModel = agentModel.trim()
-      payload.agentBaseUrl = agentBaseUrl.trim()
-      if (agentApiKey.trim()) payload.agentApiKey = agentApiKey.trim()
-      if (agentAccessKey.trim()) payload.agentAccessKey = agentAccessKey.trim()
-      if (agentSecretKey.trim()) payload.agentSecretKey = agentSecretKey.trim()
-    } else if (initialAgentEnabled) {
-      payload.agentEnabled = false
-    }
-    modelSave.mutate(payload)
+    agentSave.mutate({
+      enabled: true,
+      provider: agentProvider,
+      model: agentModel.trim(),
+      baseUrl: agentBaseUrl.trim(),
+      apiKey: agentApiKey.trim() || undefined,
+      accessKey: agentAccessKey.trim() || undefined,
+      secretKey: agentSecretKey.trim() || undefined,
+    })
   }
 
-  const agentCanSave = !agentEnabled || (
-    Boolean(agentModel.trim())
-    && Boolean(agentBaseUrl.trim())
-    && (Boolean(status?.agent?.apiKeyConfigured) || Boolean(agentApiKey.trim()))
-  )
-  const usageModels = status?.usage?.models ?? []
+  const canSaveAgent = agentEnabled
+    ? Boolean(agentModel.trim())
+      && Boolean(agentBaseUrl.trim())
+      && (Boolean(status?.agent?.apiKeyConfigured) || Boolean(agentApiKey.trim()))
+    : initialAgentEnabled
+
+  const statusText = agentModelSync.isSuccess
+    ? `已自动同步 ${agentModelSync.data.syncedCount} 个可用模型`
+    : agentModelSync.isError
+      ? agentModelSync.error.message
+      : agentTest.isSuccess
+        ? `Agent 连接成功 · ${agentTest.data.model} · ${agentTest.data.latencyMs} ms`
+        : agentTest.isError
+          ? agentTest.error.message
+          : agentSave.isSuccess
+            ? (agentEnabled ? '自主 Agent 模型配置已加密保存。' : '已关闭独立通道，自主 Agent 将沿用默认模型。')
+            : agentSave.isError
+              ? agentSave.error.message
+              : status?.agent?.ready
+                ? `当前独立通道已就绪：${PROVIDER_LABELS[status.agent.provider] ?? status.agent.provider} / ${status.agent.model}${status.agent.availableModels?.length ? `（已加载 ${status.agent.availableModels.length} 个模型）` : ''}`
+                : agentEnabled
+                  ? '可独立保存自主 Agent 专用通道，无需先填写默认模型；保存后可同步模型列表或测试连接。'
+                  : '开启上方开关即可单独配置火山引擎方舟 Agent Plan 或其他自主 Agent 通道。'
 
   return (
-    <form className="settings-form" onSubmit={saveModel}>
-      <div className="settings-field"><span>模型提供商</span><SelectField value={provider} onChange={handleProviderChange} ariaLabel="模型提供商" disabled={isGuest || modelSave.isPending} options={MODEL_PROVIDER_OPTIONS} /><small>用于 MCP 轻辅助模式、企业知识库问答与聊天分析。</small></div>
-      <label><span>模型名称</span><input aria-label="模型名称" type="text" required maxLength={120} value={model} disabled={isGuest || modelSave.isPending} onChange={(event) => setModel(event.target.value)} placeholder="例如：qwen4-max 或 qwen3.7-plus" /><small>保存后立即用于新的模型调用，无需重启服务。</small></label>
-      <label><span>向量模型（Embedding）</span><input aria-label="向量模型" type="text" maxLength={120} value={embeddingModel} disabled={isGuest || modelSave.isPending} onChange={(event) => setEmbeddingModel(event.target.value)} placeholder="默认：qwen3.7-text-embedding-flash" /><small>{status?.agent?.ready && status.agent.embeddingModel ? `已启用火山方舟 Agent 通道，知识库向量化与检索默认优先走豆包 ${status.agent.embeddingModel}（0.5x AFP，不扣百炼向量额度）；旧文档可在知识库页点击「补齐向量索引」一键迁移。` : '用于企业知识库语义检索，复用上方 API Key 与地址；留空使用系统默认（1024 维）。'}</small></label>
-      <label><span>API Key</span><input aria-label="API Key" type="password" maxLength={500} autoComplete="new-password" value={apiKey} disabled={isGuest || modelSave.isPending} onChange={(event) => setApiKey(event.target.value)} placeholder={status?.apiKeyConfigured ? '已加密保存，留空表示不修改' : '请输入百炼 API Key'} /><small>{status?.apiKeyConfigured ? '密钥已加密保存，页面不会读取或回显原文。' : '首次保存必须输入 Key，数据库只保存 AES-GCM 密文。'}</small></label>
-      <label className="field-span-2"><span>API 地址</span><input aria-label="API 地址" type="url" required maxLength={500} value={baseUrl} disabled={isGuest || modelSave.isPending} onChange={(event) => setBaseUrl(event.target.value)} /><small>仅接受 HTTPS 地址，默认使用百炼中国大陆兼容端点。</small></label>
-
-      <div className="settings-subpanel field-span-2">
-        <div className="settings-subpanel-header">
-          <div>
-            <h3>自主 Agent 专用模型</h3>
-            <p>开启后，自主 Agent 空间的多步规划与总结将走独立套餐通道（如火山引擎方舟 Agent Plan），MCP 助手与知识库仍使用上方默认免费/主模型。</p>
-          </div>
-          <label className="settings-inline-switch">
-            <input aria-label="启用自主 Agent 专用模型" type="checkbox" checked={agentEnabled} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentEnabled(event.target.checked)} />
-            <span>{agentEnabled ? '已启用独立通道' : '沿用默认模型'}</span>
-          </label>
+    <form className="settings-form" onSubmit={saveAgentModel}>
+      <div className="settings-subpanel-header field-span-2">
+        <div>
+          <p>开启后，自主 Agent 空间的多步规划与总结将走独立套餐通道（如火山引擎方舟 Agent Plan），与上方默认模型分开保存、互不影响。</p>
         </div>
-
-        {agentEnabled && (
-          <div className="settings-subpanel-grid">
-            <div className="settings-field"><span>Agent 提供商</span><SelectField value={agentProvider} onChange={handleAgentProviderChange} ariaLabel="Agent 提供商" disabled={isGuest || modelSave.isPending} options={MODEL_PROVIDER_OPTIONS} /><small>火山引擎方舟 Agent Plan 请使用专属 /api/plan/v3 端点与专属 API Key。</small></div>
-            <label><span>Agent 模型名称</span><input aria-label="Agent 模型名称" type="text" required maxLength={120} value={agentModel} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentModel(event.target.value)} placeholder="推荐默认：doubao-seed-2.1-pro（进阶 2.5x）" /><small>推荐主模型 doubao-seed-2.1-pro（2.5x），极速档可选 doubao-seed-2.0-mini（0.25x），标准档可选 doubao-seed-2.1-lite（0.5x）。</small></label>
-            <label><span>Agent API Key</span><input aria-label="Agent API Key" type="password" maxLength={500} autoComplete="new-password" value={agentApiKey} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentApiKey(event.target.value)} placeholder={status?.agent?.apiKeyConfigured ? '已加密保存，留空表示不修改' : '请输入 Agent Plan 专属 API Key'} /><small>{status?.agent?.apiKeyConfigured ? '密钥已加密保存，留空不覆盖。' : '数据库仅保存 AES-GCM 密文，与默认通道密钥隔离。'}</small></label>
-            <label><span>Agent API 地址</span><input aria-label="Agent API 地址" type="url" required maxLength={500} value={agentBaseUrl} disabled={isGuest || modelSave.isPending} onChange={(event) => setAgentBaseUrl(event.target.value)} placeholder="https://ark.cn-beijing.volces.com/api/plan/v3" /><small>仅接受 HTTPS 地址；火山方舟 Agent Plan 勿填按量端点 /api/v3。</small></label>
-            {agentProvider === 'VOLCENGINE_ARK' ? (
-              <>
-                <label>
-                  <span>火山引擎 AccessKey ID（AK）</span>
-                  <input
-                    aria-label="火山引擎 AccessKey ID"
-                    type="password"
-                    maxLength={500}
-                    autoComplete="new-password"
-                    value={agentAccessKey}
-                    disabled={isGuest || modelSave.isPending}
-                    onChange={(event) => setAgentAccessKey(event.target.value)}
-                    placeholder={status?.agent?.controlPlaneCredentialsConfigured ? '已加密保存，留空表示不修改' : '用于控制面自动拉取方舟模型列表'}
-                  />
-                  <small>火山引擎控制台「访问控制 → API 密钥」获取，需具备方舟只读权限（ArkReadOnlyAccess）。</small>
-                </label>
-                <label>
-                  <span>火山引擎 SecretAccessKey（SK）</span>
-                  <input
-                    aria-label="火山引擎 SecretAccessKey"
-                    type="password"
-                    maxLength={500}
-                    autoComplete="new-password"
-                    value={agentSecretKey}
-                    disabled={isGuest || modelSave.isPending}
-                    onChange={(event) => setAgentSecretKey(event.target.value)}
-                    placeholder={status?.agent?.controlPlaneCredentialsConfigured ? '已加密保存，留空表示不修改' : '请输入火山引擎 SecretAccessKey'}
-                  />
-                  <small>仅用于 Signature V4 签名调用 ListArkAgentPlanModel，数据库只保存 AES-GCM 密文。</small>
-                </label>
-              </>
-            ) : null}
-            <div className="settings-subpanel-actions field-span-2">
-              <span className={`model-test-result${agentTest.isError || agentModelSync.isError ? ' is-error' : ''}`} role="status">
-                {agentModelSync.isSuccess
-                  ? `已自动同步 ${agentModelSync.data.syncedCount} 个可用模型`
-                  : agentModelSync.isError
-                    ? agentModelSync.error.message
-                    : agentTest.isSuccess
-                      ? `Agent 连接成功 · ${agentTest.data.model} · ${agentTest.data.latencyMs} ms`
-                      : agentTest.isError
-                        ? agentTest.error.message
-                        : status?.agent?.ready
-                          ? `当前独立通道已就绪：${PROVIDER_LABELS[status.agent.provider] ?? status.agent.provider} / ${status.agent.model}${status.agent.availableModels?.length ? `（已加载 ${status.agent.availableModels.length} 个模型）` : ''}`
-                          : '保存配置后可点击右侧同步模型列表或测试自主 Agent 专用通道。'}
-              </span>
-              <button
-                className="button button-secondary"
-                type="button"
-                disabled={
-                  isGuest
-                  || !status?.agent?.ready
-                  || (status?.agent?.provider === 'VOLCENGINE_ARK' && !status?.agent?.controlPlaneCredentialsConfigured)
-                  || agentModelSync.isPending
-                  || modelSave.isPending
-                }
-                title={
-                  status?.agent?.provider === 'VOLCENGINE_ARK' && !status?.agent?.controlPlaneCredentialsConfigured
-                    ? '请先填写并保存火山引擎 AK/SK'
-                    : undefined
-                }
-                onClick={() => agentModelSync.mutate()}
-              >
-                {agentModelSync.isPending ? '正在同步模型…' : '同步模型列表'}
-              </button>
-              <button className="button button-secondary" type="button" disabled={isGuest || !status?.agent?.ready || agentTest.isPending || modelSave.isPending} onClick={() => agentTest.mutate()}>
-                {agentTest.isPending ? '正在测试 Agent…' : '测试 Agent 连接'}
-              </button>
-            </div>
-          </div>
-        )}
+        <label className="settings-inline-switch">
+          <input aria-label="启用自主 Agent 专用模型" type="checkbox" checked={agentEnabled} disabled={isGuest || agentSave.isPending} onChange={(event) => setAgentEnabled(event.target.checked)} />
+          <span>{agentEnabled ? '已启用独立通道' : '沿用默认模型'}</span>
+        </label>
       </div>
 
-      {usageModels.length > 0 && (
-        <div className="settings-subpanel field-span-2">
-          <div className="settings-subpanel-header">
-            <div>
-              <h3>按模型用量统计</h3>
-              <p>基于本系统记录的成功模型调用汇总（用于核对各平台免费额度或套餐消耗）。</p>
-            </div>
-          </div>
-          <div className="settings-usage-table-wrap">
-            <table className="settings-usage-table">
-              <thead>
-                <tr>
-                  <th>提供商</th>
-                  <th>模型</th>
-                  <th>成功调用</th>
-                  <th>输入 Token</th>
-                  <th>输出 Token</th>
-                  <th>总用量</th>
-                  <th>估算 AFP</th>
-                </tr>
-              </thead>
-              <tbody>
-                {usageModels.map((item) => (
-                  <tr key={`${item.provider}:${item.model}`}>
-                    <td>{PROVIDER_LABELS[item.provider] ?? item.provider}</td>
-                    <td><code>{item.model}</code></td>
-                    <td>{item.successfulCalls.toLocaleString()}</td>
-                    <td>{item.inputTokens.toLocaleString()}</td>
-                    <td>{item.outputTokens.toLocaleString()}</td>
-                    <td><strong>{item.totalTokens.toLocaleString()}</strong></td>
-                    <td>{item.estimatedAfp != null && item.provider === 'VOLCENGINE_ARK' ? `${formatAfpValue(item.estimatedAfp)} AFP` : '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      {agentEnabled && (
+        <>
+          <div className="settings-field"><span>Agent 提供商</span><SelectField value={agentProvider} onChange={handleAgentProviderChange} ariaLabel="Agent 提供商" disabled={isGuest || agentSave.isPending} options={MODEL_PROVIDER_OPTIONS} /><small>火山引擎方舟 Agent Plan 请使用专属 /api/plan/v3 端点与专属 API Key。</small></div>
+          <label><span>Agent 模型名称</span><input aria-label="Agent 模型名称" type="text" required maxLength={120} value={agentModel} disabled={isGuest || agentSave.isPending} onChange={(event) => setAgentModel(event.target.value)} placeholder="推荐默认：doubao-seed-2.1-pro（进阶 2.5x）" /><small>推荐主模型 doubao-seed-2.1-pro（2.5x），极速档可选 doubao-seed-2.0-mini（0.25x），标准档可选 doubao-seed-2.1-lite（0.5x）。</small></label>
+          <label><span>Agent API Key</span><input aria-label="Agent API Key" type="password" maxLength={500} autoComplete="new-password" value={agentApiKey} disabled={isGuest || agentSave.isPending} onChange={(event) => setAgentApiKey(event.target.value)} placeholder={status?.agent?.apiKeyConfigured ? '已加密保存，留空表示不修改' : '请输入 Agent Plan 专属 API Key'} /><small>{status?.agent?.apiKeyConfigured ? '密钥已加密保存，留空不覆盖。' : '数据库仅保存 AES-GCM 密文，与默认通道密钥隔离。'}</small></label>
+          <label><span>Agent API 地址</span><input aria-label="Agent API 地址" type="url" required maxLength={500} value={agentBaseUrl} disabled={isGuest || agentSave.isPending} onChange={(event) => setAgentBaseUrl(event.target.value)} placeholder="https://ark.cn-beijing.volces.com/api/plan/v3" /><small>仅接受 HTTPS 地址；火山方舟 Agent Plan 勿填按量端点 /api/v3。</small></label>
+          {agentProvider === 'VOLCENGINE_ARK' ? (
+            <>
+              <label>
+                <span>火山引擎 AccessKey ID（AK）</span>
+                <input
+                  aria-label="火山引擎 AccessKey ID"
+                  type="password"
+                  maxLength={500}
+                  autoComplete="new-password"
+                  value={agentAccessKey}
+                  disabled={isGuest || agentSave.isPending}
+                  onChange={(event) => setAgentAccessKey(event.target.value)}
+                  placeholder={status?.agent?.controlPlaneCredentialsConfigured ? '已加密保存，留空表示不修改' : '用于控制面自动拉取方舟模型列表'}
+                />
+                <small>火山引擎控制台「访问控制 → API 密钥」获取，需具备方舟只读权限（ArkReadOnlyAccess）。</small>
+              </label>
+              <label>
+                <span>火山引擎 SecretAccessKey（SK）</span>
+                <input
+                  aria-label="火山引擎 SecretAccessKey"
+                  type="password"
+                  maxLength={500}
+                  autoComplete="new-password"
+                  value={agentSecretKey}
+                  disabled={isGuest || agentSave.isPending}
+                  onChange={(event) => setAgentSecretKey(event.target.value)}
+                  placeholder={status?.agent?.controlPlaneCredentialsConfigured ? '已加密保存，留空表示不修改' : '请输入火山引擎 SecretAccessKey'}
+                />
+                <small>仅用于 Signature V4 签名调用 ListArkAgentPlanModel，数据库只保存 AES-GCM 密文。</small>
+              </label>
+            </>
+          ) : null}
+        </>
       )}
+
       <div className="settings-form-actions">
-        <span className={`model-test-result${modelTest.isError || modelSave.isError ? ' is-error' : ''}`} role="status">
-          {modelTest.isSuccess ? `连接成功 · ${modelTest.data.latencyMs} ms · ${modelTest.data.responsePreview}` : modelTest.isError ? modelTest.error.message : modelSave.isSuccess ? '配置已加密保存。' : modelSave.isError ? modelSave.error.message : '请先保存配置，再测试连接。测试会产生一次极少量模型调用。'}
+        <span className={`model-test-result${agentTest.isError || agentModelSync.isError || agentSave.isError ? ' is-error' : ''}`} role="status">
+          {statusText}
         </span>
-        <button className="button button-secondary" type="button" disabled={isGuest || !status?.apiKeyConfigured || modelTest.isPending || modelSave.isPending} title={isGuest ? '游客模式不能调用模型' : undefined} onClick={() => modelTest.mutate()}>{modelTest.isPending ? '正在连接…' : '测试连接'}</button>
-        <button className="button button-primary" type="submit" disabled={isGuest || modelSave.isPending || !model.trim() || !baseUrl.trim() || (!status?.apiKeyConfigured && !apiKey.trim()) || !agentCanSave}>{modelSave.isPending ? '保存中…' : '保存配置'}</button>
+        {agentEnabled && (
+          <>
+            <button
+              className="button button-secondary"
+              type="button"
+              disabled={
+                isGuest
+                || !status?.agent?.ready
+                || (status?.agent?.provider === 'VOLCENGINE_ARK' && !status?.agent?.controlPlaneCredentialsConfigured)
+                || agentModelSync.isPending
+                || agentSave.isPending
+              }
+              title={
+                status?.agent?.provider === 'VOLCENGINE_ARK' && !status?.agent?.controlPlaneCredentialsConfigured
+                  ? '请先填写并保存火山引擎 AK/SK'
+                  : undefined
+              }
+              onClick={() => agentModelSync.mutate()}
+            >
+              {agentModelSync.isPending ? '正在同步模型…' : '同步模型列表'}
+            </button>
+            <button className="button button-secondary" type="button" disabled={isGuest || !status?.agent?.ready || agentTest.isPending || agentSave.isPending} onClick={() => agentTest.mutate()}>
+              {agentTest.isPending ? '正在测试 Agent…' : '测试 Agent 连接'}
+            </button>
+          </>
+        )}
+        <button className="button button-primary" type="submit" disabled={isGuest || agentSave.isPending || !canSaveAgent}>
+          {agentSave.isPending ? '保存中…' : '保存 Agent 配置'}
+        </button>
       </div>
     </form>
+  )
+}
+
+function ModelUsageSummaryCard({ status }: { status?: AiModelStatus }) {
+  const usageModels = status?.usage?.models ?? []
+  if (usageModels.length === 0) return null
+  return (
+    <section className="surface settings-section">
+      <div className="panel-header">
+        <div>
+          <h2>按模型用量统计</h2>
+          <p>基于本系统记录的成功模型调用汇总（用于核对各平台免费额度或套餐消耗）。</p>
+        </div>
+      </div>
+      <div className="settings-usage-table-wrap">
+        <table className="settings-usage-table">
+          <thead>
+            <tr>
+              <th>提供商</th>
+              <th>模型</th>
+              <th>成功调用</th>
+              <th>输入 Token</th>
+              <th>输出 Token</th>
+              <th>总用量</th>
+              <th>估算 AFP</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usageModels.map((item) => (
+              <tr key={`${item.provider}:${item.model}`}>
+                <td>{PROVIDER_LABELS[item.provider] ?? item.provider}</td>
+                <td><code>{item.model}</code></td>
+                <td>{item.successfulCalls.toLocaleString()}</td>
+                <td>{item.inputTokens.toLocaleString()}</td>
+                <td>{item.outputTokens.toLocaleString()}</td>
+                <td><strong>{item.totalTokens.toLocaleString()}</strong></td>
+                <td>{item.estimatedAfp != null && item.provider === 'VOLCENGINE_ARK' ? `${formatAfpValue(item.estimatedAfp)} AFP` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
 }
 
@@ -452,13 +496,34 @@ function SettingsPageView({
   const telegramAccount = telegramQuery.data
   const feishuAccount = feishuQuery.data
 
-  const modelStatusLabel = modelQuery.isPending
+  const defaultModelStatusLabel = modelQuery.isPending
     ? '检查中'
     : modelStatus?.ready
       ? '已就绪'
       : modelStatus?.apiKeyConfigured
         ? '主密钥不可用'
         : '待配置'
+
+  const agentModelStatusLabel = modelQuery.isPending
+    ? '检查中'
+    : modelStatus?.agent?.ready
+      ? '已就绪'
+      : modelStatus?.agent?.apiKeyConfigured
+        ? '主密钥不可用'
+        : '未启用（沿用默认）'
+
+  const anyModelReady = Boolean(modelStatus?.ready || modelStatus?.agent?.ready)
+  const hubModelStatusLabel = modelQuery.isPending
+    ? '检查中'
+    : modelStatus?.ready && modelStatus?.agent?.ready
+      ? '双通道已就绪'
+      : modelStatus?.ready
+        ? '已就绪'
+        : modelStatus?.agent?.ready
+          ? 'Agent 已就绪'
+          : (modelStatus?.apiKeyConfigured || modelStatus?.agent?.apiKeyConfigured)
+            ? '主密钥不可用'
+            : '待配置'
 
   const emailStatusLabel = emailQuery.isPending
     ? '检查中'
@@ -579,23 +644,21 @@ function SettingsPageView({
                       <p>默认主模型、知识库向量模型与方舟 Agent Plan 独立通道</p>
                     </div>
                   </div>
-                  <span className={`status-badge ${modelStatus?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
-                    {modelStatus?.ready ? <CheckCircle size={11} /> : null}{modelStatusLabel}
+                  <span className={`status-badge ${anyModelReady ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {anyModelReady ? <CheckCircle size={11} /> : null}{hubModelStatusLabel}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
                     <span>默认主模型</span>
-                    <strong>{modelStatus?.model || '未配置'}</strong>
+                    <strong>{modelStatus?.apiKeyConfigured ? modelStatus.model : '未配置'}</strong>
                   </div>
                   <div>
-                    <span>配置来源</span>
+                    <span>自主 Agent 模型</span>
                     <strong>
-                      {modelStatus?.configScope === 'PERSONAL'
-                        ? '已配置个人模型'
-                        : modelStatus?.configScope === 'TEAM_FALLBACK'
-                          ? '沿用团队默认兜底'
-                          : '待配置个人 Key'}
+                      {modelStatus?.agent?.enabled
+                        ? (modelStatus.agent.model || '已启用独立通道')
+                        : '沿用默认模型'}
                     </strong>
                   </div>
                 </div>
@@ -874,17 +937,39 @@ function SettingsPageView({
           </div>
 
           {section === 'model' ? (
-            <section className="surface settings-section" id="model">
-              <div className="panel-header">
-                <div><h2>AI 模型</h2><p>支持默认模型（MCP 助手与知识库）与自主 Agent 专用通道（如火山引擎方舟 Agent Plan）分流</p></div>
-                <span className={`status-badge ${modelStatus?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
-                  {modelStatus?.ready ? <CheckCircle size={11} /> : null}{modelStatusLabel}
-                </span>
-              </div>
-              {modelQuery.isPending
-                ? <div className="settings-form" role="status">正在读取模型配置…</div>
-                : <AiModelSettingsForm status={modelStatus} isGuest={isGuest} />}
-            </section>
+            <>
+              <section className="surface settings-section" id="model">
+                <div className="panel-header">
+                  <div>
+                    <h2>默认 AI 模型</h2>
+                    <p>用于 MCP 轻辅助模式、企业知识库问答、向量检索与聊天分析，与自主 Agent 通道独立保存</p>
+                  </div>
+                  <span className={`status-badge ${modelStatus?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {modelStatus?.ready ? <CheckCircle size={11} /> : null}{defaultModelStatusLabel}
+                  </span>
+                </div>
+                {modelQuery.isPending
+                  ? <div className="settings-form" role="status">正在读取默认模型配置…</div>
+                  : <DefaultAiModelForm status={modelStatus} isGuest={isGuest} />}
+              </section>
+
+              <section className="surface settings-section" id="agent-model">
+                <div className="panel-header">
+                  <div>
+                    <h2>自主 Agent 专用模型</h2>
+                    <p>用于自主 Agent 空间的多步规划与总结（如火山引擎方舟 Agent Plan），单独加密保存</p>
+                  </div>
+                  <span className={`status-badge ${modelStatus?.agent?.ready ? 'status-success' : modelQuery.isError ? 'status-error' : 'status-muted'}`}>
+                    {modelStatus?.agent?.ready ? <CheckCircle size={11} /> : null}{agentModelStatusLabel}
+                  </span>
+                </div>
+                {modelQuery.isPending
+                  ? <div className="settings-form" role="status">正在读取 Agent 模型配置…</div>
+                  : <AgentAiModelForm status={modelStatus} isGuest={isGuest} />}
+              </section>
+
+              {!modelQuery.isPending ? <ModelUsageSummaryCard status={modelStatus} /> : null}
+            </>
           ) : null}
 
           {section === 'email' ? (

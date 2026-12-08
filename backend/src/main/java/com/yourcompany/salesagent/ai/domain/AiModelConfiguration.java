@@ -130,6 +130,15 @@ public class AiModelConfiguration {
 		return configuration;
 	}
 
+	public static AiModelConfiguration createAgentOnly(UUID organizationId, Instant now) {
+		var configuration = new AiModelConfiguration();
+		configuration.organizationId = organizationId;
+		configuration.encryptionVersion = 1;
+		configuration.createdAt = now;
+		configuration.updatedAt = now;
+		return configuration;
+	}
+
 	public void update(String modelName, String baseUrl, String encryptedApiKey, Instant now) {
 		update(this.provider, modelName, this.embeddingModel, baseUrl, encryptedApiKey, now);
 	}
@@ -224,6 +233,12 @@ public class AiModelConfiguration {
 		this.agentAfpBaseline30d = baseline30d;
 		this.agentAfpCalibratedAt = calibratedAt;
 		this.updatedAt = now;
+	}
+
+	public boolean hasDefaultModelConfiguration() {
+		return StringUtils.hasText(modelName)
+				&& StringUtils.hasText(baseUrl)
+				&& StringUtils.hasText(encryptedApiKey);
 	}
 
 	public boolean hasCustomAgentConfiguration() {

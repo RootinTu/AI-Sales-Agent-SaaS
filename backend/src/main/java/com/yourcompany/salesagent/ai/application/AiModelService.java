@@ -24,6 +24,7 @@ import org.springframework.util.StringUtils;
 import com.yourcompany.salesagent.ai.api.AiAgentAfpCalibrationRequest;
 import com.yourcompany.salesagent.ai.api.AiAgentModelStatusResponse;
 import com.yourcompany.salesagent.ai.api.AiAgentModelSyncResponse;
+import com.yourcompany.salesagent.ai.api.AiAgentModelUpdateRequest;
 import com.yourcompany.salesagent.ai.api.AiModelStatusResponse;
 import com.yourcompany.salesagent.ai.api.AiModelTestResponse;
 import com.yourcompany.salesagent.ai.api.AiModelUpdateRequest;
@@ -162,15 +163,30 @@ public class AiModelService {
 				: fallbackOrganizationId;
 	}
 
-	private ResolvedStoredConfig resolveStoredConfiguration(UUID organizationId, UUID memberId) {
+	private ResolvedStoredConfig resolveDefaultConfiguration(UUID organizationId, UUID memberId) {
 		if (memberId != null && memberConfigurationMapper != null) {
 			var personal = memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId);
-			if (personal != null) {
+			if (personal != null && personal.hasDefaultModelConfiguration()) {
 				return new ResolvedStoredConfig(personal, true);
 			}
 		}
 		var team = configurationMapper.selectById(organizationId);
-		return team != null ? new ResolvedStoredConfig(team, false) : null;
+		return team != null && team.hasDefaultModelConfiguration()
+				? new ResolvedStoredConfig(team, false)
+				: null;
+	}
+
+	private ResolvedStoredConfig resolveAgentConfiguration(UUID organizationId, UUID memberId) {
+		if (memberId != null && memberConfigurationMapper != null) {
+			var personal = memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId);
+			if (personal != null && personal.hasCustomAgentConfiguration()) {
+				return new ResolvedStoredConfig(personal, true);
+			}
+		}
+		var team = configurationMapper.selectById(organizationId);
+		return team != null && team.hasCustomAgentConfiguration()
+				? new ResolvedStoredConfig(team, false)
+				: null;
 	}
 
 	@Transactional(readOnly = true)
@@ -180,8 +196,16 @@ public class AiModelService {
 
 	@Transactional(readOnly = true)
 	public AiModelStatusResponse status(UUID organizationId, UUID memberId) {
-		var resolved = resolveStoredConfiguration(organizationId, memberId);
-		if (resolved == null) {
+		var defaultResolved = resolveDefaultConfiguration(organizationId, memberId);
+		var agentResolved = resolveAgentConfiguration(organizationId, memberId);
+		var agentStatusResponse = agentResolved == null
+				? defaultAgentStatus()
+				: agentStatus(cipherScopeId(organizationId, agentResolved.configuration()), agentResolved.configuration());
+		var usageConfig = agentResolved != null
+				? agentResolved.configuration()
+				: (defaultResolved != null ? defaultResolved.configuration() : null);
+		if (defaultResolved == null) {
+			var agentPersonal = agentResolved != null && agentResolved.personal();
 			return new AiModelStatusResponse(
 					"QWEN",
 					properties.model(),
@@ -190,14 +214,15 @@ public class AiModelService {
 					false,
 					false,
 					"MISSING_API_KEY",
-					usageSummary(organizationId, memberId, null),
-					defaultAgentStatus(),
-					"UNCONFIGURED",
-					false);
+					usageSummary(organizationId, memberId, usageConfig),
+					agentStatusResponse,
+					agentPersonal ? "PERSONAL" : "UNCONFIGURED",
+					agentPersonal);
 		}
-		var configuration = resolved.configuration();
+		var configuration = defaultResolved.configuration();
 		var cipherScope = cipherScopeId(organizationId, configuration);
 		var ready = canDecrypt(cipherScope, configuration.getEncryptedApiKey());
+		var personalConfigured = defaultResolved.personal() || (agentResolved != null && agentResolved.personal());
 		return new AiModelStatusResponse(
 				configuration.getProvider(),
 				configuration.getModelName(),
@@ -206,10 +231,10 @@ public class AiModelService {
 				true,
 				ready,
 				ready ? "READY" : "ENCRYPTION_KEY_UNAVAILABLE",
-				usageSummary(organizationId, memberId, configuration),
-				agentStatus(cipherScope, configuration),
-				resolved.personal() ? "PERSONAL" : "TEAM_FALLBACK",
-				resolved.personal());
+				usageSummary(organizationId, memberId, usageConfig),
+				agentStatusResponse,
+				defaultResolved.personal() ? "PERSONAL" : "TEAM_FALLBACK",
+				personalConfigured);
 	}
 
 	/**
@@ -218,7 +243,10 @@ public class AiModelService {
 	 */
 	@Transactional
 	public AiModelStatusResponse calibrateAgentAfp(UUID organizationId, UUID memberId, AiAgentAfpCalibrationRequest request) {
-		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		var resolved = resolveAgentConfiguration(organizationId, memberId);
+		if (resolved == null) {
+			resolved = resolveDefaultConfiguration(organizationId, memberId);
+		}
 		if (resolved == null) {
 			throw new AiModelNotConfiguredException("请先在设置中配置并保存 AI 模型后再校准 AFP 用量。");
 		}
@@ -298,53 +326,125 @@ public class AiModelService {
 		}
 
 		if (Boolean.TRUE.equals(request.agentEnabled())) {
-			if (!StringUtils.hasText(request.agentModel())) {
-				throw new AiModelConfigurationException("启用自主 Agent 专用模型时必须填写模型名称");
-			}
-			if (!StringUtils.hasText(request.agentBaseUrl())) {
-				throw new AiModelConfigurationException("启用自主 Agent 专用模型时必须填写 API 地址");
-			}
-			validateBaseUrl(request.agentBaseUrl(), "自主 Agent API 地址必须是有效的 HTTPS 地址");
-			var encryptedAgentKey = configuration.getEncryptedAgentApiKey();
-			if (StringUtils.hasText(request.agentApiKey())) {
-				encryptedAgentKey = secretCipher.encrypt(cipherScope, request.agentApiKey().strip());
-			}
-			if (!StringUtils.hasText(encryptedAgentKey)) {
-				throw new AiModelConfigurationException("首次启用自主 Agent 专用模型时必须输入 API Key");
-			}
-			var agentProvider = StringUtils.hasText(request.agentProvider())
-					? request.agentProvider().strip()
-					: DEFAULT_AGENT_PROVIDER;
-			var normalizedAgentModel = request.agentModel().strip();
-			var serializedAvailableModels = request.agentAvailableModels() != null
-					? serializeAvailableModels(normalizedAgentModel, request.agentAvailableModels())
-					: configuration.getAgentAvailableModels();
-			configuration.updateAgentConfiguration(
-					agentProvider,
-					normalizedAgentModel,
-					request.agentBaseUrl().strip(),
-					encryptedAgentKey,
-					serializedAvailableModels,
+			applyAgentConfiguration(
+					cipherScope,
+					configuration,
+					request.agentProvider(),
+					request.agentModel(),
+					request.agentBaseUrl(),
+					request.agentApiKey(),
+					request.agentAvailableModels(),
+					request.agentAccessKey(),
+					request.agentSecretKey(),
 					now);
-			var hasNewAk = StringUtils.hasText(request.agentAccessKey());
-			var hasNewSk = StringUtils.hasText(request.agentSecretKey());
-			if (hasNewAk || hasNewSk) {
-				var encryptedAk = hasNewAk
-						? secretCipher.encrypt(cipherScope, request.agentAccessKey().strip())
-						: configuration.getEncryptedAgentAccessKey();
-				var encryptedSk = hasNewSk
-						? secretCipher.encrypt(cipherScope, request.agentSecretKey().strip())
-						: configuration.getEncryptedAgentSecretKey();
-				if (!StringUtils.hasText(encryptedAk) || !StringUtils.hasText(encryptedSk)) {
-					throw new AiModelConfigurationException("配置火山引擎控制面凭证时，请同时填写 AccessKey ID 和 SecretAccessKey");
-				}
-				configuration.updateAgentControlPlaneCredentials(encryptedAk, encryptedSk, now);
-			}
 		}
 		else if (Boolean.FALSE.equals(request.agentEnabled())) {
 			configuration.clearAgentConfiguration(now);
 		}
 
+		persistConfiguration(configuration, usePersonalStore, inserting);
+		return status(organizationId, memberId);
+	}
+
+	@Transactional
+	public AiModelStatusResponse updateAgent(UUID organizationId, AiAgentModelUpdateRequest request) {
+		return updateAgent(organizationId, null, request);
+	}
+
+	@Transactional
+	public AiModelStatusResponse updateAgent(UUID organizationId, UUID memberId, AiAgentModelUpdateRequest request) {
+		boolean usePersonalStore = memberId != null && memberConfigurationMapper != null;
+		var configuration = usePersonalStore
+				? memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId)
+				: configurationMapper.selectById(organizationId);
+		var now = clock.instant();
+		if (!request.enabled()) {
+			if (configuration != null) {
+				configuration.clearAgentConfiguration(now);
+				persistConfiguration(configuration, usePersonalStore, false);
+			}
+			return status(organizationId, memberId);
+		}
+
+		var cipherScope = cipherScopeId(organizationId, configuration);
+		boolean inserting = configuration == null;
+		if (inserting) {
+			configuration = AiModelConfiguration.createAgentOnly(organizationId, now);
+			if (usePersonalStore) {
+				configuration.setMemberId(memberId);
+			}
+		}
+		applyAgentConfiguration(
+				cipherScope,
+				configuration,
+				request.provider(),
+				request.model(),
+				request.baseUrl(),
+				request.apiKey(),
+				request.availableModels(),
+				request.accessKey(),
+				request.secretKey(),
+				now);
+		persistConfiguration(configuration, usePersonalStore, inserting);
+		return status(organizationId, memberId);
+	}
+
+	private void applyAgentConfiguration(
+			UUID cipherScope,
+			AiModelConfiguration configuration,
+			String rawAgentProvider,
+			String rawAgentModel,
+			String rawAgentBaseUrl,
+			String rawAgentApiKey,
+			List<String> rawAvailableModels,
+			String rawAgentAccessKey,
+			String rawAgentSecretKey,
+			Instant now) {
+		if (!StringUtils.hasText(rawAgentModel)) {
+			throw new AiModelConfigurationException("启用自主 Agent 专用模型时必须填写模型名称");
+		}
+		if (!StringUtils.hasText(rawAgentBaseUrl)) {
+			throw new AiModelConfigurationException("启用自主 Agent 专用模型时必须填写 API 地址");
+		}
+		validateBaseUrl(rawAgentBaseUrl, "自主 Agent API 地址必须是有效的 HTTPS 地址");
+		var encryptedAgentKey = configuration.getEncryptedAgentApiKey();
+		if (StringUtils.hasText(rawAgentApiKey)) {
+			encryptedAgentKey = secretCipher.encrypt(cipherScope, rawAgentApiKey.strip());
+		}
+		if (!StringUtils.hasText(encryptedAgentKey)) {
+			throw new AiModelConfigurationException("首次启用自主 Agent 专用模型时必须输入 API Key");
+		}
+		var agentProvider = StringUtils.hasText(rawAgentProvider)
+				? rawAgentProvider.strip()
+				: DEFAULT_AGENT_PROVIDER;
+		var normalizedAgentModel = rawAgentModel.strip();
+		var serializedAvailableModels = rawAvailableModels != null
+				? serializeAvailableModels(normalizedAgentModel, rawAvailableModels)
+				: configuration.getAgentAvailableModels();
+		configuration.updateAgentConfiguration(
+				agentProvider,
+				normalizedAgentModel,
+				rawAgentBaseUrl.strip(),
+				encryptedAgentKey,
+				serializedAvailableModels,
+				now);
+		var hasNewAk = StringUtils.hasText(rawAgentAccessKey);
+		var hasNewSk = StringUtils.hasText(rawAgentSecretKey);
+		if (hasNewAk || hasNewSk) {
+			var encryptedAk = hasNewAk
+					? secretCipher.encrypt(cipherScope, rawAgentAccessKey.strip())
+					: configuration.getEncryptedAgentAccessKey();
+			var encryptedSk = hasNewSk
+					? secretCipher.encrypt(cipherScope, rawAgentSecretKey.strip())
+					: configuration.getEncryptedAgentSecretKey();
+			if (!StringUtils.hasText(encryptedAk) || !StringUtils.hasText(encryptedSk)) {
+				throw new AiModelConfigurationException("配置火山引擎控制面凭证时，请同时填写 AccessKey ID 和 SecretAccessKey");
+			}
+			configuration.updateAgentControlPlaneCredentials(encryptedAk, encryptedSk, now);
+		}
+	}
+
+	private void persistConfiguration(AiModelConfiguration configuration, boolean usePersonalStore, boolean inserting) {
 		if (usePersonalStore) {
 			if (inserting) {
 				memberConfigurationMapper.insert(configuration);
@@ -359,7 +459,6 @@ public class AiModelService {
 		else {
 			configurationMapper.updateById(configuration);
 		}
-		return status(organizationId, memberId);
 	}
 
 	@Transactional(readOnly = true)
@@ -380,7 +479,7 @@ public class AiModelService {
 
 	@Transactional(readOnly = true)
 	public AiModelTestResponse testAgentConnection(UUID organizationId, UUID memberId) {
-		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		var resolved = resolveAgentConfiguration(organizationId, memberId);
 		var stored = resolved == null ? null : resolved.configuration();
 		if (stored == null || !stored.hasCustomAgentConfiguration()) {
 			throw new AiModelNotConfiguredException("尚未配置自主 Agent 专用模型，请先开启并保存配置。");
@@ -395,7 +494,7 @@ public class AiModelService {
 	 */
 	@Transactional
 	public AiAgentModelSyncResponse syncAgentModels(UUID organizationId, UUID memberId) {
-		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		var resolved = resolveAgentConfiguration(organizationId, memberId);
 		var configuration = resolved == null ? null : resolved.configuration();
 		if (configuration == null || !configuration.hasCustomAgentConfiguration()) {
 			throw new AiModelNotConfiguredException("尚未启用自主 Agent 专用通道，请先在「设置 → AI 模型」开启并保存配置。");
@@ -476,9 +575,9 @@ public class AiModelService {
 	}
 
 	private AiModelRuntimeConfiguration decryptStoredRuntimeConfiguration(UUID organizationId, UUID memberId) {
-		var resolved = resolveStoredConfiguration(organizationId, memberId);
+		var resolved = resolveDefaultConfiguration(organizationId, memberId);
 		if (resolved == null) {
-			throw new AiModelNotConfiguredException("请先在设置中配置 AI 模型 API Key。");
+			throw new AiModelNotConfiguredException("请先在设置中配置默认 AI 模型 API Key。");
 		}
 		var configuration = resolved.configuration();
 		try {
@@ -519,36 +618,38 @@ public class AiModelService {
 
 	/**
 	 * 解析自主 Agent 运行时模型配置（支持对话内一键切换模型）。
-	 * 优先读取成员个人专属 AI 配置，未配置时自动回退团队默认配置。
+	 * 默认模型与自主 Agent 专用模型独立解析：各自优先读取个人专属配置，未配置时回退团队兜底。
 	 */
 	@Transactional(readOnly = true)
 	public ResolvedAgentModel resolveAgentRuntimeConfiguration(UUID organizationId, UUID memberId, String requestedModel) {
-		var resolved = resolveStoredConfiguration(organizationId, memberId);
-		if (resolved == null) {
-			throw new AiModelNotConfiguredException("请先在设置中配置 AI 模型 API Key。");
+		var agentResolved = resolveAgentConfiguration(organizationId, memberId);
+		var defaultResolved = resolveDefaultConfiguration(organizationId, memberId);
+		if (agentResolved == null && defaultResolved == null) {
+			throw new AiModelNotConfiguredException("请先在设置中配置默认 AI 模型或自主 Agent 专用模型。");
 		}
-		var configuration = resolved.configuration();
 		var targetModel = StringUtils.hasText(requestedModel) ? requestedModel.strip() : null;
-		var cipherScope = cipherScopeId(organizationId, configuration);
-		if (configuration.hasCustomAgentConfiguration()) {
-			var availableModels = resolveAvailableAgentModels(configuration);
+		if (agentResolved != null) {
+			var agentConfiguration = agentResolved.configuration();
+			var cipherScope = cipherScopeId(organizationId, agentConfiguration);
+			var availableModels = resolveAvailableAgentModels(agentConfiguration);
 			if (targetModel == null) {
 				return new ResolvedAgentModel(
-						decryptAgentConfiguration(cipherScope, configuration, configuration.getAgentModelName()),
+						decryptAgentConfiguration(cipherScope, agentConfiguration, agentConfiguration.getAgentModelName()),
 						true);
 			}
 			if (availableModels.contains(targetModel)) {
 				return new ResolvedAgentModel(
-						decryptAgentConfiguration(cipherScope, configuration, targetModel),
+						decryptAgentConfiguration(cipherScope, agentConfiguration, targetModel),
 						true);
 			}
-			if (targetModel.equals(configuration.getModelName())) {
+			if (defaultResolved != null && targetModel.equals(defaultResolved.configuration().getModelName())) {
 				requireAvailableTokenQuota(organizationId, memberId);
 				return new ResolvedAgentModel(decryptStoredRuntimeConfiguration(organizationId, memberId), false);
 			}
 			throw new AiModelConfigurationException("不支持切换到未配置的 Agent 模型：" + targetModel);
 		}
-		if (targetModel != null && !targetModel.equals(configuration.getModelName())) {
+		var defaultConfiguration = defaultResolved.configuration();
+		if (targetModel != null && !targetModel.equals(defaultConfiguration.getModelName())) {
 			throw new AiModelConfigurationException("当前未启用自主 Agent 独立通道，不支持切换到模型：" + targetModel);
 		}
 		requireAvailableTokenQuota(organizationId, memberId);
@@ -558,7 +659,7 @@ public class AiModelService {
 	@Transactional(readOnly = true)
 	public Optional<AiModelRuntimeConfiguration> findRuntimeConfiguration(UUID organizationId) {
 		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
+		if (configuration == null || !configuration.hasDefaultModelConfiguration()) {
 			return Optional.empty();
 		}
 		try {

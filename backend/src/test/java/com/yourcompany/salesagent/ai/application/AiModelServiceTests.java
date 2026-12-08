@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.yourcompany.salesagent.ai.api.AiAgentModelUpdateRequest;
 import com.yourcompany.salesagent.ai.api.AiModelUpdateRequest;
 import com.yourcompany.salesagent.ai.domain.AiModelConfiguration;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelConfigurationMapper;
@@ -618,5 +619,80 @@ class AiModelServiceTests {
 		var testRes = service.testConnection(orgB, memberB);
 		assertThat(testRes.status()).isEqualTo("CONNECTED");
 		verify(cipher, org.mockito.Mockito.atLeastOnce()).decrypt(orgA, "v1.enc-from-orgA");
+	}
+
+	@Test
+	void defaultAndAgentModelsCanBeSavedAndDisabledIndependently() {
+		var orgId = UUID.fromString("00000000-0000-0000-0000-000000000021");
+		var memberId = UUID.fromString("00000000-0000-0000-0000-000000000022");
+		var storedRef = new java.util.concurrent.atomic.AtomicReference<AiModelConfiguration>();
+
+		var teamMapper = mock(AiModelConfigurationMapper.class);
+		var memberMapper = mock(MemberAiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var client = mock(AiOrchestrationClient.class);
+
+		when(memberMapper.selectByOrgAndMember(orgId, memberId)).thenAnswer(inv -> storedRef.get());
+		org.mockito.Mockito.doAnswer(inv -> {
+			storedRef.set(inv.getArgument(0));
+			return 1;
+		}).when(memberMapper).insert(any());
+		org.mockito.Mockito.doAnswer(inv -> {
+			storedRef.set(inv.getArgument(0));
+			return 1;
+		}).when(memberMapper).update(any());
+
+		when(cipher.encrypt(orgId, "ark-only-key")).thenReturn("v1.enc-ark");
+		when(cipher.decrypt(orgId, "v1.enc-ark")).thenReturn("ark-only-key");
+		when(cipher.encrypt(orgId, "qwen-default-key")).thenReturn("v1.enc-qwen");
+		when(cipher.decrypt(orgId, "v1.enc-qwen")).thenReturn("qwen-default-key");
+
+		var service = new AiModelService(
+				client,
+				teamMapper,
+				memberMapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock,
+				mock(AgentModelCatalogSyncClient.class));
+
+		// 1. 在未配置默认 AI 模型的情况下，单独保存自主 Agent 专用模型
+		var afterAgentOnly = service.updateAgent(orgId, memberId, new AiAgentModelUpdateRequest(
+				true,
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"ark-only-key"));
+		assertThat(afterAgentOnly.apiKeyConfigured()).isFalse();
+		assertThat(afterAgentOnly.ready()).isFalse();
+		assertThat(afterAgentOnly.agent().enabled()).isTrue();
+		assertThat(afterAgentOnly.agent().ready()).isTrue();
+		assertThat(afterAgentOnly.agent().model()).isEqualTo("doubao-seed-2.1-pro");
+
+		var resolvedAgent = service.resolveAgentRuntimeConfiguration(orgId, memberId, null);
+		assertThat(resolvedAgent.independentChannel()).isTrue();
+		assertThat(resolvedAgent.configuration().apiKey()).isEqualTo("ark-only-key");
+
+		// 2. 随后单独保存默认 AI 模型，不覆盖已保存的自主 Agent 配置
+		var afterDefaultSave = service.update(orgId, memberId, new AiModelUpdateRequest(
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"qwen-default-key"));
+		assertThat(afterDefaultSave.ready()).isTrue();
+		assertThat(afterDefaultSave.model()).isEqualTo("qwen4-max");
+		assertThat(afterDefaultSave.agent().enabled()).isTrue();
+		assertThat(afterDefaultSave.agent().ready()).isTrue();
+		assertThat(afterDefaultSave.agent().model()).isEqualTo("doubao-seed-2.1-pro");
+
+		// 3. 单独关闭自主 Agent 通道，不影响已保存的默认 AI 模型
+		var afterDisableAgent = service.updateAgent(orgId, memberId, new AiAgentModelUpdateRequest(
+				false, null, null, null, null));
+		assertThat(afterDisableAgent.ready()).isTrue();
+		assertThat(afterDisableAgent.model()).isEqualTo("qwen4-max");
+		assertThat(afterDisableAgent.agent().enabled()).isFalse();
 	}
 }

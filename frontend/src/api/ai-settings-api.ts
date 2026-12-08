@@ -107,12 +107,30 @@ export interface AiModelUpdateInput {
   agentSecretKey?: string
 }
 
+export interface AiAgentModelUpdateInput {
+  enabled: boolean
+  provider?: AiModelProvider
+  model?: string
+  baseUrl?: string
+  apiKey?: string
+  availableModels?: string[]
+  accessKey?: string
+  secretKey?: string
+}
+
 export function getAiModelStatus() {
   return getJson<AiModelStatus>('/api/v1/ai/model')
 }
 
 export function saveAiModelConfiguration(input: AiModelUpdateInput) {
   return requestJson<AiModelStatus>('/api/v1/ai/model', {
+    method: 'PUT',
+    data: input,
+  })
+}
+
+export function saveAgentModelConfiguration(input: AiAgentModelUpdateInput) {
+  return requestJson<AiModelStatus>('/api/v1/ai/model/agent', {
     method: 'PUT',
     data: input,
   })

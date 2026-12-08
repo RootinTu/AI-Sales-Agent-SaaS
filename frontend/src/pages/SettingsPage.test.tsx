@@ -105,7 +105,7 @@ describe('SettingsPage', () => {
 
     expect(await screen.findAllByText('待配置')).not.toHaveLength(0)
     await user.click(screen.getByRole('button', { name: /AI 模型与自主 Agent/ }))
-    const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')
+    const modelSection = (await screen.findByRole('heading', { name: '默认 AI 模型' })).closest('section')
     expect(modelSection).not.toBeNull()
     const modelForm = within(modelSection!)
     expect(modelForm.getByDisplayValue('qwen-plus')).toBeInTheDocument()
@@ -113,9 +113,9 @@ describe('SettingsPage', () => {
     await user.clear(modelForm.getByLabelText('模型名称'))
     await user.type(modelForm.getByLabelText('模型名称'), 'qwen3.7-plus')
     await user.type(modelForm.getByLabelText('API Key'), 'sk-manual-test')
-    await user.click(modelForm.getByRole('button', { name: '保存配置' }))
+    await user.click(modelForm.getByRole('button', { name: '保存默认模型' }))
 
-    expect(await modelForm.findByText('配置已加密保存。')).toBeInTheDocument()
+    expect(await modelForm.findByText('默认 AI 模型配置已加密保存。')).toBeInTheDocument()
     expect(modelForm.getByLabelText('API Key')).toHaveValue('')
     const saveCall = fetchMock.mock.calls.find(([input, init]) => (
       fetchRequestUrl(input).endsWith('/api/v1/ai/model')
@@ -139,19 +139,19 @@ describe('SettingsPage', () => {
     ))).toBe(true)
   })
 
-  it('支持为自主 Agent 单独配置火山引擎 Agent Plan、测试连接并查看按模型用量', async () => {
+  it('支持在未配置默认模型时独立保存自主 Agent 专用模型、测试连接并查看按模型用量', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = fetchRequestUrl(input)
       const method = fetchRequestMethod(input, init)
-      if (url.endsWith('/api/v1/ai/model') && method === 'PUT') {
+      if (url.endsWith('/api/v1/ai/model/agent') && method === 'PUT') {
         return new Response(JSON.stringify({
           provider: 'QWEN',
-          model: 'qwen4-max',
+          model: 'qwen-plus',
           embeddingModel: 'qwen3.7-text-embedding-flash',
           baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-          apiKeyConfigured: true,
-          ready: true,
-          status: 'READY',
+          apiKeyConfigured: false,
+          ready: false,
+          status: 'MISSING_API_KEY',
           agent: {
             enabled: true,
             provider: 'VOLCENGINE_ARK',
@@ -186,12 +186,12 @@ describe('SettingsPage', () => {
       if (url.endsWith('/api/v1/ai/model')) {
         return new Response(JSON.stringify({
           provider: 'QWEN',
-          model: 'qwen4-max',
+          model: 'qwen-plus',
           embeddingModel: 'qwen3.7-text-embedding-flash',
           baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-          apiKeyConfigured: true,
-          ready: true,
-          status: 'READY',
+          apiKeyConfigured: false,
+          ready: false,
+          status: 'MISSING_API_KEY',
           agent: {
             enabled: false,
             provider: 'VOLCENGINE_ARK',
@@ -235,44 +235,41 @@ describe('SettingsPage', () => {
     )
 
     await user.click(await screen.findByRole('button', { name: /AI 模型与自主 Agent/ }))
-    const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')!
-    const modelForm = within(modelSection)
-    expect(await modelForm.findByText('按模型用量统计')).toBeInTheDocument()
-    expect(modelForm.getByText('qwen4-max')).toBeInTheDocument()
+    const agentSection = (await screen.findByRole('heading', { name: '自主 Agent 专用模型' })).closest('section')!
+    const agentForm = within(agentSection)
+    expect(await screen.findByRole('heading', { name: '按模型用量统计' })).toBeInTheDocument()
+    expect(screen.getByText('qwen4-max')).toBeInTheDocument()
 
-    await user.click(modelForm.getByLabelText('启用自主 Agent 专用模型'))
-    await user.type(modelForm.getByLabelText('Agent 模型名称'), 'doubao-seed-2.1-pro')
-    await user.type(modelForm.getByLabelText('Agent API Key'), 'ark-plan-key')
-    await user.click(modelForm.getByRole('button', { name: '保存配置' }))
+    await user.click(agentForm.getByLabelText('启用自主 Agent 专用模型'))
+    await user.type(agentForm.getByLabelText('Agent 模型名称'), 'doubao-seed-2.1-pro')
+    await user.type(agentForm.getByLabelText('Agent API Key'), 'ark-plan-key')
+    await user.click(agentForm.getByRole('button', { name: '保存 Agent 配置' }))
 
-    expect(await modelForm.findByText('配置已加密保存。')).toBeInTheDocument()
-    expect(modelForm.getByText('doubao-seed-2.1-pro')).toBeInTheDocument()
+    expect(await agentForm.findByText('自主 Agent 模型配置已加密保存。')).toBeInTheDocument()
+    expect(screen.getByText('doubao-seed-2.1-pro')).toBeInTheDocument()
 
     const saveCall = fetchMock.mock.calls.find(([input, init]) => (
-      fetchRequestUrl(input).endsWith('/api/v1/ai/model')
+      fetchRequestUrl(input).endsWith('/api/v1/ai/model/agent')
       && fetchRequestMethod(input, init) === 'PUT'
     ))
+    expect(saveCall).toBeDefined()
     expect(await fetchRequestJson(saveCall![0], saveCall![1])).toEqual({
-      provider: 'QWEN',
-      model: 'qwen4-max',
-      embeddingModel: 'qwen3.7-text-embedding-flash',
-      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      agentEnabled: true,
-      agentProvider: 'VOLCENGINE_ARK',
-      agentModel: 'doubao-seed-2.1-pro',
-      agentBaseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
-      agentApiKey: 'ark-plan-key',
+      enabled: true,
+      provider: 'VOLCENGINE_ARK',
+      model: 'doubao-seed-2.1-pro',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+      apiKey: 'ark-plan-key',
     })
 
-    await user.click(modelForm.getByRole('button', { name: '测试 Agent 连接' }))
-    expect(await modelForm.findByText(/Agent 连接成功 · doubao-seed-2\.1-pro · 412 ms/)).toBeInTheDocument()
+    await user.click(agentForm.getByRole('button', { name: '测试 Agent 连接' }))
+    expect(await agentForm.findByText(/Agent 连接成功 · doubao-seed-2\.1-pro · 412 ms/)).toBeInTheDocument()
   }, 15000)
 
   it('配置火山引擎 AK/SK 后可一键从控制面自动同步模型列表', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = fetchRequestUrl(input)
       const method = fetchRequestMethod(input, init)
-      if (url.endsWith('/api/v1/ai/model') && method === 'PUT') {
+      if (url.endsWith('/api/v1/ai/model/agent') && method === 'PUT') {
         return new Response(JSON.stringify({
           provider: 'QWEN',
           model: 'qwen4-max',
@@ -364,19 +361,19 @@ describe('SettingsPage', () => {
     )
 
     await user.click(await screen.findByRole('button', { name: /AI 模型与自主 Agent/ }))
-    const modelSection = (await screen.findByRole('heading', { name: 'AI 模型' })).closest('section')!
-    const modelForm = within(modelSection)
+    const agentSection = (await screen.findByRole('heading', { name: '自主 Agent 专用模型' })).closest('section')!
+    const agentForm = within(agentSection)
 
-    await user.type(await modelForm.findByLabelText('火山引擎 AccessKey ID'), 'AKLT-test')
-    await user.type(modelForm.getByLabelText('火山引擎 SecretAccessKey'), 'SK-test')
-    await user.click(modelForm.getByRole('button', { name: '保存配置' }))
+    await user.type(await agentForm.findByLabelText('火山引擎 AccessKey ID'), 'AKLT-test')
+    await user.type(agentForm.getByLabelText('火山引擎 SecretAccessKey'), 'SK-test')
+    await user.click(agentForm.getByRole('button', { name: '保存 Agent 配置' }))
 
-    expect(await modelForm.findByText('配置已加密保存。')).toBeInTheDocument()
-    const syncButton = modelForm.getByRole('button', { name: '同步模型列表' })
+    expect(await agentForm.findByText('自主 Agent 模型配置已加密保存。')).toBeInTheDocument()
+    const syncButton = agentForm.getByRole('button', { name: '同步模型列表' })
     expect(syncButton).toBeEnabled()
     await user.click(syncButton)
 
-    expect(await modelForm.findByText('已自动同步 2 个可用模型')).toBeInTheDocument()
+    expect(await agentForm.findByText('已自动同步 2 个可用模型')).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([input, init]) => (
       fetchRequestUrl(input).endsWith('/api/v1/ai/model/agent/sync-models')
       && fetchRequestMethod(input, init) === 'POST'
