@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.3"
+        default: "desktop-v2.0.4"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,14 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.3。
+            AI Sales Agent 2.0.4。
 
-            - 手机 H5 端「Agent模式」工作台精简重构：顶部合并为单行导航条（左侧可滑视图标签 + 右侧「会话」折叠开关与「+ 新建」），「Agent 会话」列表与存本地/存线上开关默认收起、点击即展，显著释放首屏对话视野。
-            - 对话顶栏收拢为单行状态条，移除与底部模型选择器重复的长模型名称、冗长副标题及重复空态大标题，整屏采用 `100dvh` 贴底布局，输入与选模型更顺手。
+            - 全站 H5 移动端（`390×844`）真机兼容性修复与实测验证：
+              - 修复 `/app/agent` 因 Grid 隐式列宽导致整页横向撑宽至 675px 溢出的严重问题，并修正「会话」抽屉层叠优先级确保默认严格收起（顶栏 50.6px）、点击即展，全部 4 个子视图与弹窗均为 0px 横向溢出。
+              - 修复 `/app/approvals`、`/app/leads`、`/app/customers`、`/app/opportunities`、`/app/follow-ups`、`/app/knowledge` 共 6 个 CRM 页面移动端 `.module-toolbar` 因 `flex-basis: 200px` 造成的 ~150px 竖向空白断层。
+              - 修复商机页「全部负责人」下拉框与知识库搜索框截断问题，并优化 MCP 助手快捷胶囊条滑动体验。
 
-            完整发布说明见仓库 docs/releases/2.0.3.md。
+            完整发布说明见仓库 docs/releases/2.0.4.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
