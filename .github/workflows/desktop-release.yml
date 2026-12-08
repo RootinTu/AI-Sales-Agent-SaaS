@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.2"
+        default: "desktop-v2.0.3"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.2。
+            AI Sales Agent 2.0.3。
 
-            - 「默认 AI 模型」与「自主 Agent 专用模型」彻底分开保存（Flyway `V32`）：支持单独保存默认模型或单独保存自主 Agent 专用通道（如火山引擎方舟 Agent Plan），无需先配置默认模型 Key 即可开启并保存 Agent 通道，两者修改互不覆盖。
-            - 新增独立后端接口 `PUT /api/v1/ai/model/agent`，并与默认模型拆分独立解析链路，连接测试、控制面模型同步与 AFP 校准均互不阻断。
-            - 设置页拆分为「默认 AI 模型」与「自主 Agent 专用模型」两张独立配置卡片，分别配备独立状态徽标、连接测试与保存按钮；设置总览卡片同步直观展示双通道就绪状态。
+            - 手机 H5 端「Agent模式」工作台精简重构：顶部合并为单行导航条（左侧可滑视图标签 + 右侧「会话」折叠开关与「+ 新建」），「Agent 会话」列表与存本地/存线上开关默认收起、点击即展，显著释放首屏对话视野。
+            - 对话顶栏收拢为单行状态条，移除与底部模型选择器重复的长模型名称、冗长副标题及重复空态大标题，整屏采用 `100dvh` 贴底布局，输入与选模型更顺手。
 
-            完整发布说明见仓库 docs/releases/2.0.2.md。
+            完整发布说明见仓库 docs/releases/2.0.3.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
