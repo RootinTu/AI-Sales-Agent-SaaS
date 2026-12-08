@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.0"
+        default: "desktop-v2.0.1"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.0。
+            AI Sales Agent 2.0.1。
 
-            - 个人配置与团队配置全面解耦：除「发件邮箱（SMTP）」继续保留团队共享外，AI 模型与自主 Agent、邮件回复接收（IMAP）、Telegram Bot 外贸客服、飞书机器人全面升级为团队内个人（`organization_id + member_id`）独立配置；AI 模型未配置时平滑回退团队默认兜底。
-            - 新增跨团队通讯录拉人能力（`GET /api/v1/admin/members/directory`）：在多团队间添加成员时可直接从通讯录一键点选其他团队同事加入当前团队，无需重填资料或重置密码。
-            - 设置中心清晰划分为「个人专属配置」与「团队共享配置」两大区块，并同步放开普通销售与主管成员维护个人配置权限。
+            - 个人配置升级为跨团队个人账号级（`user_id`）绑定（Flyway `V31`）：AI 模型与自主 Agent、邮件回复接收（IMAP）、Telegram Bot 外贸客服、飞书机器人随当前登录账号跨团队自动跟随，切换团队不再消失；SMTP 发件邮箱继续保持团队共享。
+            - 完整兼容既有加密凭据（保留原行 `organization_id` 作为 AES-GCM AAD），升级后无需重填任何 API Key、邮箱密码或 Bot Token。
+            - Telegram / 飞书推荐 Webhook 路径升级为稳定的 `/api/public/{telegram|feishu}/webhook/{userId}`，切团队无需重新配置回调地址，并向下兼容旧 `memberId` / `organizationId` 路径。
 
-            完整发布说明见仓库 docs/releases/2.0.0.md。
+            完整发布说明见仓库 docs/releases/2.0.1.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
