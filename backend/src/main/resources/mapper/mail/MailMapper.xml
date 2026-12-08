@@ -6,17 +6,31 @@
         <result property="recipients" column="recipients" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbStringListTypeHandler" />
         <result property="attachmentNames" column="attachment_names" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbStringListTypeHandler" />
     </resultMap>
-    <select id="account" resultType="com.yourcompany.salesagent.mail.infrastructure.MailAccountRow">SELECT * FROM mail_account WHERE organization_id = #{org} AND member_id = #{member}</select>
+    <select id="account" resultType="com.yourcompany.salesagent.mail.infrastructure.MailAccountRow">
+        SELECT a.*
+        FROM mail_account a
+        JOIN organization_member m ON m.user_id = a.user_id
+        WHERE m.organization_id = #{org}
+          AND m.id = #{member}
+        ORDER BY a.updated_at DESC
+        LIMIT 1
+    </select>
     <insert id="insertAccount">
-        INSERT INTO mail_account (organization_id, member_id, host, port, username, encrypted_password, ssl, folder, enabled, updated_at)
-        VALUES (#{row.organizationId}, #{row.memberId}, #{row.host}, #{row.port}, #{row.username}, #{row.encryptedPassword}, #{row.ssl}, #{row.folder}, #{row.enabled}, #{now}) ON CONFLICT DO NOTHING
+        INSERT INTO mail_account (organization_id, member_id, user_id, host, port, username, encrypted_password, ssl, folder, enabled, updated_at)
+        VALUES (
+            #{row.organizationId}, #{row.memberId},
+            COALESCE(#{row.userId}, (SELECT user_id FROM organization_member WHERE organization_id = #{row.organizationId} AND id = #{row.memberId} LIMIT 1)),
+            #{row.host}, #{row.port}, #{row.username}, #{row.encryptedPassword}, #{row.ssl}, #{row.folder}, #{row.enabled}, #{now}
+        ) ON CONFLICT DO NOTHING
     </insert>
     <update id="updateAccount">
         UPDATE mail_account SET uid_validity = CASE WHEN host = #{row.host} AND username = #{row.username} AND folder = #{row.folder} THEN uid_validity ELSE 0 END,
             last_uid = CASE WHEN host = #{row.host} AND username = #{row.username} AND folder = #{row.folder} THEN last_uid ELSE 0 END,
             host = #{row.host}, port = #{row.port}, username = #{row.username}, encrypted_password = #{row.encryptedPassword}, ssl = #{row.ssl},
             folder = #{row.folder}, enabled = #{row.enabled}, version = version + 1, updated_at = #{now}, last_error = NULL
-        WHERE organization_id = #{row.organizationId} AND member_id = #{row.memberId} AND version = #{version} AND (lease_until IS NULL OR lease_until &lt; #{now})
+        WHERE ((#{row.userId} IS NOT NULL AND user_id = #{row.userId})
+               OR (#{row.userId} IS NULL AND organization_id = #{row.organizationId} AND member_id = #{row.memberId}))
+          AND version = #{version} AND (lease_until IS NULL OR lease_until &lt; #{now})
     </update>
     <select id="dueAccounts" resultType="com.yourcompany.salesagent.mail.infrastructure.MailAccountRow">
         SELECT a.organization_id, a.member_id FROM mail_account a JOIN organization o ON o.id = a.organization_id AND o.status = 'ACTIVE'

@@ -558,7 +558,7 @@ function SettingsPageView({
           <section className="settings-hub-block" aria-label="个人专属配置">
             <div className="settings-hub-block-head">
               <h2>个人专属配置</h2>
-              <p>以下通道与模型配置仅对你本人在当前团队生效，成员之间完全隔离互不覆盖</p>
+              <p>以下通道与模型配置绑定你的个人账号，切换团队时自动跟随保留，成员之间互不覆盖</p>
             </div>
 
             <div className="settings-hub-grid">

@@ -30,8 +30,13 @@ public class MailAccountService {
         var password = input.password();
         if ((password == null || password.isBlank()) && !sameIdentity) throw new MailWorkflowException("首次配置或更换邮箱服务器/账号时必须重新输入授权码");
         if (input.folder().chars().anyMatch(Character::isISOControl)) throw new MailWorkflowException("收信文件夹格式不正确");
-        var row = new MailAccountRow(); row.setOrganizationId(actor.organizationId()); row.setMemberId(actor.memberId()); row.setHost(host); row.setUsername(username);
-        row.setEncryptedPassword(password != null && !password.isBlank() ? cipher.encrypt(actor.organizationId(), password.strip()) : old.getEncryptedPassword());
+        var cipherOrgId = old != null && old.getOrganizationId() != null ? old.getOrganizationId() : actor.organizationId();
+        var row = new MailAccountRow();
+        row.setOrganizationId(cipherOrgId);
+        row.setMemberId(old != null && old.getMemberId() != null ? old.getMemberId() : actor.memberId());
+        row.setUserId(actor.userId());
+        row.setHost(host); row.setUsername(username);
+        row.setEncryptedPassword(password != null && !password.isBlank() ? cipher.encrypt(cipherOrgId, password.strip()) : old.getEncryptedPassword());
         row.setPort(input.port()); row.setSsl(input.ssl()); row.setFolder(input.folder().strip()); row.setEnabled(input.enabled());
         int changed = input.version() == -1 ? mapper.insertAccount(row, clock.instant()) : mapper.updateAccount(row, input.version(), clock.instant());
         if (changed != 1) throw new OptimisticLockingFailureException("邮箱配置已变化或正在同步，请稍后刷新重试");

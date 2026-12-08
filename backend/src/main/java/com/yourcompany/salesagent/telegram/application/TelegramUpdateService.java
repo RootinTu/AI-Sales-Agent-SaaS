@@ -76,7 +76,7 @@ public class TelegramUpdateService {
 		if (!account.isEnabled()) {
 			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先开启后再同步");
 		}
-		return pullUpdates(account);
+		return pullUpdates(account, organizationId, memberId);
 	}
 
 	public void pollOrganization(TelegramBotAccountRow account) {
@@ -85,7 +85,7 @@ public class TelegramUpdateService {
 			return;
 		}
 		try {
-			pullUpdates(account);
+			pullUpdates(account, account.getOrganizationId(), account.getMemberId());
 		}
 		catch (Exception exception) {
 			var message = truncate(exception.getMessage(), 480);
@@ -96,7 +96,7 @@ public class TelegramUpdateService {
 		}
 	}
 
-	private SyncResult pullUpdates(TelegramBotAccountRow account) {
+	private SyncResult pullUpdates(TelegramBotAccountRow account, UUID targetOrganizationId, UUID targetMemberId) {
 		var token = secretCipher.decrypt(account.getOrganizationId(), account.getEncryptedBotToken());
 		var nextOffset = account.getLastUpdateId() > 0 ? account.getLastUpdateId() + 1 : 0L;
 		try {
@@ -108,7 +108,7 @@ public class TelegramUpdateService {
 				if (updateId > maxUpdateId) {
 					maxUpdateId = updateId;
 				}
-				if (ingestUpdate(account, update)) {
+				if (ingestUpdate(account, targetOrganizationId, targetMemberId, update)) {
 					imported++;
 				}
 			}
@@ -133,6 +133,10 @@ public class TelegramUpdateService {
 	 * @return true 表示成功写入新入站消息
 	 */
 	boolean ingestUpdate(TelegramBotAccountRow account, JsonNode update) {
+		return ingestUpdate(account, account.getOrganizationId(), account.getMemberId(), update);
+	}
+
+	boolean ingestUpdate(TelegramBotAccountRow account, UUID targetOrganizationId, UUID targetMemberId, JsonNode update) {
 		var message = update.path("message");
 		if (message.isMissingNode() || message.isNull() || !message.isObject()) {
 			return false;
@@ -172,8 +176,8 @@ public class TelegramUpdateService {
 		var now = clock.instant();
 
 		var ingestResult = transactionTemplate.execute(status -> {
-			var orgId = account.getOrganizationId();
-			var ownerMemberId = account.getMemberId();
+			var orgId = targetOrganizationId;
+			var ownerMemberId = targetMemberId;
 			var conversation = mapper.selectConversationByChatId(orgId, ownerMemberId, chatId);
 			var createdConversation = false;
 			if (conversation == null) {

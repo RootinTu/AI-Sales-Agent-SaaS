@@ -12,33 +12,38 @@
     </select>
 
     <select id="selectAccount" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow">
-        SELECT organization_id, member_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
-               api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
-               version, created_at, updated_at
-        FROM feishu_bot_account
-        WHERE organization_id = #{organizationId}
-          AND member_id = #{memberId}
+        SELECT a.organization_id, a.member_id, a.user_id, a.app_id, a.encrypted_app_secret, a.verification_token, a.encrypted_encrypt_key,
+               a.api_base_url, a.bot_open_id, a.bot_name, a.enabled, a.last_event_at, a.last_error,
+               a.version, a.created_at, a.updated_at
+        FROM feishu_bot_account a
+        JOIN organization_member m ON m.user_id = a.user_id
+        WHERE m.organization_id = #{organizationId}
+          AND m.id = #{memberId}
+        ORDER BY a.updated_at DESC
         LIMIT 1
     </select>
 
     <select id="selectAccountByWebhookKey" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow">
-        SELECT organization_id, member_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+        SELECT organization_id, member_id, user_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
                api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
                version, created_at, updated_at
         FROM feishu_bot_account
-        WHERE member_id = #{accountKey}
+        WHERE user_id = #{accountKey}
+           OR member_id = #{accountKey}
            OR organization_id = #{accountKey}
-        ORDER BY CASE WHEN member_id = #{accountKey} THEN 0 ELSE 1 END, created_at ASC
+        ORDER BY CASE WHEN user_id = #{accountKey} THEN 0 WHEN member_id = #{accountKey} THEN 1 ELSE 2 END, created_at ASC
         LIMIT 1
     </select>
 
     <insert id="insertAccount">
         INSERT INTO feishu_bot_account (
-            organization_id, member_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
+            organization_id, member_id, user_id, app_id, encrypted_app_secret, verification_token, encrypted_encrypt_key,
             api_base_url, bot_open_id, bot_name, enabled, last_event_at, last_error,
             version, created_at, updated_at
         ) VALUES (
-            #{organizationId}, #{memberId}, #{appId}, #{encryptedAppSecret}, #{verificationToken}, #{encryptedEncryptKey},
+            #{organizationId}, #{memberId},
+            COALESCE(#{userId}, (SELECT user_id FROM organization_member WHERE organization_id = #{organizationId} AND id = #{memberId} LIMIT 1)),
+            #{appId}, #{encryptedAppSecret}, #{verificationToken}, #{encryptedEncryptKey},
             #{apiBaseUrl}, #{botOpenId}, #{botName}, #{enabled}, #{lastEventAt}, #{lastError},
             0, #{createdAt}, #{updatedAt}
         )

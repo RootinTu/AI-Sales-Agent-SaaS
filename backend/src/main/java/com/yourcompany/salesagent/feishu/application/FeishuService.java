@@ -126,7 +126,7 @@ public class FeishuService {
 	public FeishuAccountResponse getAccount(AuthPrincipal actor) {
 		var orgId = BusinessAccess.organizationId(actor);
 		var memberId = actor.memberId();
-		return toAccountResponse(orgId, memberId, mapper.selectAccount(orgId, memberId));
+		return toAccountResponse(orgId, actor.userId() != null ? actor.userId() : memberId, mapper.selectAccount(orgId, memberId));
 	}
 
 	public FeishuAccountResponse saveAccount(AuthPrincipal actor, FeishuAccountRequest request) {
@@ -147,6 +147,7 @@ public class FeishuService {
 				var row = new FeishuBotAccountRow();
 				row.setOrganizationId(orgId);
 				row.setMemberId(memberId);
+				row.setUserId(actor.userId());
 				row.setAppId(appId);
 				row.setEncryptedAppSecret(secretCipher.encrypt(orgId, request.appSecret().strip()));
 				row.setVerificationToken(verificationToken);
@@ -165,15 +166,16 @@ public class FeishuService {
 				if (request.version() != null && request.version() != existing.getVersion()) {
 					throw new OptimisticLockingFailureException("飞书配置已被修改，请刷新后重试");
 				}
+				var cipherOrgId = existing.getOrganizationId();
 				existing.setAppId(appId);
 				if (StringUtils.hasText(request.appSecret())) {
-					existing.setEncryptedAppSecret(secretCipher.encrypt(orgId, request.appSecret().strip()));
+					existing.setEncryptedAppSecret(secretCipher.encrypt(cipherOrgId, request.appSecret().strip()));
 				}
 				if (verificationToken != null) {
 					existing.setVerificationToken(verificationToken);
 				}
 				if (StringUtils.hasText(request.encryptKey())) {
-					existing.setEncryptedEncryptKey(secretCipher.encrypt(orgId, request.encryptKey().strip()));
+					existing.setEncryptedEncryptKey(secretCipher.encrypt(cipherOrgId, request.encryptKey().strip()));
 				}
 				existing.setApiBaseUrl(apiBaseUrl);
 				existing.setEnabled(request.enabled());
@@ -186,7 +188,7 @@ public class FeishuService {
 			return mapper.selectAccount(orgId, memberId);
 		});
 		botClient.invalidateToken(apiBaseUrl, appId);
-		return toAccountResponse(orgId, memberId, saved);
+		return toAccountResponse(orgId, actor.userId() != null ? actor.userId() : memberId, saved);
 	}
 
 	public FeishuAccountTestResponse testAccount(AuthPrincipal actor) {
@@ -194,12 +196,12 @@ public class FeishuService {
 		var orgId = actor.organizationId();
 		var memberId = actor.memberId();
 		var account = requireConfiguredAccount(orgId, memberId);
-		var appSecret = secretCipher.decrypt(orgId, account.getEncryptedAppSecret());
+		var appSecret = secretCipher.decrypt(account.getOrganizationId(), account.getEncryptedAppSecret());
 		var now = clock.instant();
 		try {
 			var info = botClient.getBotInfo(account.getApiBaseUrl(), account.getAppId(), appSecret);
 			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
-					orgId, memberId, info.openId(), info.appName(), null, now));
+					account.getOrganizationId(), account.getMemberId(), info.openId(), info.appName(), null, now));
 			return new FeishuAccountTestResponse(
 					true,
 					info.openId(),
@@ -209,7 +211,7 @@ public class FeishuService {
 		catch (FeishuWorkflowException exception) {
 			var errorMsg = truncate(exception.getMessage(), 480);
 			transactionTemplate.executeWithoutResult(status -> mapper.updateAccountProfile(
-					orgId, memberId, null, null, errorMsg, now));
+					account.getOrganizationId(), account.getMemberId(), null, null, errorMsg, now));
 			throw exception;
 		}
 	}
@@ -458,7 +460,7 @@ public class FeishuService {
 		}
 		var text = request.text().strip();
 		var replyToMessageId = trimToNull(request.replyToFeishuMessageId());
-		var appSecret = secretCipher.decrypt(orgId, account.getEncryptedAppSecret());
+		var appSecret = secretCipher.decrypt(account.getOrganizationId(), account.getEncryptedAppSecret());
 		var now = clock.instant();
 
 		var messageRow = new FeishuMessageRow();

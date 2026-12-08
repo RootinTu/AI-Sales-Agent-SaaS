@@ -12,30 +12,33 @@
     </select>
 
     <select id="selectAccount" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow">
-        SELECT organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
-               api_base_url, webhook_secret, webhook_url, welcome_message,
-               enabled, polling_enabled, last_update_id, last_sync_at, last_error,
-               version, created_at, updated_at
-        FROM telegram_bot_account
-        WHERE organization_id = #{organizationId}
-          AND member_id = #{memberId}
+        SELECT a.organization_id, a.member_id, a.user_id, a.encrypted_bot_token, a.bot_id, a.bot_username, a.bot_display_name,
+               a.api_base_url, a.webhook_secret, a.webhook_url, a.welcome_message,
+               a.enabled, a.polling_enabled, a.last_update_id, a.last_sync_at, a.last_error,
+               a.version, a.created_at, a.updated_at
+        FROM telegram_bot_account a
+        JOIN organization_member m ON m.user_id = a.user_id
+        WHERE m.organization_id = #{organizationId}
+          AND m.id = #{memberId}
+        ORDER BY a.updated_at DESC
         LIMIT 1
     </select>
 
     <select id="selectAccountByWebhookKey" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow">
-        SELECT organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+        SELECT organization_id, member_id, user_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
                api_base_url, webhook_secret, webhook_url, welcome_message,
                enabled, polling_enabled, last_update_id, last_sync_at, last_error,
                version, created_at, updated_at
         FROM telegram_bot_account
-        WHERE member_id = #{accountKey}
+        WHERE user_id = #{accountKey}
+           OR member_id = #{accountKey}
            OR organization_id = #{accountKey}
-        ORDER BY CASE WHEN member_id = #{accountKey} THEN 0 ELSE 1 END, created_at ASC
+        ORDER BY CASE WHEN user_id = #{accountKey} THEN 0 WHEN member_id = #{accountKey} THEN 1 ELSE 2 END, created_at ASC
         LIMIT 1
     </select>
 
     <select id="selectPollingAccounts" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow">
-        SELECT organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+        SELECT organization_id, member_id, user_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
                api_base_url, webhook_secret, webhook_url, welcome_message,
                enabled, polling_enabled, last_update_id, last_sync_at, last_error,
                version, created_at, updated_at
@@ -46,12 +49,14 @@
 
     <insert id="insertAccount">
         INSERT INTO telegram_bot_account (
-            organization_id, member_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
+            organization_id, member_id, user_id, encrypted_bot_token, bot_id, bot_username, bot_display_name,
             api_base_url, webhook_secret, webhook_url, welcome_message,
             enabled, polling_enabled, last_update_id, last_sync_at, last_error,
             version, created_at, updated_at
         ) VALUES (
-            #{organizationId}, #{memberId}, #{encryptedBotToken}, #{botId}, #{botUsername}, #{botDisplayName},
+            #{organizationId}, #{memberId},
+            COALESCE(#{userId}, (SELECT user_id FROM organization_member WHERE organization_id = #{organizationId} AND id = #{memberId} LIMIT 1)),
+            #{encryptedBotToken}, #{botId}, #{botUsername}, #{botDisplayName},
             #{apiBaseUrl}, #{webhookSecret}, #{webhookUrl}, #{welcomeMessage},
             #{enabled}, #{pollingEnabled}, 0, #{lastSyncAt}, #{lastError},
             0, #{createdAt}, #{updatedAt}

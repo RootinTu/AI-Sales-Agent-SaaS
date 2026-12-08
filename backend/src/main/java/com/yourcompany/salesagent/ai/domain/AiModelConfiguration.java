@@ -22,6 +22,9 @@ public class AiModelConfiguration {
 	@TableField(exist = false)
 	private UUID memberId;
 
+	@TableField(exist = false)
+	private UUID userId;
+
 	private String provider;
 
 	@TableField("model_name")
@@ -232,6 +235,8 @@ public class AiModelConfiguration {
 	public UUID getOrganizationId() { return organizationId; }
 	public UUID getMemberId() { return memberId; }
 	public void setMemberId(UUID memberId) { this.memberId = memberId; }
+	public UUID getUserId() { return userId; }
+	public void setUserId(UUID userId) { this.userId = userId; }
 	public String getProvider() { return provider; }
 	public String getModelName() { return modelName; }
 	public String getEmbeddingModel() { return embeddingModel; }

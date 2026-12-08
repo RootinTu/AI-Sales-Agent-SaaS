@@ -156,6 +156,12 @@ public class AiModelService {
 		this.catalogSyncClient = catalogSyncClient;
 	}
 
+	private static UUID cipherScopeId(UUID fallbackOrganizationId, AiModelConfiguration configuration) {
+		return configuration != null && configuration.getOrganizationId() != null
+				? configuration.getOrganizationId()
+				: fallbackOrganizationId;
+	}
+
 	private ResolvedStoredConfig resolveStoredConfiguration(UUID organizationId, UUID memberId) {
 		if (memberId != null && memberConfigurationMapper != null) {
 			var personal = memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId);
@@ -190,7 +196,8 @@ public class AiModelService {
 					false);
 		}
 		var configuration = resolved.configuration();
-		var ready = canDecrypt(organizationId, configuration.getEncryptedApiKey());
+		var cipherScope = cipherScopeId(organizationId, configuration);
+		var ready = canDecrypt(cipherScope, configuration.getEncryptedApiKey());
 		return new AiModelStatusResponse(
 				configuration.getProvider(),
 				configuration.getModelName(),
@@ -200,7 +207,7 @@ public class AiModelService {
 				ready,
 				ready ? "READY" : "ENCRYPTION_KEY_UNAVAILABLE",
 				usageSummary(organizationId, memberId, configuration),
-				agentStatus(organizationId, configuration),
+				agentStatus(cipherScope, configuration),
 				resolved.personal() ? "PERSONAL" : "TEAM_FALLBACK",
 				resolved.personal());
 	}
@@ -254,9 +261,10 @@ public class AiModelService {
 		var configuration = usePersonalStore
 				? memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId)
 				: configurationMapper.selectById(organizationId);
+		var cipherScope = cipherScopeId(organizationId, configuration);
 		var encryptedApiKey = configuration == null ? null : configuration.getEncryptedApiKey();
 		if (StringUtils.hasText(request.apiKey())) {
-			encryptedApiKey = secretCipher.encrypt(organizationId, request.apiKey().strip());
+			encryptedApiKey = secretCipher.encrypt(cipherScope, request.apiKey().strip());
 		}
 		if (!StringUtils.hasText(encryptedApiKey)) {
 			throw new AiModelConfigurationException("首次保存个人 AI 模型时必须输入 API Key");
@@ -299,7 +307,7 @@ public class AiModelService {
 			validateBaseUrl(request.agentBaseUrl(), "自主 Agent API 地址必须是有效的 HTTPS 地址");
 			var encryptedAgentKey = configuration.getEncryptedAgentApiKey();
 			if (StringUtils.hasText(request.agentApiKey())) {
-				encryptedAgentKey = secretCipher.encrypt(organizationId, request.agentApiKey().strip());
+				encryptedAgentKey = secretCipher.encrypt(cipherScope, request.agentApiKey().strip());
 			}
 			if (!StringUtils.hasText(encryptedAgentKey)) {
 				throw new AiModelConfigurationException("首次启用自主 Agent 专用模型时必须输入 API Key");
@@ -322,10 +330,10 @@ public class AiModelService {
 			var hasNewSk = StringUtils.hasText(request.agentSecretKey());
 			if (hasNewAk || hasNewSk) {
 				var encryptedAk = hasNewAk
-						? secretCipher.encrypt(organizationId, request.agentAccessKey().strip())
+						? secretCipher.encrypt(cipherScope, request.agentAccessKey().strip())
 						: configuration.getEncryptedAgentAccessKey();
 				var encryptedSk = hasNewSk
-						? secretCipher.encrypt(organizationId, request.agentSecretKey().strip())
+						? secretCipher.encrypt(cipherScope, request.agentSecretKey().strip())
 						: configuration.getEncryptedAgentSecretKey();
 				if (!StringUtils.hasText(encryptedAk) || !StringUtils.hasText(encryptedSk)) {
 					throw new AiModelConfigurationException("配置火山引擎控制面凭证时，请同时填写 AccessKey ID 和 SecretAccessKey");
@@ -377,7 +385,7 @@ public class AiModelService {
 		if (stored == null || !stored.hasCustomAgentConfiguration()) {
 			throw new AiModelNotConfiguredException("尚未配置自主 Agent 专用模型，请先开启并保存配置。");
 		}
-		return executeConnectionTest(decryptAgentConfiguration(organizationId, stored));
+		return executeConnectionTest(decryptAgentConfiguration(cipherScopeId(organizationId, stored), stored));
 	}
 
 	/**
@@ -404,9 +412,10 @@ public class AiModelService {
 			}
 			String accessKey;
 			String secretKey;
+			var cipherScope = cipherScopeId(organizationId, configuration);
 			try {
-				accessKey = secretCipher.decrypt(organizationId, configuration.getEncryptedAgentAccessKey());
-				secretKey = secretCipher.decrypt(organizationId, configuration.getEncryptedAgentSecretKey());
+				accessKey = secretCipher.decrypt(cipherScope, configuration.getEncryptedAgentAccessKey());
+				secretKey = secretCipher.decrypt(cipherScope, configuration.getEncryptedAgentSecretKey());
 			}
 			catch (SecretEncryptionException exception) {
 				throw new AiModelConfigurationException("服务器加密主密钥不可用，无法解密已保存的火山引擎 AK/SK。", exception);
@@ -418,7 +427,7 @@ public class AiModelService {
 			source = "VOLCENGINE_OPENAPI";
 		}
 		else {
-			var runtime = decryptAgentConfiguration(organizationId, configuration);
+			var runtime = decryptAgentConfiguration(cipherScopeId(organizationId, configuration), configuration);
 			fetchedModels = catalogSyncClient.fetchOpenAiCompatibleModels(runtime.baseUrl(), runtime.apiKey());
 			source = "OPENAI_MODELS_API";
 		}
@@ -473,7 +482,7 @@ public class AiModelService {
 		}
 		var configuration = resolved.configuration();
 		try {
-			var apiKey = secretCipher.decrypt(organizationId, configuration.getEncryptedApiKey());
+			var apiKey = secretCipher.decrypt(cipherScopeId(organizationId, configuration), configuration.getEncryptedApiKey());
 			return new AiModelRuntimeConfiguration(
 					configuration.getProvider(),
 					configuration.getModelName(),
@@ -520,16 +529,17 @@ public class AiModelService {
 		}
 		var configuration = resolved.configuration();
 		var targetModel = StringUtils.hasText(requestedModel) ? requestedModel.strip() : null;
+		var cipherScope = cipherScopeId(organizationId, configuration);
 		if (configuration.hasCustomAgentConfiguration()) {
 			var availableModels = resolveAvailableAgentModels(configuration);
 			if (targetModel == null) {
 				return new ResolvedAgentModel(
-						decryptAgentConfiguration(organizationId, configuration, configuration.getAgentModelName()),
+						decryptAgentConfiguration(cipherScope, configuration, configuration.getAgentModelName()),
 						true);
 			}
 			if (availableModels.contains(targetModel)) {
 				return new ResolvedAgentModel(
-						decryptAgentConfiguration(organizationId, configuration, targetModel),
+						decryptAgentConfiguration(cipherScope, configuration, targetModel),
 						true);
 			}
 			if (targetModel.equals(configuration.getModelName())) {

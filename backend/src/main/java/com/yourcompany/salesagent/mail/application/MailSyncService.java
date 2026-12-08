@@ -23,7 +23,9 @@ public class MailSyncService {
     public SyncResult sync(UUID org, UUID member) {
         var token=UUID.randomUUID(); var account=accounts.require(org, member);
         if (!account.isEnabled()) throw new MailWorkflowException("请先开启收信同步");
-        if (mapper.claim(org, member, token, clock.instant()) != 1) return new SyncResult(0,0,true);
+        var accountOrg = account.getOrganizationId() != null ? account.getOrganizationId() : org;
+        var accountMember = account.getMemberId() != null ? account.getMemberId() : member;
+        if (mapper.claim(accountOrg, accountMember, token, clock.instant()) != 1) return new SyncResult(0,0,true);
         account=accounts.require(org, member);
         long validity=account.getUidValidity(), uid=account.getLastUid();
         try {
@@ -34,11 +36,11 @@ public class MailSyncService {
                 if(result!=null && result>=0) { count++; if(result==0) unmatched++; }
             }
             validity=batch.validity(); uid=batch.lastUid();
-            mapper.finishSync(org, member, token, validity, uid, null, clock.instant());
+            mapper.finishSync(accountOrg, accountMember, token, validity, uid, null, clock.instant());
             return new SyncResult(count,unmatched,false);
         } catch(Exception error) {
             LOG.warn("Mailbox synchronization failed for organization {} member {} ({})", org, member, error.getClass().getSimpleName());
-            mapper.finishSync(org, member, token, validity, uid, "收信失败，请检查 IMAP 配置、网络和授权码后重试。", clock.instant());
+            mapper.finishSync(accountOrg, accountMember, token, validity, uid, "收信失败，请检查 IMAP 配置、网络和授权码后重试。", clock.instant());
             throw new EmailConnectionException("收信失败，请检查 IMAP 配置、网络和授权码后重试",error);
         }
     }

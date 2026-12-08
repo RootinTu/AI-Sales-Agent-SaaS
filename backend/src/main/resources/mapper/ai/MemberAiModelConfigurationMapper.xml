@@ -5,28 +5,32 @@
 <mapper namespace="com.yourcompany.salesagent.ai.infrastructure.MemberAiModelConfigurationMapper">
 
     <select id="selectByOrgAndMember" resultType="com.yourcompany.salesagent.ai.domain.AiModelConfiguration">
-        SELECT member_id, organization_id, provider, model_name, embedding_model, base_url,
-               encrypted_api_key, agent_provider, agent_model_name, agent_base_url,
-               encrypted_agent_api_key, agent_available_models, encrypted_agent_access_key,
-               encrypted_agent_secret_key, agent_models_synced_at, agent_afp_baseline_5h,
-               agent_afp_baseline_7d, agent_afp_baseline_30d, agent_afp_calibrated_at,
-               encryption_version, created_at, updated_at, version
-        FROM member_ai_model_configuration
-        WHERE organization_id = #{organizationId}
-          AND member_id = #{memberId}
+        SELECT c.member_id, c.organization_id, c.user_id, c.provider, c.model_name, c.embedding_model, c.base_url,
+               c.encrypted_api_key, c.agent_provider, c.agent_model_name, c.agent_base_url,
+               c.encrypted_agent_api_key, c.agent_available_models, c.encrypted_agent_access_key,
+               c.encrypted_agent_secret_key, c.agent_models_synced_at, c.agent_afp_baseline_5h,
+               c.agent_afp_baseline_7d, c.agent_afp_baseline_30d, c.agent_afp_calibrated_at,
+               c.encryption_version, c.created_at, c.updated_at, c.version
+        FROM member_ai_model_configuration c
+        JOIN organization_member m ON m.user_id = c.user_id
+        WHERE m.organization_id = #{organizationId}
+          AND m.id = #{memberId}
+        ORDER BY c.updated_at DESC
         LIMIT 1
     </select>
 
     <insert id="insert">
         INSERT INTO member_ai_model_configuration (
-            member_id, organization_id, provider, model_name, embedding_model, base_url,
+            member_id, organization_id, user_id, provider, model_name, embedding_model, base_url,
             encrypted_api_key, agent_provider, agent_model_name, agent_base_url,
             encrypted_agent_api_key, agent_available_models, encrypted_agent_access_key,
             encrypted_agent_secret_key, agent_models_synced_at, agent_afp_baseline_5h,
             agent_afp_baseline_7d, agent_afp_baseline_30d, agent_afp_calibrated_at,
             encryption_version, created_at, updated_at, version
         ) VALUES (
-            #{memberId}, #{organizationId}, #{provider}, #{modelName}, #{embeddingModel}, #{baseUrl},
+            #{memberId}, #{organizationId},
+            COALESCE(#{userId}, (SELECT user_id FROM organization_member WHERE organization_id = #{organizationId} AND id = #{memberId} LIMIT 1)),
+            #{provider}, #{modelName}, #{embeddingModel}, #{baseUrl},
             #{encryptedApiKey}, #{agentProvider}, #{agentModelName}, #{agentBaseUrl},
             #{encryptedAgentApiKey}, #{agentAvailableModels}, #{encryptedAgentAccessKey},
             #{encryptedAgentSecretKey}, #{agentModelsSyncedAt}, #{agentAfpBaseline5h},
@@ -57,8 +61,11 @@
             encryption_version = #{encryptionVersion},
             updated_at = #{updatedAt},
             version = version + 1
-        WHERE organization_id = #{organizationId}
-          AND member_id = #{memberId}
+        WHERE (
+            #{userId} IS NOT NULL AND user_id = #{userId}
+        ) OR (
+            #{userId} IS NULL AND organization_id = #{organizationId} AND member_id = #{memberId}
+        )
     </update>
 
 </mapper>

@@ -20,6 +20,7 @@ import com.yourcompany.salesagent.ai.domain.AiModelConfiguration;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelConfigurationMapper;
 import com.yourcompany.salesagent.ai.infrastructure.AiModelDefaultsProperties;
 import com.yourcompany.salesagent.ai.infrastructure.AiOrchestrationClient;
+import com.yourcompany.salesagent.ai.infrastructure.MemberAiModelConfigurationMapper;
 import com.yourcompany.salesagent.ai.infrastructure.MemberTokenUsageRow;
 import com.yourcompany.salesagent.ai.infrastructure.ModelCallMapper;
 import com.yourcompany.salesagent.ai.infrastructure.ModelUsageBreakdownRow;
@@ -566,5 +567,56 @@ class AiModelServiceTests {
 		assertThat(status.usage().agent().last7DaysAfp()).isEqualTo(5.0);
 		// 30 天内校准基线仍有效（800 AFP）
 		assertThat(status.usage().agent().last30DaysAfp()).isEqualTo(800.0);
+	}
+
+	@Test
+	void personalConfigurationFollowsUserAcrossTeamsUsingStoredOrganizationAad() {
+		var orgA = organizationId;
+		var orgB = UUID.fromString("00000000-0000-0000-0000-000000000002");
+		var memberA = UUID.randomUUID();
+		var memberB = UUID.randomUUID();
+		var userId = UUID.randomUUID();
+
+		var personalRow = AiModelConfiguration.create(
+				orgA,
+				"QWEN",
+				"qwen-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"v1.enc-from-orgA",
+				clock.instant());
+		personalRow.setMemberId(memberA);
+		personalRow.setUserId(userId);
+
+		var teamMapper = mock(AiModelConfigurationMapper.class);
+		var memberMapper = mock(MemberAiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var client = mock(AiOrchestrationClient.class);
+
+		when(memberMapper.selectByOrgAndMember(orgB, memberB)).thenReturn(personalRow);
+		when(cipher.decrypt(orgA, "v1.enc-from-orgA")).thenReturn("sk-personal-key");
+		when(client.testConnection(any())).thenReturn("OK");
+
+		var service = new AiModelService(
+				client,
+				teamMapper,
+				memberMapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock,
+				mock(AgentModelCatalogSyncClient.class));
+
+		// 切到团队 B 后，能直接读取并解密在团队 A 配置的个人模型（使用存储行原始 orgA AAD）
+		var statusInTeamB = service.status(orgB, memberB);
+		assertThat(statusInTeamB.ready()).isTrue();
+		assertThat(statusInTeamB.personalConfigured()).isTrue();
+		assertThat(statusInTeamB.configScope()).isEqualTo("PERSONAL");
+		assertThat(statusInTeamB.model()).isEqualTo("qwen-max");
+
+		var testRes = service.testConnection(orgB, memberB);
+		assertThat(testRes.status()).isEqualTo("CONNECTED");
+		verify(cipher, org.mockito.Mockito.atLeastOnce()).decrypt(orgA, "v1.enc-from-orgA");
 	}
 }
