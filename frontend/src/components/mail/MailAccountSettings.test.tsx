@@ -25,8 +25,13 @@ it('never reveals saved passwords and requires saving edits before testing', asy
   expect(await screen.findByLabelText('IMAP 授权码')).toHaveValue('')
   expect(testMailAccount).not.toHaveBeenCalled()
 })
-it('prevents ordinary members from changing the shared mailbox', async () => {
+it('allows sales members to configure their own personal mailbox', async () => {
   auth.role = 'SALES'; mount()
+  expect(await screen.findByLabelText('IMAP 服务器')).toBeEnabled()
+  expect(screen.getByRole('button', { name: '保存收信配置' })).toBeEnabled()
+})
+it('prevents read-only viewers from changing mailbox settings', async () => {
+  auth.role = 'VIEWER'; mount()
   expect(await screen.findByLabelText('IMAP 服务器')).toBeDisabled()
   expect(screen.getByRole('button', { name: '保存收信配置' })).toBeDisabled()
 })
