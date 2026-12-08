@@ -59,12 +59,16 @@ export const router = createBrowserRouter([
         lazy: async () => ({ Component: (await import('../pages/MailPage')).MailPage }),
       },
       {
+        path: 'customer-service',
+        lazy: async () => ({ Component: (await import('../pages/CustomerServiceWorkspacePage')).CustomerServiceWorkspacePage }),
+      },
+      {
         path: 'telegram',
-        lazy: async () => ({ Component: (await import('../pages/TelegramPage')).TelegramPage }),
+        element: <Navigate to="/app/customer-service?channel=telegram" replace />,
       },
       {
         path: 'feishu',
-        lazy: async () => ({ Component: (await import('../pages/FeishuPage')).FeishuPage }),
+        element: <Navigate to="/app/customer-service?channel=feishu" replace />,
       },
       {
         path: 'approvals',

@@ -62,6 +62,7 @@ interface UseAssistantSessionOptions {
   usesIndependentChannel?: boolean
   storageMode?: AssistantStorageMode
   storageScope?: string
+  readOnly?: boolean
 }
 
 /**
@@ -77,6 +78,7 @@ export function useAssistantChatSession({
   usesIndependentChannel = false,
   storageMode = 'CLOUD',
   storageScope,
+  readOnly = false,
 }: UseAssistantSessionOptions) {
   const isGuest = useIsGuest()
   const queryClient = useQueryClient()
@@ -107,29 +109,29 @@ export function useAssistantChatSession({
   const conversationsQuery = useQuery({
     queryKey: ['mcp-conversations', mode],
     queryFn: () => getMcpConversations(mode),
-    enabled: !isGuest && !isLocalStorage,
+    enabled: !isGuest && !readOnly && !isLocalStorage,
   })
 
   const messagesQuery = useQuery({
     queryKey: ['mcp-messages', activeConversationId],
     queryFn: () => getMcpMessages(activeConversationId!),
-    enabled: !isGuest && !isLocalStorage && Boolean(activeConversationId),
+    enabled: !isGuest && !readOnly && !isLocalStorage && Boolean(activeConversationId),
   })
 
   const modelQuery = useQuery({
     queryKey: ['ai-model-status'],
     queryFn: getAiModelStatus,
-    enabled: !isGuest,
+    enabled: !isGuest && !readOnly,
   })
 
   const conversations = isLocalStorage
-    ? localConversations
+    ? (readOnly ? [] : localConversations)
     : (conversationsQuery.data?.content ?? [])
-  const quotaUnavailable = !isGuest && !usesIndependentChannel && !modelQuery.isLoading && (
+  const quotaUnavailable = !isGuest && !readOnly && !usesIndependentChannel && !modelQuery.isLoading && (
     modelQuery.data?.usage?.memberAllocatedTokens == null
     || (modelQuery.data.usage.memberRemainingTokens ?? 0) <= 0
   )
-  const disabled = isGuest || quotaUnavailable
+  const disabled = isGuest || readOnly || quotaUnavailable
   const activeConversation = conversations.find((conversation) => conversation.id === activeConversationId)
 
   const displayedMessages = useMemo(() => {
@@ -322,12 +324,13 @@ export function useAssistantChatSession({
   }
 
   function applyToolTemplate(template: string) {
-    if (chatMutation.isPending) return
+    if (chatMutation.isPending || readOnly) return
     setInput(template)
     setFocusSignal((count) => count + 1)
   }
 
   function startNewConversation() {
+    if (readOnly) return
     setActiveConversationId(undefined)
     setUseLocalMessages(true)
     pendingConversationId.current = undefined
@@ -338,6 +341,7 @@ export function useAssistantChatSession({
   }
 
   function selectConversation(conversationId: string) {
+    if (readOnly) return
     setActiveConversationId(conversationId)
     if (isLocalStorage) {
       setUseLocalMessages(true)
@@ -349,7 +353,7 @@ export function useAssistantChatSession({
   }
 
   async function deleteConversation(conversationId: string) {
-    if (chatMutation.isPending) return
+    if (chatMutation.isPending || readOnly) return
     if (isLocalStorage) {
       deleteLocalAgentConversation(storageScope, conversationId)
       setLocalVersion((count) => count + 1)

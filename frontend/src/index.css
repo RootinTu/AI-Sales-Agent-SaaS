@@ -8174,11 +8174,10 @@ a.metric-item:hover { background: var(--surface-subtle); }
 .topbar-workspace-switch {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid #dbe4f0;
-  border-radius: 10px;
-  background: #f4f7fb;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   flex-shrink: 0;
 }
 
@@ -8186,48 +8185,61 @@ a.metric-item:hover { background: var(--surface-subtle); }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: #475569;
   font: inherit;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 650;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background 150ms ease, color 150ms ease;
 }
 
 .topbar-workspace-switch button:hover:not(:disabled) {
   color: var(--ink);
-  background: rgb(255 255 255 / 72%);
+  background: rgb(15 23 42 / 5%);
 }
 
 .topbar-workspace-switch button.is-active {
-  background: #fff;
+  background: #eff6ff;
   color: var(--blue-700);
-  box-shadow: 0 1px 3px rgb(15 23 42 / 12%);
 }
 
-.topbar-workspace-switch button.is-locked {
-  color: #64748b;
-}
-
-.topbar-agent-pill {
-  font-style: normal;
-  font-size: 12px;
-  font-weight: 750;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: #e2e8f0;
+.entitlement-preview-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid #dbeafe;
+  background: linear-gradient(90deg, #f8fafc 0%, #eff6ff 100%);
   color: #475569;
+  font-size: 12.5px;
+  line-height: 1.4;
+  flex-shrink: 0;
 }
 
-.topbar-workspace-switch button.is-active .topbar-agent-pill {
+.entitlement-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
   background: #dbeafe;
-  color: var(--blue-700);
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.entitlement-preview-banner strong {
+  color: #1e293b;
+  font-weight: 600;
 }
 
 .topbar-drag-spacer {
@@ -8625,9 +8637,15 @@ a.metric-item:hover { background: var(--surface-subtle); }
 .agent-ws-main {
   min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+.agent-ws-main > .agent-chat-panel,
+.agent-ws-main > .agent-subview-container {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .agent-chat-panel {

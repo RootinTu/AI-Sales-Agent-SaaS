@@ -314,7 +314,7 @@ describe('TelegramPage', () => {
     )
   })
 
-  it('网页普通版直接访问时展示锁定页且不请求受限客服接口', async () => {
+  it('未开通 SVIP 的团队进入时以预览模式展示、禁用操作且不请求受限客服接口', async () => {
     vi.spyOn(mcpChatApi, 'getMcpCapabilities').mockResolvedValueOnce({
       planCode: 'STARTER',
       svip: false,
@@ -323,8 +323,8 @@ describe('TelegramPage', () => {
       customerServiceAvailable: false,
       defaultMode: 'LIGHT',
       availableModes: ['LIGHT'],
-      unavailableReason: '自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户',
-      customerServiceUnavailableReason: '智能客服通道（Telegram / 飞书）仅开放给桌面客户端和企业 SVIP 用户',
+      unavailableReason: '当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用',
+      customerServiceUnavailableReason: '当前团队暂未开通智能客服权限，升级企业 SVIP 套餐后即可使用 Telegram 与飞书客服',
       agentCapabilities: [],
     })
     const accountSpy = vi.spyOn(telegramApi, 'getTelegramAccount')
@@ -342,7 +342,8 @@ describe('TelegramPage', () => {
       </QueryClientProvider>,
     )
 
-    expect(await screen.findByRole('heading', { name: 'Telegram 外贸客服未解锁' })).toBeInTheDocument()
+    expect(await screen.findByText(/暂未开通「智能客服」权限/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /同步消息/ })).toBeDisabled()
     expect(accountSpy).not.toHaveBeenCalled()
     expect(convSpy).not.toHaveBeenCalled()
   })

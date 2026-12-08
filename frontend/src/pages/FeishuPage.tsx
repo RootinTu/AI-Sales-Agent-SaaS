@@ -13,7 +13,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import { getCustomers } from '../api/customers-api'
 import {
   analyzeFeishuConversation,
@@ -29,7 +29,6 @@ import {
   type FeishuMessage,
 } from '../api/feishu-api'
 import { useIsGuest } from '../auth/use-auth'
-import { CustomerServiceLockedView } from '../components/messaging/CustomerServiceGate'
 import { useCustomerServiceAccess } from '../components/messaging/use-customer-service-access'
 import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
@@ -74,10 +73,10 @@ function resolveInboundSpeaker(msg: FeishuMessage, conv: FeishuConversation) {
   return msg.senderDisplayName || conv.displayName
 }
 
-export function FeishuPage() {
+export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
   const isGuest = useIsGuest()
-  const navigate = useNavigate()
   const csAccess = useCustomerServiceAccess()
+  const actionsDisabled = isGuest || !csAccess.available
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<string>('PENDING')
   const [search, setSearch] = useState('')
@@ -230,7 +229,7 @@ export function FeishuPage() {
 
   function handleSendSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!activeId || !replyText.trim() || isGuest) return
+    if (!activeId || !replyText.trim() || actionsDisabled) return
     sendMutation.mutate({
       conversationId: activeId,
       text: replyText.trim(),
@@ -248,21 +247,6 @@ export function FeishuPage() {
   }
   const activeIsGroup = activeConversation ? isGroupConversation(activeConversation) : false
 
-  if (csAccess.isLocked) {
-    return (
-      <CustomerServiceLockedView
-        title="飞书客服工作台未解锁"
-        reason={csAccess.unavailableReason}
-        highlights={[
-          '国内免翻墙接入飞书外部客户群与私聊，同时兼容海外 Lark 国际版',
-          '自动识别群名称与发言人真实昵称，支持群内精准引用回复',
-          'AI 意向分析、知识库查资料起草与一键建线索沉淀至 CRM',
-        ]}
-        onBack={() => void navigate('/app/today')}
-      />
-    )
-  }
-
   return (
     <section className="module-page telegram-page">
       <header className="page-heading module-heading">
@@ -271,7 +255,6 @@ export function FeishuPage() {
           <h1 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <ChatsCircle size={24} weight="duotone" color="#0d9488" />
             飞书客服工作台
-            <span className="cs-entitlement-pill">{csAccess.badgeLabel}</span>
           </h1>
           <p>免翻墙接入飞书（Feishu / Lark）外部客户群与单聊，支持一键建线索、AI 查知识库起草与精准引用回复。</p>
         </div>
@@ -285,6 +268,7 @@ export function FeishuPage() {
           <button
             type="button"
             className="button button-secondary"
+            disabled={actionsDisabled}
             onClick={() => {
               void queryClient.invalidateQueries({ queryKey: ['feishu-conversations'] })
               if (activeId) void queryClient.invalidateQueries({ queryKey: ['feishu-messages', activeId] })
@@ -297,6 +281,13 @@ export function FeishuPage() {
           </Link>
         </div>
       </header>
+
+      {csAccess.isLocked && !embedded ? (
+        <div className="entitlement-preview-banner" role="status">
+          <span className="entitlement-preview-badge">预览模式</span>
+          <span><strong>当前团队（{csAccess.planCode}）暂未开通「智能客服」权限</strong> · 升级企业 SVIP 后可使用完整功能</span>
+        </div>
+      ) : null}
 
       {notice ? (
         <div className={`tg-notice${notice.isError ? ' is-error' : ''}`} role="status">
@@ -335,16 +326,18 @@ export function FeishuPage() {
           </div>
 
           <div className="tg-conv-list">
-            {conversationsQuery.isPending ? (
+            {csAccess.available && conversationsQuery.isPending ? (
               <div className="tg-empty-state"><p>正在加载飞书会话…</p></div>
             ) : conversations.length === 0 ? (
               <div className="tg-empty-state">
                 <ChatsCircle size={30} color="#94a3b8" />
-                <h3>暂无飞书会话</h3>
+                <h3>{csAccess.isLocked ? '当前团队未开通智能客服' : '暂无飞书会话'}</h3>
                 <p>
-                  {accountQuery.data?.configured
-                    ? '在飞书里单聊机器人，或把机器人拉进外部客户群并 @机器人 发一条消息，会话会自动推送到这里。'
-                    : '尚未配置飞书机器人，点击右上角「飞书配置」按 3 步指引免费接入。'}
+                  {csAccess.isLocked
+                    ? '升级企业 SVIP 套餐后，飞书私聊与外部客户群消息将实时推送至此列表。'
+                    : accountQuery.data?.configured
+                      ? '在飞书里单聊机器人，或把机器人拉进外部客户群发一条消息，会话会自动推送到这里。'
+                      : '尚未配置飞书机器人，点击右上角「飞书配置」按 3 步指引免费接入。'}
                 </p>
               </div>
             ) : (
@@ -419,7 +412,7 @@ export function FeishuPage() {
                       <button
                         type="button"
                         className="button button-secondary"
-                        disabled={isGuest}
+                        disabled={actionsDisabled}
                         onClick={() => openCreateLeadModal(activeConversation)}
                       >
                         <UserPlus size={15} />一键建线索
@@ -427,7 +420,7 @@ export function FeishuPage() {
                       <button
                         type="button"
                         className="button button-secondary"
-                        disabled={isGuest}
+                        disabled={actionsDisabled}
                         onClick={() => { setCustomerSearch(''); setLinkModalOpen(true) }}
                       >
                         <LinkSimple size={15} />关联客户
@@ -437,7 +430,7 @@ export function FeishuPage() {
                   <button
                     type="button"
                     className="button button-secondary"
-                    disabled={isGuest || analyzeMutation.isPending}
+                    disabled={actionsDisabled || analyzeMutation.isPending}
                     onClick={() => analyzeMutation.mutate(activeConversation.id)}
                   >
                     <Sparkle size={15} />
@@ -457,7 +450,7 @@ export function FeishuPage() {
                       type="button"
                       className="button button-secondary"
                       style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={isGuest || draftMutation.isPending}
+                      disabled={actionsDisabled || draftMutation.isPending}
                       onClick={() => {
                         setTargetLanguage(activeAnalysis.suggestedLanguage)
                         draftMutation.mutate({
@@ -528,7 +521,7 @@ export function FeishuPage() {
                               <span>{msg.deliveryStatus === 'SENT' ? '已送达' : msg.deliveryStatus === 'SENDING' ? '发送中…' : msg.deliveryStatus === 'FAILED' ? '发送失败' : msg.deliveryStatus}</span>
                             </>
                           ) : null}
-                          {msg.feishuMessageId && !isGuest ? (
+                          {msg.feishuMessageId && !actionsDisabled ? (
                             <button
                               type="button"
                               className="tg-reply-btn"
@@ -552,7 +545,7 @@ export function FeishuPage() {
                   <select
                     aria-label="回复目标语种"
                     value={targetLanguage}
-                    disabled={isGuest || draftMutation.isPending}
+                    disabled={actionsDisabled || draftMutation.isPending}
                     onChange={(event) => setTargetLanguage(event.target.value)}
                   >
                     {LANGUAGE_OPTIONS.map((opt) => (
@@ -563,7 +556,7 @@ export function FeishuPage() {
                     type="text"
                     aria-label="给 AI 的补充指令"
                     value={extraInstruction}
-                    disabled={isGuest || draftMutation.isPending}
+                    disabled={actionsDisabled || draftMutation.isPending}
                     onChange={(event) => setExtraInstruction(event.target.value)}
                     placeholder="补充报价/交付要点，例如：含 13% 专票，20 套享 95 折，交付周期 15 天"
                   />
@@ -571,7 +564,7 @@ export function FeishuPage() {
                     <input
                       type="checkbox"
                       checked={useKnowledgeBase}
-                      disabled={isGuest || draftMutation.isPending}
+                      disabled={actionsDisabled || draftMutation.isPending}
                       onChange={(event) => setUseKnowledgeBase(event.target.checked)}
                     />
                     <span>参考知识库</span>
@@ -579,7 +572,7 @@ export function FeishuPage() {
                   <button
                     type="button"
                     className="button button-secondary"
-                    disabled={isGuest || draftMutation.isPending}
+                    disabled={actionsDisabled || draftMutation.isPending}
                     onClick={() => draftMutation.mutate({
                       conversationId: activeConversation.id,
                       lang: targetLanguage,
@@ -617,16 +610,16 @@ export function FeishuPage() {
 
                 <div className="tg-composer-input-row">
                   <EmojiPickerButton
-                    disabled={isGuest || sendMutation.isPending}
+                    disabled={actionsDisabled || sendMutation.isPending}
                     onSelect={(emoji) => setReplyText((prev) => `${prev}${emoji}`)}
                   />
                   <textarea
                     aria-label="飞书回复内容"
                     value={replyText}
-                    disabled={isGuest || sendMutation.isPending}
+                    disabled={actionsDisabled || sendMutation.isPending}
                     onChange={(event) => setReplyText(event.target.value)}
                     onKeyDown={(event) => {
-                      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && replyText.trim() && !isGuest) {
+                      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && replyText.trim() && !actionsDisabled) {
                         event.preventDefault()
                         sendMutation.mutate({
                           conversationId: activeConversation.id,
@@ -635,12 +628,16 @@ export function FeishuPage() {
                         })
                       }
                     }}
-                    placeholder={isGuest ? '游客模式下仅供预览演示，登录后可直接回复飞书客户' : '输入回复内容，或先点上方「AI 起草回复」核对后发送（Ctrl+Enter 快捷发送）'}
+                    placeholder={isGuest
+                      ? '游客模式下仅供预览演示，登录后可直接回复飞书客户'
+                      : !csAccess.available
+                        ? '当前团队暂未开通智能客服权限，升级企业 SVIP 后即可回复飞书客户'
+                        : '输入回复内容，或先点上方「AI 起草回复」核对后发送（Ctrl+Enter 快捷发送）'}
                   />
                   <button
                     type="submit"
                     className="button button-primary"
-                    disabled={isGuest || !replyText.trim() || sendMutation.isPending}
+                    disabled={actionsDisabled || !replyText.trim() || sendMutation.isPending}
                   >
                     <PaperPlaneTilt size={16} />
                     {sendMutation.isPending ? '发送中…' : '发送给客户'}

@@ -35,7 +35,7 @@ const localeOptions = [
 const planOptions = [
   { value: 'STARTER', label: '标准版（STARTER）' },
   { value: 'PRO', label: '专业版（PRO）' },
-  { value: 'SVIP', label: '企业 SVIP（全端自主 Agent）' },
+  { value: 'SVIP', label: '企业 SVIP（Agent模式 + 智能客服）' },
 ]
 
 const roleLabels: Record<string, string> = {
@@ -236,7 +236,7 @@ export function AdminTeamPage() {
             <div><ShieldCheck size={18} /><span><strong>团队所有者</strong><small>可以创建团队、任命管理员、管理所有成员与团队配置。</small></span></div>
             <div><ShieldCheck size={18} /><span><strong>管理员</strong><small>可以管理普通成员，但不能修改所有者或其他管理员。</small></span></div>
             <div><UsersThree size={18} /><span><strong>多团队隔离</strong><small>同一账号可加入多个团队，点击左侧工作区菜单或本页列表即可无缝切换。</small></span></div>
-            <div><ShieldCheck size={18} /><span><strong>自主 Agent 模式权限</strong><small>{query.data?.planCode === 'SVIP' ? '当前为企业 SVIP 团队，Web 端与桌面客户端均可切换至自主 Agent 独立空间。' : '轻辅助模式全员可用；多步推理与上下文记忆的自主 Agent 独立空间仅向桌面客户端与企业 SVIP 团队开放。'}</small></span></div>
+            <div><ShieldCheck size={18} /><span><strong>Agent模式与智能客服权限</strong><small>{query.data?.planCode === 'SVIP' ? '当前为企业 SVIP 团队，已完整开通 Agent 模式与 Telegram / 飞书智能客服能力。' : '轻辅助 MCP 助手全员可用；Agent 模式与智能客服（Telegram / 飞书）仅向企业 SVIP 团队开放，非 SVIP 团队仅可预览界面。'}</small></span></div>
           </section>
 
           <section className="surface admin-policy-card">

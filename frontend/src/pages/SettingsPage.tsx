@@ -7,7 +7,6 @@ import {
   CheckCircle,
   ClockCounterClockwise,
   EnvelopeOpen,
-  Lock,
   PaperPlaneTilt,
   ShieldCheck,
   Sparkle,
@@ -480,7 +479,7 @@ function SettingsPageView({
           : '待配置'
 
   const telegramStatusLabel = csAccess.isLocked
-    ? '桌面端 / SVIP 专享'
+    ? '未开通'
     : telegramQuery.isPending
       ? '检查中'
       : telegramAccount?.enabled
@@ -506,7 +505,7 @@ function SettingsPageView({
         : 'status-muted'
 
   const feishuStatusLabel = csAccess.isLocked
-    ? '桌面端 / SVIP 专享'
+    ? '未开通'
     : feishuQuery.isPending
       ? '检查中'
       : feishuAccount?.enabled
@@ -690,14 +689,14 @@ function SettingsPageView({
                     </div>
                   </div>
                   <span className={`status-badge ${telegramBadgeClass}`}>
-                    {csAccess.isLocked ? <Lock size={11} /> : telegramAccount?.enabled && !isGuest && !telegramAccount.lastError ? <CheckCircle size={11} /> : telegramAccount?.lastError ? <WarningCircle size={11} /> : null}
+                    {!csAccess.isLocked && telegramAccount?.enabled && !isGuest && !telegramAccount.lastError ? <CheckCircle size={11} /> : !csAccess.isLocked && telegramAccount?.lastError ? <WarningCircle size={11} /> : null}
                     {telegramStatusLabel}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
                     <span>机器人账号</span>
-                    <strong>{csAccess.isLocked ? '需 SVIP / 桌面端解锁' : (telegramAccount?.botUsername ? `@${telegramAccount.botUsername}` : '未绑定')}</strong>
+                    <strong>{csAccess.isLocked ? '仅企业 SVIP 可用' : (telegramAccount?.botUsername ? `@${telegramAccount.botUsername}` : '未绑定')}</strong>
                   </div>
                   <div>
                     <span>收信模式</span>
@@ -715,14 +714,14 @@ function SettingsPageView({
                 <div className="settings-hub-card-foot">
                   <span className={telegramAccount?.lastError ? 'settings-hub-card-error' : undefined}>
                     {csAccess.isLocked
-                      ? '升级企业 SVIP 或使用桌面客户端解锁'
+                      ? '当前团队未开通智能客服权限，点击可预览说明'
                       : telegramAccount?.lastError
                         ? telegramAccount.lastError
                         : telegramAccount?.botLink
                           ? `获客链接：${telegramAccount.botLink}`
                           : '@BotFather 30 秒免费创建，免审核'}
                   </span>
-                  <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看解锁说明' : '进入配置'} <ArrowRight size={13} /></span>
+                  <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看说明' : '进入配置'} <ArrowRight size={13} /></span>
                 </div>
               </button>
 
@@ -741,14 +740,14 @@ function SettingsPageView({
                     </div>
                   </div>
                   <span className={`status-badge ${feishuBadgeClass}`}>
-                    {csAccess.isLocked ? <Lock size={11} /> : feishuAccount?.enabled && !isGuest && !feishuAccount.lastError ? <CheckCircle size={11} /> : feishuAccount?.lastError ? <WarningCircle size={11} /> : null}
+                    {!csAccess.isLocked && feishuAccount?.enabled && !isGuest && !feishuAccount.lastError ? <CheckCircle size={11} /> : !csAccess.isLocked && feishuAccount?.lastError ? <WarningCircle size={11} /> : null}
                     {feishuStatusLabel}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
                     <span>机器人名称</span>
-                    <strong>{csAccess.isLocked ? '需 SVIP / 桌面端解锁' : (feishuAccount?.botName || (feishuAccount?.appId ? feishuAccount.appId : '未绑定'))}</strong>
+                    <strong>{csAccess.isLocked ? '仅企业 SVIP 可用' : (feishuAccount?.botName || (feishuAccount?.appId ? feishuAccount.appId : '未绑定'))}</strong>
                   </div>
                   <div>
                     <span>开放平台节点</span>
@@ -758,14 +757,14 @@ function SettingsPageView({
                 <div className="settings-hub-card-foot">
                   <span className={feishuAccount?.lastError ? 'settings-hub-card-error' : undefined}>
                     {csAccess.isLocked
-                      ? '升级企业 SVIP 或使用桌面客户端解锁'
+                      ? '当前团队未开通智能客服权限，点击可预览说明'
                       : feishuAccount?.lastError
                         ? feishuAccount.lastError
                         : feishuAccount?.lastEventAt
                           ? `最近收信：${formatShortTime(feishuAccount.lastEventAt)}`
                           : '支持外部客户群与精准引用回复'}
                   </span>
-                  <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看解锁说明' : '进入配置'} <ArrowRight size={13} /></span>
+                  <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看说明' : '进入配置'} <ArrowRight size={13} /></span>
                 </div>
               </button>
             </div>

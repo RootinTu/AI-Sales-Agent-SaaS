@@ -13,7 +13,6 @@ import {
   EnvelopeSimple,
   House,
   List,
-  Lock,
   MagnifyingGlass,
   Plus,
   Robot,
@@ -25,7 +24,6 @@ import {
   Kanban,
   PresentationChart,
   Target,
-  TelegramLogo,
   UsersThree,
   UserList,
   Question,
@@ -38,8 +36,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getPendingApprovals } from '../../api/approvals-api'
 import * as authApi from '../../api/auth-api'
 import { logout, type AuthWorkspace } from '../../api/auth-api'
-import * as mcpChatApi from '../../api/mcp-chat-api'
-import { isDesktopClient, type AssistantCapabilities } from '../../api/mcp-chat-api'
+import { isDesktopClient } from '../../api/mcp-chat-api'
 import { useAuth } from '../../auth/use-auth'
 import { leaveGuestMode } from '../../auth/guest-session'
 import { DesktopUpdateIndicator } from '../../desktop/DesktopUpdatePrompt'
@@ -51,7 +48,6 @@ interface NavItem {
   to: string
   label: string
   icon: ComponentType<IconProps>
-  requiresCustomerService?: boolean
 }
 
 const workNavigation: NavItem[] = [
@@ -61,8 +57,6 @@ const workNavigation: NavItem[] = [
   { to: '/app/opportunities', label: '商机', icon: Kanban },
   { to: '/app/follow-ups', label: '跟进任务', icon: Target },
   { to: '/app/mail', label: '客户邮件', icon: EnvelopeSimple },
-  { to: '/app/telegram', label: 'Telegram', icon: TelegramLogo, requiresCustomerService: true },
-  { to: '/app/feishu', label: '飞书客服', icon: ChatsCircle, requiresCustomerService: true },
   { to: '/app/approvals', label: '审批', icon: CheckSquareOffset },
 ]
 
@@ -91,33 +85,26 @@ function NavigationGroup({
   label,
   items,
   onNavigate,
-  customerServiceAvailable = true,
 }: {
   label: string
   items: NavItem[]
   onNavigate?: () => void
-  customerServiceAvailable?: boolean
 }) {
   return (
     <div className="navigation-group">
       <p className="navigation-label">{label}</p>
       <nav className="navigation-list" aria-label={label}>
-        {items.map(({ to, label: itemLabel, icon: Icon, requiresCustomerService }) => {
-          const locked = Boolean(requiresCustomerService && !customerServiceAvailable)
-          return (
-            <NavLink
-              key={to}
-              to={to}
-              onClick={onNavigate}
-              title={locked ? '智能客服通道仅开放给桌面客户端与企业 SVIP 用户' : undefined}
-              className={({ isActive }) => `navigation-item${isActive ? ' is-active' : ''}${locked ? ' is-locked-item' : ''}`}
-            >
-              {locked ? <Lock size={16} aria-hidden /> : <Icon size={18} aria-hidden />}
-              <span>{itemLabel}</span>
-              {locked ? <em className="sidebar-lock-pill">专享</em> : null}
-            </NavLink>
-          )
-        })}
+        {items.map(({ to, label: itemLabel, icon: Icon }) => (
+          <NavLink
+            key={to}
+            to={to}
+            onClick={onNavigate}
+            className={({ isActive }) => `navigation-item${isActive ? ' is-active' : ''}`}
+          >
+            <Icon size={18} aria-hidden />
+            <span>{itemLabel}</span>
+          </NavLink>
+        ))}
       </nav>
     </div>
   )
@@ -146,7 +133,6 @@ function Sidebar({
   onManageTeams,
   onLogout,
   logoutPending,
-  customerServiceAvailable,
 }: {
   open: boolean
   onClose: () => void
@@ -161,7 +147,6 @@ function Sidebar({
   onManageTeams: () => void
   onLogout: () => void
   logoutPending: boolean
-  customerServiceAvailable: boolean
 }) {
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
   const switcherRef = useRef<HTMLDivElement>(null)
@@ -286,7 +271,7 @@ function Sidebar({
       </div>
 
       <div className="sidebar-navigation">
-        <NavigationGroup label="销售工作" items={workNavigation} onNavigate={onClose} customerServiceAvailable={customerServiceAvailable} />
+        <NavigationGroup label="销售工作" items={workNavigation} onNavigate={onClose} />
         <NavigationGroup label="报价与成交" items={commercialNavigation} onNavigate={onClose} />
         <NavigationGroup label="智能工具与管理" items={insightNavigation} onNavigate={onClose} />
         {role === 'OWNER' || role === 'ADMIN' ? (
@@ -315,6 +300,7 @@ function Sidebar({
 
 export function AppShell() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [agentNotice, setAgentNotice] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -325,10 +311,14 @@ export function AppShell() {
   const guestMode = session.role === 'GUEST'
   const desktopClient = isDesktopClient()
   const isAgentWorkspace = location.pathname.startsWith('/app/agent') && !location.pathname.startsWith('/app/agent-runs')
+  const isCustomerServiceWorkspace = location.pathname.startsWith('/app/customer-service')
+    || location.pathname.startsWith('/app/telegram')
+    || location.pathname.startsWith('/app/feishu')
+  const isStandaloneWorkspace = isAgentWorkspace || isCustomerServiceWorkspace
   const lastBusinessPathRef = useRef('/app/today')
 
   useEffect(() => {
-    if (!isAgentWorkspace && location.pathname.startsWith('/app')) {
+    if (!isStandaloneWorkspace && location.pathname.startsWith('/app')) {
       const target = `${location.pathname}${location.search}`
       lastBusinessPathRef.current = target
       try {
@@ -337,20 +327,22 @@ export function AppShell() {
         // 忽略受限存储异常。
       }
     }
-  }, [isAgentWorkspace, location.pathname, location.search])
+  }, [isStandaloneWorkspace, location.pathname, location.search])
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        if (isAgentWorkspace) return
+        if (isStandaloneWorkspace) return
         event.preventDefault()
+        setMobileSearchOpen(true)
         searchRef.current?.focus()
+        requestAnimationFrame(() => searchRef.current?.focus())
       }
-      if (event.key === 'Escape') { setSearch(''); setSidebarOpen(false) }
+      if (event.key === 'Escape') { setSearch(''); setSidebarOpen(false); setMobileSearchOpen(false) }
     }
     document.addEventListener('keydown', shortcut)
     return () => document.removeEventListener('keydown', shortcut)
-  }, [isAgentWorkspace])
+  }, [isStandaloneWorkspace])
 
   const [guideMode, setGuideMode] = useState<GuideMode>(() => session.role === 'GUEST' && sessionStorage.getItem('sales-agent:guest-guide-seen') !== 'true' ? 'catalog' : null)
   const closeGuide = useCallback(() => { sessionStorage.setItem('sales-agent:guest-guide-seen', 'true'); setGuideMode(null) }, [])
@@ -361,22 +353,6 @@ export function AppShell() {
     enabled: !guestMode,
     staleTime: 30_000,
     refetchInterval: 30_000,
-  })
-  const capabilitiesQuery = useQuery<AssistantCapabilities>({
-    queryKey: ['mcp-capabilities', desktopClient],
-    queryFn: () => typeof mcpChatApi.getMcpCapabilities === 'function'
-      ? mcpChatApi.getMcpCapabilities()
-      : Promise.resolve({
-        planCode: 'STARTER',
-        svip: false,
-        desktopClient,
-        agentModeAvailable: desktopClient,
-        defaultMode: 'LIGHT',
-        availableModes: desktopClient ? ['LIGHT', 'AGENT'] : ['LIGHT'],
-        unavailableReason: desktopClient ? null : '自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户',
-        agentCapabilities: [],
-      }),
-    enabled: !guestMode,
   })
   const workspacesQuery = useQuery<AuthWorkspace[]>({
     queryKey: ['auth-workspaces', session.userId],
@@ -422,35 +398,30 @@ export function AppShell() {
     logoutMutation.mutate()
   }
 
-  const capabilities = capabilitiesQuery.data
-  const agentModeAvailable = !guestMode && Boolean(capabilities?.agentModeAvailable || desktopClient)
-  const customerServiceAvailable = !guestMode && Boolean((capabilities?.customerServiceAvailable ?? capabilities?.agentModeAvailable) || desktopClient)
-  const agentPillLabel = capabilities?.svip
-    ? '企业 SVIP'
-    : (capabilities?.desktopClient || desktopClient)
-      ? '桌面端'
-      : '专享'
   const appVersion = import.meta.env.VITE_APP_VERSION || '1.5.0'
 
   function handleSwitchToBusiness() {
+    setMobileSearchOpen(false)
     setAgentNotice('')
-    if (!isAgentWorkspace) return
+    if (!isStandaloneWorkspace) return
     navigate(lastBusinessPathRef.current || '/app/today')
   }
 
   function handleSwitchToAgent() {
     setSidebarOpen(false)
-    if (!agentModeAvailable) {
-      setAgentNotice(
-        guestMode
-          ? '游客模式仅可浏览业务演示数据；登录后使用桌面客户端或企业 SVIP 账号可开启自主 Agent 空间'
-          : (capabilities?.unavailableReason ?? '自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户'),
-      )
-      return
-    }
+    setMobileSearchOpen(false)
     setAgentNotice('')
     if (!isAgentWorkspace) {
       navigate('/app/agent')
+    }
+  }
+
+  function handleSwitchToCustomerService() {
+    setSidebarOpen(false)
+    setMobileSearchOpen(false)
+    setAgentNotice('')
+    if (!isCustomerServiceWorkspace) {
+      navigate('/app/customer-service')
     }
   }
 
@@ -460,10 +431,10 @@ export function AppShell() {
   const pendingApprovals = approvalsQuery.data?.totalElements ?? 0
 
   return (
-    <div className={`app-shell${guestMode ? ' is-guest' : ''}${isAgentWorkspace ? ' is-agent-workspace' : ''}${desktopClient ? ' is-desktop' : ''}`}>
+    <div className={`app-shell${guestMode ? ' is-guest' : ''}${isStandaloneWorkspace ? ' is-agent-workspace' : ''}${desktopClient ? ' is-desktop' : ''}`}>
       <header className="app-topbar" data-tauri-drag-region={desktopClient ? '' : undefined}>
         <div className="topbar-left" data-tauri-drag-region={desktopClient ? '' : undefined}>
-          {!isAgentWorkspace ? (
+          {!isStandaloneWorkspace ? (
             <button
               className="icon-button mobile-menu"
               type="button"
@@ -487,30 +458,48 @@ export function AppShell() {
             <button
               type="button"
               role="tab"
-              aria-selected={!isAgentWorkspace}
-              className={!isAgentWorkspace ? 'is-active' : ''}
+              aria-selected={!isStandaloneWorkspace}
+              className={!isStandaloneWorkspace ? 'is-active' : ''}
               onClick={handleSwitchToBusiness}
             >
               <SquaresFour size={15} />
-              <span>全部业务</span>
+              <span>CRM</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={isAgentWorkspace}
-              aria-disabled={!agentModeAvailable}
-              className={`${isAgentWorkspace ? 'is-active' : ''}${!agentModeAvailable ? ' is-locked' : ''}`}
-              title={agentModeAvailable ? '切换到独立的自主 Agent 工作空间' : '自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户'}
+              className={isAgentWorkspace ? 'is-active' : ''}
+              title="切换到 Agent 模式工作空间"
               onClick={handleSwitchToAgent}
             >
-              {agentModeAvailable ? <Robot size={15} /> : <Lock size={13} />}
-              <span>自主 Agent</span>
-              <em className="topbar-agent-pill">{agentPillLabel}</em>
+              <Robot size={15} />
+              <span>Agent模式</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isCustomerServiceWorkspace}
+              className={isCustomerServiceWorkspace ? 'is-active' : ''}
+              title="切换到智能客服工作空间（Telegram / 飞书）"
+              onClick={handleSwitchToCustomerService}
+            >
+              <ChatsCircle size={15} />
+              <span>智能客服</span>
             </button>
           </nav>
 
-          {!isAgentWorkspace ? (
-            <div className="feature-search" data-tauri-drag-region="false" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearch('') }}>
+          {!isStandaloneWorkspace ? (
+            <div
+              className={`feature-search${mobileSearchOpen ? ' is-mobile-open' : ''}`}
+              data-tauri-drag-region="false"
+              onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  setSearch('')
+                  setMobileSearchOpen(false)
+                }
+              }}
+            >
               <label className="global-search">
                 <MagnifyingGlass size={17} aria-hidden />
                 <input
@@ -521,13 +510,26 @@ export function AppShell() {
                   value={search}
                   onChange={event => setSearch(event.target.value)}
                   onKeyDown={event => {
-                    if (event.key === 'Enter' && search.trim() && searchResults[0]) { navigate(searchResults[0].to); setSearch('') }
+                    if (event.key === 'Enter' && search.trim() && searchResults[0]) {
+                      navigate(searchResults[0].to)
+                      setSearch('')
+                      setMobileSearchOpen(false)
+                    }
                   }}
                 />
                 <kbd>Ctrl K</kbd>
+                <button
+                  type="button"
+                  className="mobile-search-close"
+                  aria-label="关闭功能搜索"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => { setSearch(''); setMobileSearchOpen(false) }}
+                >
+                  <X size={15} />
+                </button>
               </label>
               {search.trim() && <nav className="feature-search-results" aria-label="功能搜索结果">
-                {searchResults.length ? searchResults.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} onClick={() => setSearch('')}><Icon size={18} /><span>{label}</span></NavLink>) : <p>未找到匹配功能，请尝试其他关键词。</p>}
+                {searchResults.length ? searchResults.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} onClick={() => { setSearch(''); setMobileSearchOpen(false) }}><Icon size={18} /><span>{label}</span></NavLink>) : <p>未找到匹配功能，请尝试其他关键词。</p>}
               </nav>}
             </div>
           ) : null}
@@ -536,6 +538,24 @@ export function AppShell() {
         <div className="topbar-drag-spacer" data-tauri-drag-region={desktopClient ? '' : undefined} />
 
         <div className="topbar-actions" data-tauri-drag-region="false">
+          {!isStandaloneWorkspace ? (
+            <button
+              className="mobile-search-toggle"
+              type="button"
+              title="搜索功能"
+              aria-label="展开功能搜索"
+              aria-expanded={mobileSearchOpen}
+              onClick={() => {
+                setMobileSearchOpen((open) => {
+                  const next = !open
+                  if (next) requestAnimationFrame(() => searchRef.current?.focus())
+                  return next
+                })
+              }}
+            >
+              <MagnifyingGlass size={17} />
+            </button>
+          ) : null}
           <button className="feature-guide-topbar" type="button" title="查看所有功能的详细使用引导" aria-label="打开功能使用指南" onClick={() => setGuideMode('catalog')}><Question size={18} /><span>功能指南</span></button>
           {guestMode ? (
             <span className="environment-pill is-guest">
@@ -549,7 +569,7 @@ export function AppShell() {
         </div>
       </header>
 
-      {!isAgentWorkspace ? (
+      {!isStandaloneWorkspace ? (
         <>
           <Sidebar
             open={sidebarOpen}
@@ -565,7 +585,6 @@ export function AppShell() {
             onManageTeams={() => navigate('/app/admin/team')}
             onLogout={exitSession}
             logoutPending={logoutMutation.isPending}
-            customerServiceAvailable={customerServiceAvailable}
           />
           {sidebarOpen ? (
             <button
@@ -588,9 +607,8 @@ export function AppShell() {
 
         {agentNotice ? (
           <div className="topbar-agent-notice" role="status">
-            <Lock size={14} />
             <span>{agentNotice}</span>
-            <button type="button" aria-label="关闭自主 Agent 提示" onClick={() => setAgentNotice('')}><X size={13} /></button>
+            <button type="button" aria-label="关闭提示" onClick={() => setAgentNotice('')}><X size={13} /></button>
           </div>
         ) : null}
 

@@ -10,7 +10,6 @@ import {
   Cloud,
   GearSix,
   HardDrive,
-  Lock,
   PlusSquare,
   Robot,
   ShieldCheck,
@@ -129,43 +128,34 @@ export function AgentWorkspacePage() {
         planCode: 'STARTER',
         svip: false,
         desktopClient,
-        agentModeAvailable: desktopClient,
+        agentModeAvailable: false,
         defaultMode: 'LIGHT',
-        availableModes: desktopClient ? ['LIGHT', 'AGENT'] : ['LIGHT'],
-        unavailableReason: desktopClient ? null : '自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户',
+        availableModes: ['LIGHT'],
+        unavailableReason: '当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用',
         agentCapabilities: [],
       }),
     enabled: !isGuest,
   })
 
   const capabilities = capabilitiesQuery.data
-  const agentModeAvailable = !isGuest && Boolean(capabilities?.agentModeAvailable || desktopClient)
-  const accessBadgeLabel = capabilities?.svip ? '企业 SVIP' : '桌面客户端'
+  const agentModeAvailable = !isGuest && Boolean(capabilities?.agentModeAvailable ?? capabilities?.svip)
+  const previewOnly = isGuest || !agentModeAvailable
+  const planCode = capabilities?.planCode ?? 'STARTER'
+  const unavailableReason = isGuest
+    ? '游客模式仅供界面预览，登录并开通企业 SVIP 后可使用完整 Agent 能力。'
+    : (capabilities?.unavailableReason ?? '当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用')
 
   function returnToBusinessWorkspace() {
     const savedPath = sessionStorage.getItem('sales-agent:last-business-path')
-    navigate(savedPath && savedPath.startsWith('/app') && !savedPath.startsWith('/app/agent') ? savedPath : '/app/today')
-  }
-
-  if (isGuest || (!capabilitiesQuery.isLoading && !agentModeAvailable)) {
-    return (
-      <section className="agent-locked-page" aria-label="自主 Agent 权限说明">
-        <div className="agent-locked-card">
-          <span className="agent-locked-icon"><Lock size={26} /></span>
-          <h1>自主 Agent 独立空间未解锁</h1>
-          <p>{capabilities?.unavailableReason ?? '自主 Agent 独立空间仅开放给桌面客户端与企业 SVIP 用户。当前账号可继续在全部业务中使用日常 CRM 模块与轻辅助 MCP 助手。'}</p>
-          <button type="button" className="button button-primary" onClick={returnToBusinessWorkspace}>
-            <ArrowLeft size={16} />返回全部业务
-          </button>
-        </div>
-      </section>
-    )
+    navigate(savedPath && savedPath.startsWith('/app') && !savedPath.startsWith('/app/agent') && !savedPath.startsWith('/app/customer-service') ? savedPath : '/app/today')
   }
 
   return (
     <AgentAuthorizedWorkspace
       storageScope={`${session.organizationId || 'org'}:${session.memberId || 'member'}`}
-      accessBadgeLabel={accessBadgeLabel}
+      previewOnly={previewOnly}
+      planCode={planCode}
+      unavailableReason={unavailableReason}
       activeTab={activeTab}
       onChangeTab={setActiveTab}
       onReturnBusiness={returnToBusinessWorkspace}
@@ -175,13 +165,17 @@ export function AgentWorkspacePage() {
 
 function AgentAuthorizedWorkspace({
   storageScope,
-  accessBadgeLabel,
+  previewOnly,
+  planCode,
+  unavailableReason,
   activeTab,
   onChangeTab,
   onReturnBusiness,
 }: {
   storageScope: string
-  accessBadgeLabel: string
+  previewOnly: boolean
+  planCode: string
+  unavailableReason: string
   activeTab: AgentWorkspaceTab
   onChangeTab: (tab: AgentWorkspaceTab) => void
   onReturnBusiness: () => void
@@ -192,6 +186,7 @@ function AgentAuthorizedWorkspace({
   const modelStatusQuery = useQuery({
     queryKey: ['ai-model-status'],
     queryFn: getAiModelStatus,
+    enabled: !previewOnly,
   })
   const modelStatus = modelStatusQuery.data
 
@@ -231,20 +226,22 @@ function AgentAuthorizedWorkspace({
     mode: 'AGENT',
     welcomeMessage: agentWelcomeMessage,
     guestDemoMessages: [],
-    pendingProgressText: '自主 Agent 正在启动多步规划…',
+    pendingProgressText: 'Agent 正在启动多步规划…',
     selectedModel: effectiveModel,
     usesIndependentChannel,
     storageMode,
     storageScope,
+    readOnly: previewOnly,
   })
 
   function handleSelectModel(nextModel: string) {
+    if (previewOnly) return
     setPreferredModel(nextModel)
     savePreferredAgentModel(storageScope, nextModel)
   }
 
   function handleChangeStorageMode(nextMode: AssistantStorageMode) {
-    if (nextMode === storageMode || chat.isPending) return
+    if (previewOnly || nextMode === storageMode || chat.isPending) return
     setStorageMode(nextMode)
     savePreferredAgentStorageMode(storageScope, nextMode)
     chat.startNewConversation()
@@ -258,14 +255,14 @@ function AgentAuthorizedWorkspace({
             <div className="agent-ws-brand">
               <span className="agent-ws-brand-badge"><Robot size={18} /></span>
               <div>
-                <strong>自主 Agent 空间</strong>
-                <small>{accessBadgeLabel}专享</small>
+                <strong>Agent 模式空间</strong>
+                <small>{previewOnly ? '预览模式（未开通）' : '企业 SVIP'}</small>
               </div>
             </div>
             <button
               type="button"
               className="button button-primary agent-new-task-button"
-              disabled={chat.isPending}
+              disabled={previewOnly || chat.isPending}
               onClick={() => {
                 chat.startNewConversation()
                 onChangeTab('chat')
@@ -302,7 +299,7 @@ function AgentAuthorizedWorkspace({
                   type="button"
                   aria-pressed={storageMode === 'LOCAL'}
                   className={storageMode === 'LOCAL' ? 'is-active' : ''}
-                  disabled={chat.isPending}
+                  disabled={previewOnly || chat.isPending}
                   onClick={() => handleChangeStorageMode('LOCAL')}
                 >
                   <HardDrive size={12} />
@@ -312,7 +309,7 @@ function AgentAuthorizedWorkspace({
                   type="button"
                   aria-pressed={storageMode === 'CLOUD'}
                   className={storageMode === 'CLOUD' ? 'is-active' : ''}
-                  disabled={chat.isPending}
+                  disabled={previewOnly || chat.isPending}
                   onClick={() => handleChangeStorageMode('CLOUD')}
                 >
                   <Cloud size={12} />
@@ -370,19 +367,29 @@ function AgentAuthorizedWorkspace({
           <div className="agent-ws-sidebar-bottom">
             <button type="button" className="agent-return-button" onClick={onReturnBusiness}>
               <ArrowLeft size={15} />
-              <span>切回全部业务</span>
+              <span>切回 CRM</span>
             </button>
           </div>
         </aside>
 
         <section className="agent-ws-main">
+          {previewOnly ? (
+            <div className="entitlement-preview-banner" role="status" style={{ margin: '10px 16px 0' }}>
+              <span className="entitlement-preview-badge">预览模式</span>
+              <span>
+                <strong>当前团队（{planCode}）暂未开通「Agent模式」权限</strong>
+                {' · '}
+                {unavailableReason}
+              </span>
+            </div>
+          ) : null}
           {activeTab === 'chat' ? (
             <div className="mcp-chat-panel agent-chat-panel">
               <header className="mcp-chat-header">
                 <div className="agent-chat-title">
                   <span className="agent-live-dot" aria-hidden />
                   <div>
-                    <h1>自主销售 Agent 工作台</h1>
+                    <h1>Agent 模式工作台</h1>
                     <p>多轮短期记忆 · 5 步 ReAct 自主规划 · 跨模块读写与知识库引用</p>
                   </div>
                 </div>
@@ -394,7 +401,7 @@ function AgentAuthorizedWorkspace({
                     usesIndependentChannel={usesIndependentChannel}
                     onOpenDashboard={() => onChangeTab('usage')}
                   />
-                  <span className="mcp-status"><Sparkle size={14} />{chat.readableStatus}</span>
+                  <span className="mcp-status"><Sparkle size={14} />{previewOnly ? '仅预览' : chat.readableStatus}</span>
                 </div>
               </header>
 
@@ -402,11 +409,15 @@ function AgentAuthorizedWorkspace({
                 session={chat}
                 guides={agentToolGuides}
                 guidesAriaLabel="Agent 快捷指令"
-                emptyTitle="自主销售 Agent 工作台"
+                emptyTitle="Agent 模式工作台"
                 emptyIntro="在这里向 Agent 下达复杂销售目标。支持多轮连续追问、跨客户/互动/商机/报价/知识库多步推理，并自动生成高风险待审批邮件；产物会实时同步回业务工作台。"
                 loadingHistoryTitle="正在加载 Agent 记忆上下文"
                 attachmentAriaLabel="选择 Agent 附件"
-                placeholder={chat.quotaUnavailable ? '默认通道 Token 额度不足，可切换上方 Agent 独立通道模型或联系管理员' : '自主 Agent 模式：输入跨模块目标或连续追问（按 Enter 发送，Shift + Enter 换行）'}
+                placeholder={previewOnly
+                  ? '当前团队暂未开通 Agent 模式权限，升级企业 SVIP 后即可直接下达任务'
+                  : chat.quotaUnavailable
+                    ? '默认通道 Token 额度不足，可切换上方 Agent 独立通道模型或联系管理员'
+                    : 'Agent 模式：输入跨模块目标或连续追问（按 Enter 发送，Shift + Enter 换行）'}
                 modelSelector={(
                   <AgentModelPicker
                     status={modelStatus}
@@ -414,7 +425,7 @@ function AgentAuthorizedWorkspace({
                     defaultMcpModel={defaultMcpModel}
                     selectedModel={effectiveModel}
                     usesIndependentChannel={usesIndependentChannel}
-                    disabled={chat.isPending}
+                    disabled={previewOnly || chat.isPending}
                     onSelect={handleSelectModel}
                   />
                 )}
@@ -422,10 +433,12 @@ function AgentAuthorizedWorkspace({
               />
             </div>
           ) : activeTab === 'runs' ? (
-            <AgentRunsPanel onBackToChat={() => onChangeTab('chat')} />
+            <AgentRunsPanel previewOnly={previewOnly} onBackToChat={() => onChangeTab('chat')} />
           ) : activeTab === 'tools' ? (
             <AgentToolsPanel
+              previewOnly={previewOnly}
               onUsePrompt={(prompt) => {
+                if (previewOnly) return
                 onChangeTab('chat')
                 chat.applyToolTemplate(prompt)
               }}
@@ -433,6 +446,7 @@ function AgentAuthorizedWorkspace({
             />
           ) : (
             <AgentUsageDashboard
+              previewOnly={previewOnly}
               status={modelStatus}
               loading={modelStatusQuery.isLoading}
               activeModel={effectiveModel}
@@ -777,6 +791,7 @@ function AgentHeaderUsagePill({
 }
 
 function AgentUsageDashboard({
+  previewOnly,
   status,
   loading,
   activeModel,
@@ -785,6 +800,7 @@ function AgentUsageDashboard({
   onSelectModel,
   onBackToChat,
 }: {
+  previewOnly: boolean
   status?: AiModelStatus
   loading: boolean
   activeModel: string
@@ -918,6 +934,7 @@ function AgentUsageDashboard({
               <button
                 type="button"
                 className="compact-button"
+                disabled={previewOnly}
                 onClick={() => (calibrating ? setCalibrating(false) : openCalibration())}
               >
                 {calibrating ? '取消校准' : '校准控制台 AFP'}
@@ -969,7 +986,7 @@ function AgentUsageDashboard({
                   <button
                     type="button"
                     className="button button-primary"
-                    disabled={calibrationMutation.isPending}
+                    disabled={previewOnly || calibrationMutation.isPending}
                     onClick={submitCalibration}
                   >
                     {calibrationMutation.isPending ? '保存中…' : '保存校准'}
@@ -1046,7 +1063,7 @@ function AgentUsageDashboard({
                   <button
                     type="button"
                     className="compact-button"
-                    disabled={modelSyncMutation.isPending}
+                    disabled={previewOnly || modelSyncMutation.isPending}
                     onClick={() => modelSyncMutation.mutate()}
                   >
                     {modelSyncMutation.isPending ? '正在同步…' : '同步模型列表'}
@@ -1107,6 +1124,7 @@ function AgentUsageDashboard({
                             type="button"
                             className={`agent-tier-chip${isSelected ? ' is-selected' : ''}`}
                             title={item.summary}
+                            disabled={previewOnly}
                             onClick={() => onSelectModel(item.id)}
                           >
                             <span>{item.id}</span>
@@ -1144,22 +1162,24 @@ function AfpBarItem({ label, used, limit, detailed = false }: { label: string; u
   )
 }
 
-function AgentRunsPanel({ onBackToChat }: { onBackToChat: () => void }) {
+function AgentRunsPanel({ previewOnly, onBackToChat }: { previewOnly: boolean; onBackToChat: () => void }) {
   const runsQuery = useQuery({
     queryKey: ['agent-runs'],
     queryFn: getAgentRuns,
+    enabled: !previewOnly,
     refetchInterval: (query) => {
+      if (previewOnly) return false
       const runs = (query.state.data as AgentRunPage | undefined)?.content ?? []
       return runs.some((run) => run.status === 'RUNNING' || run.status === 'WAITING_APPROVAL') ? 3000 : false
     },
   })
-  const runs = useMemo(() => runsQuery.data?.content ?? [], [runsQuery.data])
+  const runs = useMemo(() => (previewOnly ? [] : (runsQuery.data?.content ?? [])), [previewOnly, runsQuery.data])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selectedRun = runs.find((run) => run.id === selectedId) ?? runs[0]
   const stepsQuery = useQuery({
     queryKey: ['agent-run-steps', selectedRun?.id],
     queryFn: () => getAgentRunSteps(selectedRun!.id),
-    enabled: Boolean(selectedRun?.id),
+    enabled: !previewOnly && Boolean(selectedRun?.id),
   })
 
   return (
@@ -1222,7 +1242,8 @@ function AgentRunsPanel({ onBackToChat }: { onBackToChat: () => void }) {
   )
 }
 
-function AgentToolsPanel({ onUsePrompt, onBackToChat }: {
+function AgentToolsPanel({ previewOnly, onUsePrompt, onBackToChat }: {
+  previewOnly: boolean
   onUsePrompt: (prompt: string) => void
   onBackToChat: () => void
 }) {
@@ -1249,7 +1270,12 @@ function AgentToolsPanel({ onUsePrompt, onBackToChat }: {
                 <code key={toolName}>{toolName}</code>
               ))}
             </div>
-            <button type="button" className="button button-secondary" onClick={() => onUsePrompt(group.samplePrompt)}>
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={previewOnly}
+              onClick={() => onUsePrompt(group.samplePrompt)}
+            >
               填入示例指令到对话
             </button>
           </article>

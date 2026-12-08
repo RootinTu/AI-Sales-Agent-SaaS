@@ -446,7 +446,7 @@ describe('SettingsPage', () => {
       </QueryClientProvider>,
     )
 
-    expect((await screen.findAllByText('桌面端 / SVIP 专享')).length).toBe(2)
+    expect((await screen.findAllByText('未开通')).length).toBe(2)
     await user.click(screen.getByRole('button', { name: /飞书机器人（Feishu \/ Lark）/ }))
     expect(await screen.findByRole('heading', { name: '飞书机器人配置未解锁' })).toBeInTheDocument()
     expect(screen.queryByLabelText('飞书 App ID')).not.toBeInTheDocument()

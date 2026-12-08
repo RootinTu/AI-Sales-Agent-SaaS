@@ -15,7 +15,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import { getCustomers } from '../api/customers-api'
 import {
   analyzeTelegramConversation,
@@ -32,7 +32,6 @@ import {
   type TelegramMessage,
 } from '../api/telegram-api'
 import { useIsGuest } from '../auth/use-auth'
-import { CustomerServiceLockedView } from '../components/messaging/CustomerServiceGate'
 import { useCustomerServiceAccess } from '../components/messaging/use-customer-service-access'
 import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
@@ -82,10 +81,10 @@ function resolveInboundSpeaker(msg: TelegramMessage, conv: TelegramConversation)
     || conv.displayName
 }
 
-export function TelegramPage() {
+export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) {
   const isGuest = useIsGuest()
-  const navigate = useNavigate()
   const csAccess = useCustomerServiceAccess()
+  const actionsDisabled = isGuest || !csAccess.available
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<string>('PENDING')
   const [search, setSearch] = useState('')
@@ -250,7 +249,7 @@ export function TelegramPage() {
 
   function handleSendSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!activeId || !replyText.trim() || isGuest) return
+    if (!activeId || !replyText.trim() || actionsDisabled) return
     sendMutation.mutate({
       conversationId: activeId,
       text: replyText.trim(),
@@ -280,21 +279,6 @@ export function TelegramPage() {
   }
   const activeIsGroup = activeConversation ? isGroupConversation(activeConversation) : false
 
-  if (csAccess.isLocked) {
-    return (
-      <CustomerServiceLockedView
-        title="Telegram 外贸客服未解锁"
-        reason={csAccess.unavailableReason}
-        highlights={[
-          '零审核接入海外买家 Telegram 私聊与外部客户群，支持精准引用回复',
-          '一键建线索与关联 CRM 客户档案，自动沉淀历史沟通互动记录',
-          'AI 意向分析、企业知识库检索与多语种外贸回复起草直发',
-        ]}
-        onBack={() => void navigate('/app/today')}
-      />
-    )
-  }
-
   return (
     <section className="module-page telegram-page">
       <header className="page-heading module-heading">
@@ -303,7 +287,6 @@ export function TelegramPage() {
           <h1 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <TelegramLogo size={24} weight="duotone" color="#0284c7" />
             Telegram 客户工作台
-            <span className="cs-entitlement-pill">{csAccess.badgeLabel}</span>
           </h1>
           <p>统一接待来自 Telegram Bot 的海外买家询盘，支持一键建线索、AI 意向分析、多语种起草与人工核对直发。</p>
         </div>
@@ -318,7 +301,7 @@ export function TelegramPage() {
           <button
             type="button"
             className="button button-secondary"
-            disabled={isGuest || syncMutation.isPending}
+            disabled={actionsDisabled || syncMutation.isPending}
             onClick={() => syncMutation.mutate()}
           >
             <ArrowClockwise size={15} />
@@ -329,6 +312,13 @@ export function TelegramPage() {
           </Link>
         </div>
       </header>
+
+      {csAccess.isLocked && !embedded ? (
+        <div className="entitlement-preview-banner" role="status">
+          <span className="entitlement-preview-badge">预览模式</span>
+          <span><strong>当前团队（{csAccess.planCode}）暂未开通「智能客服」权限</strong> · 升级企业 SVIP 后可使用完整功能</span>
+        </div>
+      ) : null}
 
       {notice ? (
         <div className={`tg-notice${notice.isError ? ' is-error' : ''}`} role="status">
@@ -367,16 +357,18 @@ export function TelegramPage() {
           </div>
 
           <div className="tg-conv-list">
-            {conversationsQuery.isPending ? (
+            {csAccess.available && conversationsQuery.isPending ? (
               <div className="tg-empty-state"><p>正在加载 Telegram 会话…</p></div>
             ) : conversations.length === 0 ? (
               <div className="tg-empty-state">
                 <TelegramLogo size={30} color="#94a3b8" />
-                <h3>暂无会话</h3>
+                <h3>{csAccess.isLocked ? '当前团队未开通智能客服' : '暂无会话'}</h3>
                 <p>
-                  {accountQuery.data?.configured
-                    ? '分享你的 t.me 机器人链接给客户，或点击右上角「同步消息」拉取新询盘。'
-                    : '尚未配置 Telegram Bot，点击右上角「Bot 配置」用 30 秒免费接入。'}
+                  {csAccess.isLocked
+                    ? '升级企业 SVIP 套餐后，海外买家向 Telegram Bot 发送的消息将实时出现在此列表。'
+                    : accountQuery.data?.configured
+                      ? '分享你的 t.me 机器人链接给客户，或点击右上角「同步消息」拉取新询盘。'
+                      : '尚未配置 Telegram Bot，点击右上角「Bot 配置」用 30 秒免费接入。'}
                 </p>
               </div>
             ) : (
@@ -455,7 +447,7 @@ export function TelegramPage() {
                       <button
                         type="button"
                         className="button button-secondary"
-                        disabled={isGuest}
+                        disabled={actionsDisabled}
                         onClick={() => openCreateLeadModal(activeConversation)}
                       >
                         <UserPlus size={15} />一键建线索
@@ -463,7 +455,7 @@ export function TelegramPage() {
                       <button
                         type="button"
                         className="button button-secondary"
-                        disabled={isGuest}
+                        disabled={actionsDisabled}
                         onClick={() => { setCustomerSearch(''); setLinkModalOpen(true) }}
                       >
                         <LinkSimple size={15} />关联客户
@@ -473,7 +465,7 @@ export function TelegramPage() {
                   <button
                     type="button"
                     className="button button-secondary"
-                    disabled={isGuest || analyzeMutation.isPending}
+                    disabled={actionsDisabled || analyzeMutation.isPending}
                     onClick={() => analyzeMutation.mutate(activeConversation.id)}
                   >
                     <Sparkle size={15} />
@@ -493,7 +485,7 @@ export function TelegramPage() {
                       type="button"
                       className="button button-secondary"
                       style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={isGuest || draftMutation.isPending}
+                      disabled={actionsDisabled || draftMutation.isPending}
                       onClick={() => {
                         setTargetLanguage(activeAnalysis.suggestedLanguage)
                         draftMutation.mutate({
@@ -567,7 +559,7 @@ export function TelegramPage() {
                               <span>{msg.deliveryStatus === 'SENT' ? '已送达' : msg.deliveryStatus === 'SENDING' ? '发送中…' : msg.deliveryStatus === 'FAILED' ? '发送失败' : msg.deliveryStatus}</span>
                             </>
                           ) : null}
-                          {msg.telegramMessageId != null && !isGuest ? (
+                          {msg.telegramMessageId != null && !actionsDisabled ? (
                             <button
                               type="button"
                               className="tg-reply-btn"
@@ -591,7 +583,7 @@ export function TelegramPage() {
                   <select
                     aria-label="回复目标语种"
                     value={targetLanguage}
-                    disabled={isGuest || draftMutation.isPending}
+                    disabled={actionsDisabled || draftMutation.isPending}
                     onChange={(event) => setTargetLanguage(event.target.value)}
                   >
                     {LANGUAGE_OPTIONS.map((opt) => (
@@ -602,7 +594,7 @@ export function TelegramPage() {
                     type="text"
                     aria-label="给 AI 的补充指令"
                     value={extraInstruction}
-                    disabled={isGuest || draftMutation.isPending}
+                    disabled={actionsDisabled || draftMutation.isPending}
                     onChange={(event) => setExtraInstruction(event.target.value)}
                     placeholder="补充报价/MOQ/交期要点，例如：FOB 宁波 $820，MOQ 100，支持 CE 认证"
                   />
@@ -610,7 +602,7 @@ export function TelegramPage() {
                     <input
                       type="checkbox"
                       checked={useKnowledgeBase}
-                      disabled={isGuest || draftMutation.isPending}
+                      disabled={actionsDisabled || draftMutation.isPending}
                       onChange={(event) => setUseKnowledgeBase(event.target.checked)}
                     />
                     <span>参考知识库</span>
@@ -618,7 +610,7 @@ export function TelegramPage() {
                   <button
                     type="button"
                     className="button button-secondary"
-                    disabled={isGuest || draftMutation.isPending}
+                    disabled={actionsDisabled || draftMutation.isPending}
                     onClick={() => draftMutation.mutate({
                       conversationId: activeConversation.id,
                       lang: targetLanguage,
@@ -656,16 +648,16 @@ export function TelegramPage() {
 
                 <div className="tg-composer-input-row">
                   <EmojiPickerButton
-                    disabled={isGuest || sendMutation.isPending}
+                    disabled={actionsDisabled || sendMutation.isPending}
                     onSelect={(emoji) => setReplyText((prev) => `${prev}${emoji}`)}
                   />
                   <textarea
                     aria-label="Telegram 回复内容"
                     value={replyText}
-                    disabled={isGuest || sendMutation.isPending}
+                    disabled={actionsDisabled || sendMutation.isPending}
                     onChange={(event) => setReplyText(event.target.value)}
                     onKeyDown={(event) => {
-                      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && replyText.trim() && !isGuest) {
+                      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && replyText.trim() && !actionsDisabled) {
                         event.preventDefault()
                         sendMutation.mutate({
                           conversationId: activeConversation.id,
@@ -674,12 +666,16 @@ export function TelegramPage() {
                         })
                       }
                     }}
-                    placeholder={isGuest ? '游客模式下仅供预览演示，登录后可直接回复海外客户' : '输入回复内容，或先点上方「AI 起草回复」修改后确认发送（Ctrl+Enter 快捷发送）'}
+                    placeholder={isGuest
+                      ? '游客模式下仅供预览演示，登录后可直接回复海外客户'
+                      : !csAccess.available
+                        ? '当前团队暂未开通智能客服权限，升级企业 SVIP 后即可回复海外客户'
+                        : '输入回复内容，或先点上方「AI 起草回复」修改后确认发送（Ctrl+Enter 快捷发送）'}
                   />
                   <button
                     type="submit"
                     className="button button-primary"
-                    disabled={isGuest || !replyText.trim() || sendMutation.isPending}
+                    disabled={actionsDisabled || !replyText.trim() || sendMutation.isPending}
                   >
                     <PaperPlaneTilt size={16} />
                     {sendMutation.isPending ? '发送中…' : '发送给客户'}

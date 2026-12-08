@@ -54,14 +54,12 @@ class CustomerServiceEntitlementTests {
 				Clock.fixed(Instant.parse("2026-12-08T01:00:00Z"), ZoneOffset.UTC));
 
 		when(mapper.selectOrganizationPlanCode(orgId)).thenReturn("STARTER");
-		assertThatThrownBy(() -> service.requireCustomerServiceAccess(actor, false))
+		assertThatThrownBy(() -> service.requireCustomerServiceAccess(actor))
 				.isInstanceOf(AccessDeniedException.class)
-				.hasMessageContaining("桌面客户端和企业 SVIP");
-
-		assertThatCode(() -> service.requireCustomerServiceAccess(actor, true)).doesNotThrowAnyException();
+				.hasMessageContaining("SVIP");
 
 		when(mapper.selectOrganizationPlanCode(orgId)).thenReturn("SVIP");
-		assertThatCode(() -> service.requireCustomerServiceAccess(actor, false)).doesNotThrowAnyException();
+		assertThatCode(() -> service.requireCustomerServiceAccess(actor)).doesNotThrowAnyException();
 	}
 
 	@Test
@@ -84,14 +82,12 @@ class CustomerServiceEntitlementTests {
 				Clock.fixed(Instant.parse("2026-12-08T01:00:00Z"), ZoneOffset.UTC));
 
 		when(mapper.selectOrganizationPlanCode(orgId)).thenReturn("PRO");
-		assertThatThrownBy(() -> service.requireCustomerServiceAccess(actor, false))
+		assertThatThrownBy(() -> service.requireCustomerServiceAccess(actor))
 				.isInstanceOf(AccessDeniedException.class)
-				.hasMessageContaining("桌面客户端和企业 SVIP");
-
-		assertThatCode(() -> service.requireCustomerServiceAccess(actor, true)).doesNotThrowAnyException();
+				.hasMessageContaining("SVIP");
 
 		when(mapper.selectOrganizationPlanCode(orgId)).thenReturn("SVIP");
-		assertThatCode(() -> service.requireCustomerServiceAccess(actor, false)).doesNotThrowAnyException();
+		assertThatCode(() -> service.requireCustomerServiceAccess(actor)).doesNotThrowAnyException();
 	}
 
 	private static AuthPrincipal principal(UUID orgId) {

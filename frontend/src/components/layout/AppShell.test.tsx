@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from './AppShell'
 import { availableGuides } from '../guides/feature-guides'
-import { getMcpCapabilities, isDesktopClient } from '../../api/mcp-chat-api'
+import { isDesktopClient } from '../../api/mcp-chat-api'
 
 const auth = vi.hoisted(() => ({ role: 'GUEST' }))
 vi.mock('../../auth/use-auth', () => ({ useAuth: () => ({ role: auth.role, userId: 'test-user', displayName: '游客', organizationName: '演示团队', email: 'guest@local' }) }))
@@ -14,7 +14,6 @@ vi.mock('../../api/approvals-api', () => ({ getPendingApprovals: async () => ({ 
 vi.mock('../../api/follow-ups-api', () => ({ getFollowUpReminders: async () => ({ unreadCount: 0, items: [] }), readFollowUpReminder: async () => {}, readAllFollowUpReminders: async () => {} }))
 vi.mock('../../api/mcp-chat-api', () => ({
   isDesktopClient: vi.fn(() => false),
-  getMcpCapabilities: vi.fn(),
 }))
 
 function mount(initialEntry = '/app/today') {
@@ -25,7 +24,8 @@ function mount(initialEntry = '/app/today') {
           <Route path="/app" element={<AppShell />}>
             <Route path="today" element={<div>今日工作台内容</div>} />
             <Route path="customers" element={<div>客户管理内容</div>} />
-            <Route path="agent" element={<div>自主 Agent 独立空间内容</div>} />
+            <Route path="agent" element={<div>Agent模式工作空间内容</div>} />
+            <Route path="customer-service" element={<div>智能客服独立空间内容</div>} />
           </Route>
         </Routes>
       </QueryClientProvider>
@@ -37,16 +37,6 @@ afterEach(() => { cleanup(); sessionStorage.clear() })
 beforeEach(() => {
   auth.role = 'GUEST'
   vi.mocked(isDesktopClient).mockReturnValue(false)
-  vi.mocked(getMcpCapabilities).mockResolvedValue({
-    planCode: 'STARTER',
-    svip: false,
-    desktopClient: false,
-    agentModeAvailable: false,
-    defaultMode: 'LIGHT',
-    availableModes: ['LIGHT'],
-    unavailableReason: '自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户',
-    agentCapabilities: [],
-  })
 })
 
 const originalShow = HTMLDialogElement.prototype.showModal
@@ -127,53 +117,42 @@ describe('feature navigation', () => {
 })
 
 describe('workspace separation topbar', () => {
-  it('defaults to 全部业务 with CRM sidebar and locks 自主 Agent for Web STARTER users', async () => {
+  it('renders clean CRM, Agent模式 and 智能客服 tabs without lock or 专享 badges and allows direct entry', async () => {
     auth.role = 'SALES'
     const user = userEvent.setup()
     mount('/app/customers')
 
-    expect(screen.getByRole('tab', { name: /全部业务/ })).toHaveAttribute('aria-selected', 'true')
+    const crmTab = screen.getByRole('tab', { name: 'CRM' })
+    const agentTab = screen.getByRole('tab', { name: 'Agent模式' })
+    const csTab = screen.getByRole('tab', { name: '智能客服' })
+
+    expect(crmTab).toHaveAttribute('aria-selected', 'true')
+    expect(agentTab).not.toHaveAttribute('aria-disabled')
+    expect(csTab).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByText('专享')).not.toBeInTheDocument()
     const sidebar = screen.getByRole('complementary', { name: '应用导航' })
     expect(sidebar).toBeInTheDocument()
     expect(within(sidebar).queryByAltText('AI Sales Agent SaaS')).not.toBeInTheDocument()
     expect(screen.getByText('客户管理内容')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '关闭窗口' })).not.toBeInTheDocument()
 
-    const agentTab = screen.getByRole('tab', { name: /自主 Agent/ })
-    expect(agentTab).toHaveAttribute('aria-disabled', 'true')
     await user.click(agentTab)
-    expect(await screen.findByText(/自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户/)).toBeInTheDocument()
-    expect(screen.getByRole('complementary', { name: '应用导航' })).toBeInTheDocument()
-  })
-
-  it('switches SVIP users between 全部业务 and standalone 自主 Agent workspace without CRM sidebar', async () => {
-    auth.role = 'OWNER'
-    vi.mocked(getMcpCapabilities).mockResolvedValue({
-      planCode: 'SVIP',
-      svip: true,
-      desktopClient: false,
-      agentModeAvailable: true,
-      defaultMode: 'LIGHT',
-      availableModes: ['LIGHT', 'AGENT'],
-      unavailableReason: null,
-      agentCapabilities: [],
-    })
-    const user = userEvent.setup()
-    mount('/app/customers')
-
-    const agentTab = screen.getByRole('tab', { name: /自主 Agent/ })
-    await waitFor(() => expect(agentTab).toHaveAttribute('aria-disabled', 'false'))
-    await user.click(agentTab)
-
-    expect(await screen.findByText('自主 Agent 独立空间内容')).toBeInTheDocument()
+    expect(await screen.findByText('Agent模式工作空间内容')).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: '应用导航' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('tab', { name: /全部业务/ }))
+    await user.click(crmTab)
     expect(await screen.findByText('客户管理内容')).toBeInTheDocument()
     expect(screen.getByRole('complementary', { name: '应用导航' })).toBeInTheDocument()
+
+    await user.click(csTab)
+    expect(await screen.findByText('智能客服独立空间内容')).toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: '应用导航' })).not.toBeInTheDocument()
+
+    await user.click(crmTab)
+    expect(await screen.findByText('客户管理内容')).toBeInTheDocument()
   })
 
-  it('renders desktop window controls and unlocks 自主 Agent for desktop client users', async () => {
+  it('renders desktop window controls and switches cleanly between workspaces for desktop client users', async () => {
     auth.role = 'SALES'
     vi.mocked(isDesktopClient).mockReturnValue(true)
     const user = userEvent.setup()
@@ -183,10 +162,8 @@ describe('workspace separation topbar', () => {
     expect(screen.getByRole('button', { name: '最大化窗口' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '关闭窗口' })).toBeInTheDocument()
 
-    const agentTab = screen.getByRole('tab', { name: /自主 Agent/ })
-    expect(agentTab).toHaveAttribute('aria-disabled', 'false')
-    await user.click(agentTab)
-    expect(await screen.findByText('自主 Agent 独立空间内容')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Agent模式' }))
+    expect(await screen.findByText('Agent模式工作空间内容')).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: '应用导航' })).not.toBeInTheDocument()
   })
 })

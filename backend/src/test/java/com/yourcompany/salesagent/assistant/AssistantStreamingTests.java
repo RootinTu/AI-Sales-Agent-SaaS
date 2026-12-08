@@ -275,28 +275,40 @@ class AssistantStreamingTests {
 	}
 
 	@Test
-	void restrictsAgentModeToDesktopClientsAndSvipOrganizations() {
+	void restrictsAgentModeToSvipOrganizationsEvenWithDesktopClient() {
 		when(mapper.selectOrganizationPlanCode(principal.organizationId())).thenReturn("STARTER");
 
 		var webCaps = service.capabilities(principal, false);
 		assertThat(webCaps.agentModeAvailable()).isFalse();
+		assertThat(webCaps.customerServiceAvailable()).isFalse();
 		assertThat(webCaps.availableModes()).containsExactly("LIGHT");
 		assertThatThrownBy(() -> service.beginStream(
 				principal,
 				new AssistantChatRequest(conversationId, "查客户并写邮件", null, "WEB", "AGENT"),
 				false))
-				.isInstanceOf(AssistantWorkflowException.class)
-				.hasMessageContaining("桌面客户端和企业 SVIP");
+				.isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+				.hasMessageContaining("企业 SVIP");
 
+		// 即使伪造桌面客户端标识，非 SVIP 团队也无法绕过后端团队权限校验
 		var desktopCaps = service.capabilities(principal, true);
-		assertThat(desktopCaps.agentModeAvailable()).isTrue();
+		assertThat(desktopCaps.agentModeAvailable()).isFalse();
+		assertThat(desktopCaps.customerServiceAvailable()).isFalse();
 		assertThat(desktopCaps.desktopClient()).isTrue();
-		assertThat(desktopCaps.availableModes()).containsExactly("LIGHT", "AGENT");
+		assertThat(desktopCaps.availableModes()).containsExactly("LIGHT");
+		assertThatThrownBy(() -> service.beginStream(
+				principal,
+				new AssistantChatRequest(conversationId, "查客户并写邮件", null, "DESKTOP", "AGENT"),
+				true))
+				.isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
+				.hasMessageContaining("企业 SVIP");
+		assertThatThrownBy(() -> service.findConversations(principal, "AGENT", 0, 20))
+				.isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
 
 		when(mapper.selectOrganizationPlanCode(principal.organizationId())).thenReturn("SVIP");
 		var svipCaps = service.capabilities(principal, false);
 		assertThat(svipCaps.svip()).isTrue();
 		assertThat(svipCaps.agentModeAvailable()).isTrue();
+		assertThat(svipCaps.customerServiceAvailable()).isTrue();
 		assertThat(svipCaps.availableModes()).containsExactly("LIGHT", "AGENT");
 	}
 

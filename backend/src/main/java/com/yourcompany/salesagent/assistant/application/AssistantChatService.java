@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -212,23 +213,22 @@ public class AssistantChatService {
 		var rawPlan = conversationMapper.selectOrganizationPlanCode(principal.organizationId());
 		var planCode = StringUtils.hasText(rawPlan) ? rawPlan.strip().toUpperCase(java.util.Locale.ROOT) : "STARTER";
 		var svip = "SVIP".equals(planCode);
-		var available = desktopClient || svip;
 		return new AssistantCapabilitiesResponse(
 				planCode,
 				svip,
 				desktopClient,
-				available,
+				svip,
 				"LIGHT",
-				available ? List.of("LIGHT", "AGENT") : List.of("LIGHT"),
-				available ? null : "自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户",
+				svip ? List.of("LIGHT", "AGENT") : List.of("LIGHT"),
+				svip ? null : "当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用",
 				List.of(
 						"多轮对话短期上下文记忆",
 						"ReAct 多步自主推理与错误自省",
 						"客户/互动/商机/报价/邮件全景检索",
 						"Agentic 知识库检索与合规引用",
 						"基于上下文智能撰写个性化待审批邮件"),
-				available,
-				available ? null : "智能客服通道（Telegram / 飞书）仅开放给桌面客户端和企业 SVIP 用户");
+				svip,
+				svip ? null : "当前团队暂未开通智能客服权限，升级企业 SVIP 套餐后即可使用 Telegram 与飞书客服");
 	}
 
 	/** 在请求线程校验会话并提交用户消息，不让长时间模型请求占住数据库事务。 */
@@ -487,6 +487,7 @@ public class AssistantChatService {
 	@Transactional(readOnly = true)
 	public IPage<AssistantConversationResponse> findConversations(AuthPrincipal principal, String rawMode, int page, int size) {
 		var mode = normalizeMode(rawMode);
+		requireModeAuthorized(principal, mode, false);
 		var conversations = conversationMapper.selectConversations(
 				Page.of(page + 1L, size),
 				principal.organizationId(),
@@ -500,13 +501,15 @@ public class AssistantChatService {
 
 	@Transactional
 	public void deleteConversation(AuthPrincipal principal, UUID conversationId) {
-		ensureConversation(principal, conversationId);
+		var conversation = ensureConversation(principal, conversationId);
+		requireModeAuthorized(principal, normalizeMode(conversation.mode()), false);
 		conversationMapper.deleteConversation(principal.organizationId(), principal.memberId(), conversationId);
 	}
 
 	@Transactional(readOnly = true)
 	public IPage<AssistantMessageResponse> findMessages(AuthPrincipal principal, UUID conversationId, int page, int size) {
-		ensureConversation(principal, conversationId);
+		var conversation = ensureConversation(principal, conversationId);
+		requireModeAuthorized(principal, normalizeMode(conversation.mode()), false);
 		var messages = conversationMapper.selectMessages(
 				Page.of(page + 1L, size),
 				principal.organizationId(),
@@ -1892,8 +1895,9 @@ public class AssistantChatService {
 		if (!"AGENT".equals(mode)) {
 			return;
 		}
-		if (!capabilities(principal, desktopClient).agentModeAvailable()) {
-			throw new AssistantWorkflowException("自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户");
+		// 无论请求是否携带客户端标识或绕过前端，均强制校验当前团队套餐是否为 SVIP。
+		if (!capabilities(principal, false).agentModeAvailable()) {
+			throw new AccessDeniedException("当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用");
 		}
 	}
 

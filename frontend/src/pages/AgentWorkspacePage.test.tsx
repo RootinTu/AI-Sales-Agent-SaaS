@@ -160,16 +160,24 @@ describe('AgentWorkspacePage', () => {
     vi.restoreAllMocks()
   })
 
-  it('未授权网页普通版直接访问时展示锁定页并可返回全部业务', async () => {
+  it('未开通 SVIP 的团队进入时以预览模式展示并禁用操作，可切回 CRM', async () => {
+    vi.mocked(isDesktopClient).mockReturnValue(true)
     const user = userEvent.setup()
     mountAgentWorkspace()
 
-    expect(await screen.findByRole('heading', { name: '自主 Agent 独立空间未解锁' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '返回全部业务' }))
+    expect(await screen.findByText(/当前团队（STARTER）暂未开通「Agent模式」权限/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /新建 Agent 任务/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '选择 Agent 模型' })).toBeDisabled()
+    expect(screen.getByPlaceholderText(/当前团队暂未开通 Agent 模式权限/)).toBeDisabled()
+    expect(screen.getByRole('button', { name: /发送指令/ })).toBeDisabled()
+    expect(getMcpConversations).not.toHaveBeenCalled()
+    expect(getAiModelStatus).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '切回 CRM' }))
     expect(await screen.findByText('返回全部业务成功')).toBeInTheDocument()
   })
 
-  it('企业 SVIP 用户可在独立空间发送 AGENT 指令、切换子视图并返回全部业务', async () => {
+  it('企业 SVIP 用户可在独立空间发送 AGENT 指令、切换子视图并返回 CRM', async () => {
     vi.mocked(getMcpCapabilities).mockResolvedValue({
       planCode: 'SVIP',
       svip: true,
@@ -193,8 +201,8 @@ describe('AgentWorkspacePage', () => {
     const user = userEvent.setup()
     mountAgentWorkspace()
 
-    expect(await screen.findByText('企业 SVIP专享')).toBeInTheDocument()
-    await user.type(screen.getByPlaceholderText(/自主 Agent 模式/), '查云岚科技报价并写邮件')
+    expect(await screen.findByText('企业 SVIP')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/), '查云岚科技报价并写邮件')
     await user.click(screen.getByRole('button', { name: /发送指令/ }))
     await waitFor(() => expect(streamMcpChatMessage).toHaveBeenCalledWith(
       expect.objectContaining({ mode: 'AGENT' }),
@@ -210,19 +218,29 @@ describe('AgentWorkspacePage', () => {
     await user.click(screen.getByRole('button', { name: '工具与知识范围' }))
     expect(screen.getByText('knowledge.query')).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: '填入示例指令到对话' })[0])
-    expect(screen.getByPlaceholderText(/自主 Agent 模式/)).toHaveValue('帮我检索云岚科技的最新档案、互动记录和有效报价单。')
+    expect(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/)).toHaveValue('帮我检索云岚科技的最新档案、互动记录和有效报价单。')
 
-    await user.click(screen.getByRole('button', { name: '切回全部业务' }))
+    await user.click(screen.getByRole('button', { name: '切回 CRM' }))
     expect(await screen.findByText('返回全部业务成功')).toBeInTheDocument()
   })
 
-  it('桌面客户端用户无需 SVIP 也可直接进入自主 Agent 空间', async () => {
+  it('SVIP 团队仅配置默认通道时以紧凑高度展示模型列表', async () => {
     vi.mocked(isDesktopClient).mockReturnValue(true)
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'SVIP',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'LIGHT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['多轮记忆'],
+    })
     const user = userEvent.setup()
     mountAgentWorkspace()
 
-    expect(await screen.findByText('桌面客户端专享')).toBeInTheDocument()
-    expect(screen.getByPlaceholderText(/自主 Agent 模式/)).toBeInTheDocument()
+    expect(await screen.findByText('企业 SVIP')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/)).toBeInTheDocument()
 
     // 仅默认通道（单分类）时以紧凑高度展示模型列表
     await user.click(screen.getByRole('button', { name: '选择 Agent 模型' }))
@@ -232,6 +250,16 @@ describe('AgentWorkspacePage', () => {
 
   it('支持左下角一键切换 Agent 模型、展示独立 Agent 用量，并可切换本地存储模式', async () => {
     vi.mocked(isDesktopClient).mockReturnValue(true)
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'SVIP',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'LIGHT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['多轮记忆'],
+    })
     vi.mocked(getAiModelStatus).mockResolvedValue({
       provider: 'QWEN',
       model: 'qwen4-max',
@@ -394,7 +422,7 @@ describe('AgentWorkspacePage', () => {
     await user.click(screen.getByRole('button', { name: /存本地/ }))
     expect(screen.getByText(/仅存本机，不写入云端会话表/)).toBeInTheDocument()
 
-    await user.type(screen.getByPlaceholderText(/自主 Agent 模式/), '帮我梳理本地草稿')
+    await user.type(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/), '帮我梳理本地草稿')
     await user.click(screen.getByRole('button', { name: /发送指令/ }))
 
     await waitFor(() => expect(streamMcpChatMessage).toHaveBeenCalledWith(

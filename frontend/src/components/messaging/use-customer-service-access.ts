@@ -3,7 +3,7 @@ import * as mcpChatApi from '../../api/mcp-chat-api'
 import { isDesktopClient, type AssistantCapabilities } from '../../api/mcp-chat-api'
 import { useIsGuest } from '../../auth/use-auth'
 
-const DEFAULT_LOCK_REASON = '智能客服通道（Telegram / 飞书）仅开放给桌面客户端与企业 SVIP 用户。升级企业 SVIP 套餐或下载使用桌面客户端后即可立即解锁。'
+const DEFAULT_LOCK_REASON = '当前团队暂未开通智能客服权限，仅支持界面预览；升级企业 SVIP 套餐后即可操作实际功能。'
 
 export function useCustomerServiceAccess() {
   const isGuest = useIsGuest()
@@ -18,28 +18,23 @@ export function useCustomerServiceAccess() {
         svip: false,
         desktopClient,
         agentModeAvailable: desktopClient,
-        customerServiceAvailable: desktopClient,
+        customerServiceAvailable: false,
         defaultMode: 'LIGHT',
         availableModes: desktopClient ? ['LIGHT', 'AGENT'] : ['LIGHT'],
         unavailableReason: desktopClient ? null : '自主 Agent 独立空间仅开放给桌面客户端和企业 SVIP 用户',
-        customerServiceUnavailableReason: desktopClient ? null : DEFAULT_LOCK_REASON,
+        customerServiceUnavailableReason: DEFAULT_LOCK_REASON,
         agentCapabilities: [],
       }),
     enabled: !isGuest,
   })
 
   const capabilities = capabilitiesQuery.data
-  const serverAllowed = capabilities?.customerServiceAvailable ?? capabilities?.agentModeAvailable
-  const available = !isGuest && Boolean(serverAllowed || desktopClient)
-  const isLoading = !isGuest && capabilitiesQuery.isLoading && !desktopClient
+  const available = !isGuest && Boolean(capabilities?.customerServiceAvailable ?? capabilities?.svip)
+  const isLoading = !isGuest && capabilitiesQuery.isLoading
   const isLocked = isGuest || (!isLoading && !available)
-  const badgeLabel = capabilities?.svip
-    ? '企业 SVIP'
-    : (capabilities?.desktopClient || desktopClient)
-      ? '桌面端'
-      : '专享'
+  const badgeLabel = capabilities?.svip ? '企业 SVIP' : '未开通'
   const unavailableReason = isGuest
-    ? '游客模式仅可浏览基础 CRM 演示数据；登录企业 SVIP 账号或使用桌面客户端即可解锁智能客服工作台。'
+    ? '游客模式仅可预览智能客服界面；登录企业 SVIP 团队账号后即可使用全部收发与 AI 客服能力。'
     : (capabilities?.customerServiceUnavailableReason ?? DEFAULT_LOCK_REASON)
 
   return {

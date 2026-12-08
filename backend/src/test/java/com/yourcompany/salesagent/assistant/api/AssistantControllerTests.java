@@ -17,6 +17,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -48,9 +49,9 @@ class AssistantControllerTests {
 	@Test
 	void capabilitiesRecognizesDesktopClientHeader() throws Exception {
 		when(chatService.capabilities(principal, true)).thenReturn(new AssistantCapabilitiesResponse(
-				"STARTER", false, true, true, "LIGHT", List.of("LIGHT", "AGENT"), null, List.of("多步推理")));
+				"STARTER", false, true, false, "LIGHT", List.of("LIGHT"), "当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用", List.of("多步推理")));
 		when(chatService.capabilities(principal, false)).thenReturn(new AssistantCapabilitiesResponse(
-				"STARTER", false, false, false, "LIGHT", List.of("LIGHT"), "自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户", List.of()));
+				"STARTER", false, false, false, "LIGHT", List.of("LIGHT"), "当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用", List.of()));
 
 		mvc.perform(get("/api/v1/mcp/capabilities").principal(new TestingAuthenticationToken(principal, null)))
 				.andExpect(status().isOk())
@@ -61,21 +62,21 @@ class AssistantControllerTests {
 				.header("X-Sales-Agent-Client", "DESKTOP")
 				.principal(new TestingAuthenticationToken(principal, null)))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.agentModeAvailable").value(true))
+				.andExpect(jsonPath("$.agentModeAvailable").value(false))
 				.andExpect(jsonPath("$.desktopClient").value(true));
 	}
 
 	@Test
-	void chatRejectsSpoofedDesktopBodyWithoutDesktopClientHeader() throws Exception {
+	void chatRejectsUnauthorizedAgentModeWithForbidden() throws Exception {
 		when(chatService.chat(eq(principal), any(), eq(false)))
-				.thenThrow(new AssistantWorkflowException("自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户"));
+				.thenThrow(new AccessDeniedException("当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用"));
 
 		mvc.perform(post("/api/v1/mcp/chat")
 				.contentType("application/json")
 				.content("{\"message\":\"查客户\",\"channel\":\"DESKTOP\",\"mode\":\"AGENT\"}")
 				.principal(new TestingAuthenticationToken(principal, null)))
-				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.detail").value("自主 Agent 模式仅开放给桌面客户端和企业 SVIP 用户"));
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.detail").value("当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用"));
 
 		verify(chatService).chat(eq(principal), any(), eq(false));
 	}

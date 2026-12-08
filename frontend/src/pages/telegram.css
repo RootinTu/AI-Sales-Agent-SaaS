@@ -1,3 +1,71 @@
+.cs-workspace-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  width: 100%;
+}
+
+.cs-workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.cs-channel-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.cs-channel-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.cs-channel-tab:hover {
+  color: var(--ink);
+}
+
+.cs-channel-tab.is-active {
+  background: #fff;
+  color: var(--blue-700);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.cs-workspace-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cs-workspace-content {
+  min-height: 0;
+  flex: 1;
+}
+
 .telegram-page {
   display: flex;
   flex-direction: column;
@@ -808,5 +876,42 @@
 
   .tg-chat-pane {
     min-height: 520px;
+  }
+}
+
+@media (max-width: 640px) {
+  .cs-workspace-bar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .cs-channel-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cs-channel-tab {
+    justify-content: center;
+    padding: 6px 8px;
+    font-size: 12px;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .cs-channel-tab svg {
+    flex-shrink: 0;
+  }
+
+  .cs-channel-tab span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cs-workspace-bar-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
