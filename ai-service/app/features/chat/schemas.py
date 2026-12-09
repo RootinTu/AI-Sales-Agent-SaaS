@@ -17,7 +17,7 @@ class ChatRequest(ModelConfiguration):
 
     user_request: str = Field(validation_alias=AliasChoices("user_request", "userRequest"))
     verified_result: str = Field(validation_alias=AliasChoices("verified_result", "verifiedResult"))
-    mode: Literal["LIGHT", "AGENT"] = Field(
+    mode: Literal["LIGHT", "AGENT", "DRAFT"] = Field(
         default="LIGHT",
         validation_alias=AliasChoices("mode", "assistantMode"),
     )

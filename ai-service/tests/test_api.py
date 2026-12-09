@@ -127,3 +127,33 @@ def test_stream_endpoint_accepts_agent_mode_and_history(monkeypatch) -> None:
     assert captured["mode"] == "AGENT"
     assert len(captured["history"]) == 1
     assert '"text": "自主模式回复"' in response.text
+
+
+def test_stream_endpoint_accepts_draft_mode_and_uses_draft_prompt(monkeypatch) -> None:
+    captured_messages = []
+
+    class FakeChunk:
+        def __init__(self, content: str) -> None:
+            self.id = "chunk-1"
+            self.content = content
+            self.usage_metadata = None
+            self.response_metadata = {"model_name": "test-model"}
+
+    class FakeModel:
+        async def astream(self, messages):
+            captured_messages.extend(messages)
+            yield FakeChunk("您好，感谢咨询，目前常规交期约 7 个工作日。")
+
+    monkeypatch.setattr("app.features.chat.service.create_chat_model", lambda *_args, **_kwargs: FakeModel())
+    payload = configuration() | {
+        "user_request": "请回复客户的交期询问",
+        "verified_result": "渠道：飞书单聊\nCRM 状态：尚未建档",
+        "mode": "DRAFT",
+    }
+    response = TestClient(app).post("/v1/chat/stream", json=payload)
+    assert response.status_code == 200
+    assert '"text": "您好，感谢咨询，目前常规交期约 7 个工作日。"' in response.text
+    assert len(captured_messages) == 2
+    assert "严禁输出任何模板化汇报" in captured_messages[0].content
+    assert "销售工作台的助手" not in captured_messages[0].content
+    assert "已核实的业务结果：" not in captured_messages[1].content

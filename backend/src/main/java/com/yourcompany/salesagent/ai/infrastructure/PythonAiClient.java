@@ -52,7 +52,7 @@ public class PythonAiClient {
 		var payload = modelPayload(configuration);
 		payload.put("user_request", request);
 		payload.put("verified_result", verifiedResult);
-		payload.put("mode", "AGENT".equalsIgnoreCase(mode) ? "AGENT" : "LIGHT");
+		payload.put("mode", normalizeChatMode(mode));
 		payload.put("conversation_history", conversationHistory == null ? List.of() : conversationHistory);
 		return Flux.using(
 				() -> sendLines("/v1/chat/stream", payload),
@@ -145,6 +145,16 @@ public class PythonAiClient {
 		payload.put("candidates", candidates);
 		payload.put("top_k", 6);
 		return post("/v1/knowledge/query", payload, PythonKnowledgeAnswer.class);
+	}
+
+	private static String normalizeChatMode(String mode) {
+		if ("AGENT".equalsIgnoreCase(mode)) {
+			return "AGENT";
+		}
+		if ("DRAFT".equalsIgnoreCase(mode)) {
+			return "DRAFT";
+		}
+		return "LIGHT";
 	}
 
 	private Stream<String> sendLines(String path, Object payload) {

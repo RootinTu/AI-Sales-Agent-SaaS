@@ -110,7 +110,14 @@ class PythonAiClientTests {
 			assertThat(upgrade.get()).isNull();
 			assertThat(requestBody.get())
 					.contains("\"api_key\":\"secret-key\"")
-					.contains("\"verified_result\":\"已核实\"");
+					.contains("\"verified_result\":\"已核实\"")
+					.contains("\"mode\":\"LIGHT\"");
+
+			var draftEvents = client.streamAssistantReply(configuration, "起草回复", "客户背景", "DRAFT", List.of())
+					.collectList()
+					.block(Duration.ofSeconds(10));
+			assertThat(draftEvents).hasSize(2);
+			assertThat(requestBody.get()).contains("\"mode\":\"DRAFT\"");
 
 			var plan = client.planAgent(configuration, "新增客户云岚科技", Map.of(), List.of(Map.of(
 					"name", "customer.create", "description", "新增客户", "risk_level", "LOW", "required_fields", List.of("name"))));

@@ -32,6 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yourcompany.salesagent.ai.application.AiModelService;
+import com.yourcompany.salesagent.ai.application.DraftReplySanitizer;
 import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
 import com.yourcompany.salesagent.ai.application.ModelCallRecorder;
 import com.yourcompany.salesagent.ai.application.ModelUsage;
@@ -443,16 +444,15 @@ public class TelegramService {
 			if (StringUtils.hasText(queryText)) {
 				try {
 					var answer = knowledgeService.ask(actor, new KnowledgeQueryRequest(truncate(queryText, 1500), null));
-					if (answer != null && StringUtils.hasText(answer.content())) {
+					if (answer != null && StringUtils.hasText(answer.content())
+							&& answer.sources() != null && !answer.sources().isEmpty()) {
 						verifiedKnowledge.append("知识库参考摘要：\n").append(answer.content()).append("\n");
-						if (answer.sources() != null) {
-							answer.sources().stream()
-									.map(source -> source.title())
-									.filter(StringUtils::hasText)
-									.distinct()
-									.limit(5)
-									.forEach(kbSources::add);
-						}
+						answer.sources().stream()
+								.map(source -> source.title())
+								.filter(StringUtils::hasText)
+								.distinct()
+								.limit(5)
+								.forEach(kbSources::add);
 					}
 				}
 				catch (Exception exception) {
@@ -467,7 +467,8 @@ public class TelegramService {
 				: buildBuyerContext(conversation) + "\n\n" + verifiedKnowledge;
 
 		var startedAt = clock.instant();
-		var chunks = aiOrchestrationClient.streamAssistantReplyWithUsage(runtime, prompt, verifiedContext)
+		var chunks = aiOrchestrationClient
+				.streamAssistantReplyWithUsage(runtime, prompt, verifiedContext, "DRAFT", List.of())
 				.collectList()
 				.block();
 		var completedAt = clock.instant();
@@ -492,7 +493,7 @@ public class TelegramService {
 				}
 			}
 		}
-		var draftText = textBuilder.toString().strip();
+		var draftText = DraftReplySanitizer.sanitize(textBuilder.toString());
 		if (!StringUtils.hasText(draftText)) {
 			throw new TelegramWorkflowException("AI 未能生成有效回复草稿，请稍后重试");
 		}
@@ -815,7 +816,7 @@ public class TelegramService {
 		builder.append("要求：\n");
 		builder.append("1. 使用").append(languageLabel).append("撰写，语气礼貌专业、简洁自然，适合 Telegram 聊天阅读（不要写邮件抬头 Subject）。\n");
 		builder.append("2. 绝不编造未在知识库或上下文中出现的价格、交期或认证承诺；如需确认参数（型号/数量/目的港/包装），礼貌引导买家补充。\n");
-		builder.append("3. 只输出可直接发送给客户的回复正文，不要加任何解释性前后缀。\n");
+		builder.append("3. 只输出一条可直接发送给客户的纯文本回复正文；严禁输出 Markdown 标题/加粗/列表模板、分析汇报、前后解释语或下一步建议。\n");
 		if (quotedMessage != null) {
 			var targetSpeaker = StringUtils.hasText(quotedMessage.getSenderDisplayName())
 					? quotedMessage.getSenderDisplayName()

@@ -6,6 +6,7 @@ from app.features.chat.prompts import (
     AGENT_ASSISTANT_SYSTEM_PROMPT,
     ANALYSIS_SYSTEM_PROMPT,
     ASSISTANT_SYSTEM_PROMPT,
+    DRAFT_REPLY_SYSTEM_PROMPT,
 )
 from app.features.chat.schemas import AnalyzeRequest, ChatRequest, StreamEvent
 from app.llm.factory import create_chat_model
@@ -31,6 +32,12 @@ async def stream_assistant_reply(request: ChatRequest) -> AsyncIterator[StreamEv
             f"【历史对话记忆】：\n{_history_text(request)}\n\n"
             f"【当前用户请求】：\n{request.user_request}\n\n"
             f"【本轮多步已核实的业务结果】：\n{request.verified_result}"
+        )
+    elif request.mode == "DRAFT":
+        system_prompt = DRAFT_REPLY_SYSTEM_PROMPT
+        human_content = (
+            f"{request.user_request}\n\n"
+            f"【内部参考资料（仅作事实依据，禁止照搬标签或向客户提及来源）】：\n{request.verified_result}"
         )
     else:
         system_prompt = ASSISTANT_SYSTEM_PROMPT
