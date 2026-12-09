@@ -719,12 +719,18 @@ public class AiModelService {
 
 	@Transactional(readOnly = true)
 	public Optional<AiModelRuntimeConfiguration> findRuntimeConfiguration(UUID organizationId) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null || !configuration.hasDefaultModelConfiguration()) {
+		return findRuntimeConfiguration(organizationId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public Optional<AiModelRuntimeConfiguration> findRuntimeConfiguration(UUID organizationId, UUID memberId) {
+		var resolved = resolveDefaultConfiguration(organizationId, memberId);
+		if (resolved == null) {
 			return Optional.empty();
 		}
+		var configuration = resolved.configuration();
 		try {
-			var apiKey = secretCipher.decrypt(organizationId, configuration.getEncryptedApiKey());
+			var apiKey = secretCipher.decrypt(cipherScopeId(organizationId, configuration), configuration.getEncryptedApiKey());
 			return Optional.of(new AiModelRuntimeConfiguration(
 					configuration.getProvider(),
 					configuration.getModelName(),
@@ -739,45 +745,56 @@ public class AiModelService {
 
 	/**
 	 * 获取知识库入库、补齐与检索实际生效的向量模型运行时配置。
-	 * 当组织已启用火山引擎方舟（VOLCENGINE_ARK）自主 Agent 独立通道且密钥可用时，
-	 * 默认优先使用豆包向量模型（doubao-embedding-vision，走 Agent Plan 0.5x AFP）；
-	 * 否则平滑回退到默认主通道的向量模型配置（如百炼 qwen3.7-text-embedding-flash）。
+	 * 优先读取成员个人专属（或团队兜底）的火山引擎方舟（VOLCENGINE_ARK）自主 Agent 独立通道的豆包向量模型（doubao-embedding-vision，0.5x AFP）；
+	 * 否则平滑回退到个人默认主通道或团队兜底主通道的向量模型配置（如百炼 qwen3.7-text-embedding-flash）。
 	 */
 	@Transactional(readOnly = true)
 	public Optional<AiModelRuntimeConfiguration> findEmbeddingRuntimeConfiguration(UUID organizationId) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
-			return Optional.empty();
-		}
-		var agentEmbeddingModel = resolveAgentEmbeddingModel(configuration);
-		if (agentEmbeddingModel != null) {
-			try {
-				var agentApiKey = secretCipher.decrypt(organizationId, configuration.getEncryptedAgentApiKey());
-				var provider = StringUtils.hasText(configuration.getAgentProvider())
-						? configuration.getAgentProvider().strip()
-						: DEFAULT_AGENT_PROVIDER;
-				return Optional.of(new AiModelRuntimeConfiguration(
-						provider,
-						configuration.getAgentModelName(),
-						agentEmbeddingModel,
-						configuration.getAgentBaseUrl(),
-						agentApiKey));
+		return findEmbeddingRuntimeConfiguration(organizationId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public Optional<AiModelRuntimeConfiguration> findEmbeddingRuntimeConfiguration(UUID organizationId, UUID memberId) {
+		var agentResolved = resolveAgentConfiguration(organizationId, memberId);
+		if (agentResolved != null) {
+			var configuration = agentResolved.configuration();
+			var agentEmbeddingModel = resolveAgentEmbeddingModel(configuration);
+			if (agentEmbeddingModel != null) {
+				try {
+					var agentApiKey = secretCipher.decrypt(
+							cipherScopeId(organizationId, configuration), configuration.getEncryptedAgentApiKey());
+					var provider = StringUtils.hasText(configuration.getAgentProvider())
+							? configuration.getAgentProvider().strip()
+							: DEFAULT_AGENT_PROVIDER;
+					return Optional.of(new AiModelRuntimeConfiguration(
+							provider,
+							configuration.getAgentModelName(),
+							agentEmbeddingModel,
+							configuration.getAgentBaseUrl(),
+							agentApiKey));
+				}
+				catch (SecretEncryptionException ignored) {
+					// 独立通道密钥暂不可用时平滑回退默认通道
+				}
 			}
-			catch (SecretEncryptionException ignored) {
-				// 独立通道密钥暂不可用时平滑回退默认通道
-			}
 		}
-		return findRuntimeConfiguration(organizationId);
+		return findRuntimeConfiguration(organizationId, memberId);
 	}
 
 	@Transactional(readOnly = true)
 	public boolean usesIndependentAgentEmbedding(UUID organizationId) {
-		var configuration = configurationMapper.selectById(organizationId);
-		if (configuration == null) {
+		return usesIndependentAgentEmbedding(organizationId, null);
+	}
+
+	@Transactional(readOnly = true)
+	public boolean usesIndependentAgentEmbedding(UUID organizationId, UUID memberId) {
+		var agentResolved = resolveAgentConfiguration(organizationId, memberId);
+		if (agentResolved == null) {
 			return false;
 		}
+		var configuration = agentResolved.configuration();
 		return resolveAgentEmbeddingModel(configuration) != null
-				&& canDecrypt(organizationId, configuration.getEncryptedAgentApiKey());
+				&& canDecrypt(cipherScopeId(organizationId, configuration), configuration.getEncryptedAgentApiKey());
 	}
 
 	public int defaultEmbeddingDimensions() {
@@ -790,6 +807,14 @@ public class AiModelService {
 				: properties.embeddingModel();
 	}
 
+	private boolean usesPersonalDefaultKey(UUID organizationId, UUID memberId) {
+		if (memberId == null || memberConfigurationMapper == null) {
+			return false;
+		}
+		var personal = memberConfigurationMapper.selectByOrgAndMember(organizationId, memberId);
+		return personal != null && personal.hasDefaultModelConfiguration();
+	}
+
 	@Transactional(readOnly = true)
 	public AiModelRuntimeConfiguration requireRuntimeConfiguration(UUID organizationId, UUID memberId) {
 		requireAvailableTokenQuota(organizationId, memberId);
@@ -798,6 +823,10 @@ public class AiModelService {
 
 	@Transactional(readOnly = true)
 	public void requireAvailableTokenQuota(UUID organizationId, UUID memberId) {
+		// 使用成员个人专属 API Key 时消费个人账号额度，不受团队公共 Token 配额拦截
+		if (usesPersonalDefaultKey(organizationId, memberId)) {
+			return;
+		}
 		var usage = modelCallMapper.selectMemberTokenUsage(organizationId, memberId);
 		if (usage == null || usage.allocatedTokens() == null || usage.allocatedTokens() <= 0) {
 			throw new TokenQuotaExceededException("管理员尚未为你分配 Token 额度，暂时不能使用 MCP 助手");
@@ -809,11 +838,14 @@ public class AiModelService {
 
 	/**
 	 * 校验成员向量模型（Embedding）配额。
-	 * 若团队或成员已启用独立向量模型配额，则严格按向量模型配额校验；
-	 * 若团队尚未启用独立向量模型预算，则保持平滑兼容（不阻断存量环境）。
+	 * 若成员使用个人专属 API Key 或独立方舟 Agent 向量通道，不受团队公共向量配额限制；
+	 * 否则在团队启用了独立向量预算时严格按成员配额校验。
 	 */
 	@Transactional(readOnly = true)
 	public void requireAvailableEmbeddingQuota(UUID organizationId, UUID memberId) {
+		if (usesPersonalDefaultKey(organizationId, memberId)) {
+			return;
+		}
 		var usage = modelCallMapper.selectMemberTokenUsage(organizationId, memberId);
 		if (usage == null) {
 			return;

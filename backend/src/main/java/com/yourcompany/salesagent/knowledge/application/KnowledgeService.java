@@ -138,8 +138,8 @@ public class KnowledgeService {
 		if (!"OWNER".equals(actor.role()) && !"ADMIN".equals(actor.role())) {
 			throw new AccessDeniedException("只有管理员可以批量补齐知识库向量索引");
 		}
-		var configuration = models.findEmbeddingRuntimeConfiguration(actor.organizationId())
-				.orElseGet(() -> models.requireRuntimeConfiguration(actor.organizationId()));
+		var configuration = models.findEmbeddingRuntimeConfiguration(actor.organizationId(), actor.memberId())
+				.orElseGet(() -> models.requireRuntimeConfiguration(actor.organizationId(), actor.memberId()));
 		var pending = mapper.selectDocumentsNeedingEmbedding(
 				actor.organizationId(), actor.memberId(), configuration.embeddingModel(), 20);
 		int processed = 0, succeeded = 0, failed = 0;
@@ -169,7 +169,7 @@ public class KnowledgeService {
 		requireEmbeddingQuotaIfNeeded(actor);
 		if (request.documentId() != null) require(actor, request.documentId(), false);
 		var configuration = models.requireRuntimeConfiguration(actor.organizationId(), actor.memberId());
-		var embeddingConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId()).orElse(configuration);
+		var embeddingConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId(), actor.memberId()).orElse(configuration);
 		var merged = new LinkedHashMap<UUID, MergedCandidate>();
 		var searchStarted = clock.instant();
 		long embedMs = 0L, vectorDbMs = 0L, lexicalDbMs = 0L, adjacentDbMs = 0L;
@@ -295,14 +295,14 @@ public class KnowledgeService {
 		mapper.deleteChunks(actor.organizationId(), row.getId());
 	}
 	private void requireEmbeddingQuotaIfNeeded(AuthPrincipal actor) {
-		if (!models.usesIndependentAgentEmbedding(actor.organizationId())) {
+		if (!models.usesIndependentAgentEmbedding(actor.organizationId(), actor.memberId())) {
 			models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
 		}
 	}
 	private KnowledgeDocumentResponse process(AuthPrincipal actor, KnowledgeDocumentRow snapshot) {
 		PythonAiClient.PythonDocument parsed;
-		var optionalConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId())
-				.orElseGet(() -> models.findRuntimeConfiguration(actor.organizationId()).orElse(null));
+		var optionalConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId(), actor.memberId())
+				.orElseGet(() -> models.findRuntimeConfiguration(actor.organizationId(), actor.memberId()).orElse(null));
 		var started = clock.instant();
 		try {
 			var file = files.requireActive(actor.organizationId(), snapshot.getFileId());

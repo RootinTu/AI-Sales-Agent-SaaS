@@ -749,4 +749,66 @@ class AiModelServiceTests {
 		assertThat(synced.usage().agent().monthlyAfpLimit()).isEqualTo(40000.0);
 		verify(memberMapper).update(any(AiModelConfiguration.class));
 	}
+
+	@Test
+	void personalDefaultKeyBypassesTeamTokenQuotaAndResolvesPersonalDoubaoEmbeddingAcrossTeams() {
+		var orgA = UUID.fromString("00000000-0000-0000-0000-000000000041");
+		var memberA = UUID.fromString("00000000-0000-0000-0000-000000000042");
+		var orgB = UUID.fromString("00000000-0000-0000-0000-000000000043");
+		var memberB = UUID.fromString("00000000-0000-0000-0000-000000000044");
+		var userId = UUID.fromString("00000000-0000-0000-0000-000000000045");
+
+		var personalRow = AiModelConfiguration.create(
+				orgA,
+				"QWEN",
+				"qwen4-max",
+				"qwen3.7-text-embedding-flash",
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"v1.enc-qwen-orgA",
+				clock.instant());
+		personalRow.setMemberId(memberA);
+		personalRow.setUserId(userId);
+		personalRow.updateAgentConfiguration(
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"v1.enc-ark-orgA",
+				"doubao-seed-2.1-pro,doubao-embedding-vision",
+				clock.instant());
+
+		var teamMapper = mock(AiModelConfigurationMapper.class);
+		var memberMapper = mock(MemberAiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+
+		// 团队 B 没有任何团队配置，也没有给成员分配团队 Token 额度（selectMemberTokenUsage 返回 null）
+		when(teamMapper.selectById(orgB)).thenReturn(null);
+		when(memberMapper.selectByOrgAndMember(orgB, memberB)).thenReturn(personalRow);
+		when(modelCallMapper.selectMemberTokenUsage(orgB, memberB)).thenReturn(null);
+		when(cipher.decrypt(orgA, "v1.enc-qwen-orgA")).thenReturn("sk-personal-qwen");
+		when(cipher.decrypt(orgA, "v1.enc-ark-orgA")).thenReturn("sk-personal-ark");
+
+		var service = new AiModelService(
+				mock(AiOrchestrationClient.class),
+				teamMapper,
+				memberMapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock,
+				mock(AgentModelCatalogSyncClient.class));
+
+		// 1. 个人默认 Key 不受团队 B 的 Token / Embedding 配额阻断
+		var runtime = service.requireRuntimeConfiguration(orgB, memberB);
+		assertThat(runtime.model()).isEqualTo("qwen4-max");
+		assertThat(runtime.apiKey()).isEqualTo("sk-personal-qwen");
+		service.requireAvailableEmbeddingQuota(orgB, memberB);
+
+		// 2. 知识库向量化能正确命中个人跨团队方舟豆包向量模型（使用原始 orgA AAD 解密）
+		assertThat(service.usesIndependentAgentEmbedding(orgB, memberB)).isTrue();
+		var embedding = service.findEmbeddingRuntimeConfiguration(orgB, memberB).orElseThrow();
+		assertThat(embedding.provider()).isEqualTo("VOLCENGINE_ARK");
+		assertThat(embedding.embeddingModel()).isEqualTo("doubao-embedding-vision");
+		assertThat(embedding.apiKey()).isEqualTo("sk-personal-ark");
+	}
 }

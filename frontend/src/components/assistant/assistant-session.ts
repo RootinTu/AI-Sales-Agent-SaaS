@@ -127,7 +127,8 @@ export function useAssistantChatSession({
   const conversations = isLocalStorage
     ? (readOnly ? [] : localConversations)
     : (conversationsQuery.data?.content ?? [])
-  const quotaUnavailable = !isGuest && !readOnly && !usesIndependentChannel && !modelQuery.isLoading && (
+  const usesPersonalKey = Boolean(modelQuery.data?.configScope === 'PERSONAL' && modelQuery.data?.ready)
+  const quotaUnavailable = !isGuest && !readOnly && !usesIndependentChannel && !usesPersonalKey && !modelQuery.isLoading && (
     modelQuery.data?.usage?.memberAllocatedTokens == null
     || (modelQuery.data.usage.memberRemainingTokens ?? 0) <= 0
   )

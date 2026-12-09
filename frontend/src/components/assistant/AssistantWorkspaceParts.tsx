@@ -359,17 +359,29 @@ export function ModelInfoPanel({ status, loading, canAllocate, onAllocate }: {
   const embeddingAllocated = usage?.memberEmbeddingAllocatedTokens ?? null
   const embeddingUsed = usage?.memberEmbeddingUsedTokens ?? 0
   const embeddingModelName = status?.embeddingModel ?? 'qwen3.7-text-embedding-flash'
+  const usesPersonalKey = Boolean(status?.configScope === 'PERSONAL' && status?.ready)
   return (
     <section className="mcp-model-panel" aria-label="用量统计">
       <header>
         <strong>MCP 额度统计</strong>
-        <span>{memberAllocatedTokens == null ? '未分配额度' : `剩 ${formatCompactNumber(usage?.memberRemainingTokens ?? 0)}`}</span>
+        <span>
+          {usesPersonalKey
+            ? '个人密钥 · 不限团队额度'
+            : memberAllocatedTokens == null
+              ? '未分配额度'
+              : `剩 ${formatCompactNumber(usage?.memberRemainingTokens ?? 0)}`}
+        </span>
       </header>
       {loading ? (
         <div className="mcp-model-loading"><span /><span /><span /></div>
       ) : (
         <>
-          {memberAllocatedTokens == null || memberAllocatedTokens <= 0 ? (
+          {usesPersonalKey ? (
+            <div className="mcp-embedding-unbounded">
+              <span>当前使用个人专属 API Key</span>
+              <small>直接消耗你的个人模型账号额度，不占用团队分配额度</small>
+            </div>
+          ) : memberAllocatedTokens == null || memberAllocatedTokens <= 0 ? (
             <div className="mcp-usage-total is-blocked"><span>普通模型不可用</span><strong>0</strong><small>可用 Token</small></div>
           ) : (
             <TokenProgress label="剩余额度" value={memberUsedTokens} total={memberAllocatedTokens} tone="blue" />

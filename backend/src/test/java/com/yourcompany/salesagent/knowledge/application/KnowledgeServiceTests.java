@@ -39,7 +39,8 @@ class KnowledgeServiceTests {
 	void setup() {
 		when(tx.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 		when(models.defaultEmbeddingDimensions()).thenReturn(1024);
-		when(models.findRuntimeConfiguration(org)).thenReturn(Optional.empty());
+		when(models.findRuntimeConfiguration(org, member)).thenReturn(Optional.empty());
+		when(models.findEmbeddingRuntimeConfiguration(org, member)).thenReturn(Optional.empty());
 		when(python.prepareKnowledgeSearch(anyString(), any(), anyInt()))
 				.thenReturn(new PythonAiClient.PythonSearchTerms("报价 | 审批"));
 		when(models.requireRuntimeConfiguration(org, member))
@@ -156,7 +157,7 @@ class KnowledgeServiceTests {
 		var row = row(); row.setStatus("PROCESSING"); row.setTitle("价格政策");
 		var file = UploadedFile.create(row.getFileId(), org, member, null, "政策.txt", "text/plain", "折扣审批规则".getBytes(java.nio.charset.StandardCharsets.UTF_8), "0".repeat(64), now);
 		var config = new AiModelRuntimeConfiguration("QWEN", "qwen-plus", "qwen3.7-text-embedding-flash", "https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-test");
-		when(models.findRuntimeConfiguration(org)).thenReturn(Optional.of(config));
+		when(models.findRuntimeConfiguration(org, member)).thenReturn(Optional.of(config));
 		when(files.uploadContent(any(), any(), any(), any(), any())).thenReturn(UploadedFileResponse.from(file));
 		when(mapper.selectDocument(eq(org), eq(member), any())).thenReturn(row);
 		when(mapper.lockDocument(eq(org), eq(member), any())).thenReturn(row);
@@ -216,8 +217,8 @@ class KnowledgeServiceTests {
 				"doubao-embedding-vision",
 				"https://ark.cn-beijing.volces.com/api/plan/v3",
 				"ark-plan-key");
-		when(models.usesIndependentAgentEmbedding(org)).thenReturn(true);
-		when(models.findEmbeddingRuntimeConfiguration(org)).thenReturn(Optional.of(doubaoConfig));
+		when(models.usesIndependentAgentEmbedding(org, member)).thenReturn(true);
+		when(models.findEmbeddingRuntimeConfiguration(org, member)).thenReturn(Optional.of(doubaoConfig));
 		when(python.prepareKnowledgeSearch(eq("客户返点规则"), eq(doubaoConfig), eq(1024)))
 				.thenReturn(new PythonAiClient.PythonSearchTerms(
 						"客户 | 返点",
