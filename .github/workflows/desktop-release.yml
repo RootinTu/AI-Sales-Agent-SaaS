@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.7"
+        default: "desktop-v2.0.8"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.7。
+            AI Sales Agent 2.0.8。
 
-            - 个人专属 API Key 不再受团队 Token / 向量额度拦截：成员配置个人默认 AI 模型 Key 后，在任意新建或新加入的团队使用 MCP 助手、知识库问答、Telegram / 飞书 AI 起草均直接放行，前端同步提示「个人密钥 · 不限团队额度」；使用团队公共兜底 Key 时继续严格校验团队配额。
-            - 知识库文档向量化、批量「补齐向量索引」与语义检索全面接入个人 AI 模型与个人方舟 Agent Plan 豆包向量模型（`doubao-embedding-vision`，0.5x AFP），跨团队无损解密生效，不再仅读取旧团队配置表。
+            - 彻底修复 Telegram / 飞书「AI 起草回复」在聊天输入框输出模板化工作台汇报的问题：`ai-service` 新增专用 `DRAFT` 起草模式与纯聊天正文系统提示词，与内部销售工作台汇报提示词完全隔离。
+            - Java 后端 `PythonAiClient` 透传 `DRAFT` 模式，Telegram 与飞书起草仅在知识库真正命中来源时注入摘要，并新增 `DraftReplySanitizer` 自动兜底清洗代码围栏、模板化前缀标签（如 `### 建议回复` / `回复正文：`）与最外层包裹引号。
 
-            完整发布说明见仓库 docs/releases/2.0.7.md。
+            完整发布说明见仓库 docs/releases/2.0.8.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
