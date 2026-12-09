@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.5"
+        default: "desktop-v2.0.6"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.5。
+            AI Sales Agent 2.0.6。
 
-            - 修复 Telegram 与飞书个人客服在切换团队后收不到消息的核心问题：收件箱会话列表、消息读取、AI 分析/起草与直接回复全面按登录个人账号（`user_id`）跟随展示，不再因 Webhook 或后台轮询落入原团队而导致切团队后收件箱为空。
-            - 统一手动同步、后台轮询与 Webhook 写入规范归属，杜绝跨团队产生重复分裂会话；同团队多成员轮询锁改为按个人 `user_id` 隔离，互不阻塞。
-            - 修复 Telegram 切换回轮询模式时未自动解绑旧 Webhook（避免 409 冲突）及 `bindWebhook` 补生成的 `webhook_secret` 未持久化的问题。
+            - 接入火山引擎方舟控制面 OpenAPI `GetAFPUsage`（复用 AK/SK + Signature V4）：自动拉取并实时展示 5 小时 / 周 / 月真实 AFP 已用量、官方套餐总配额及套餐档位（带 60 秒缓存，并在 Agent 看板新增「实时同步 AFP」一键刷新按钮，接口不可用时平滑回退本地跨团队估算）。
+            - 个人 Agent 模型用量与按模型明细升级为按 `user_id` 跨团队聚合，切换团队后统计数据连续保留不归零。
+            - 个人 IMAP 邮件收件箱升级为按 `user_id` 跨团队自动跟随，统一手动同步与后台定时拉信归属，并放开普通销售角色查看与关联自己个人收件箱内的待匹配邮件。
 
-            完整发布说明见仓库 docs/releases/2.0.5.md。
+            完整发布说明见仓库 docs/releases/2.0.6.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
