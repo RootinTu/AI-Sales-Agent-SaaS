@@ -124,6 +124,30 @@
         LIMIT 1
     </select>
 
+    <select id="selectConversationForUser" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow">
+        SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
+               conv.display_name, conv.customer_id, c.name AS customer_name,
+               conv.owner_member_id, u.display_name AS owner_name,
+               conv.status, conv.unread_count, conv.last_inbound_at,
+               conv.last_message_at, conv.last_message_preview, conv.created_at, conv.updated_at
+        FROM feishu_conversation conv
+        LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
+        LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE conv.id = #{conversationId}
+          AND (
+              (conv.organization_id = #{organizationId} AND conv.owner_member_id = #{memberId})
+              OR m.user_id = (
+                  SELECT cur.user_id
+                  FROM organization_member cur
+                  WHERE cur.organization_id = #{organizationId}
+                    AND cur.id = #{memberId}
+                  LIMIT 1
+              )
+          )
+        LIMIT 1
+    </select>
+
     <select id="selectConversations" resultType="com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow">
         SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
                conv.display_name, conv.customer_id, c.name AS customer_name,
@@ -134,10 +158,23 @@
         LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
         LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
         LEFT JOIN app_user u ON u.id = m.user_id
-        WHERE conv.organization_id = #{organizationId}
-        <if test="!teamScope">
-            AND conv.owner_member_id = #{memberId}
-        </if>
+        WHERE (
+        <choose>
+            <when test="teamScope">
+                conv.organization_id = #{organizationId}
+            </when>
+            <otherwise>
+                (conv.organization_id = #{organizationId} AND conv.owner_member_id = #{memberId})
+                OR m.user_id = (
+                    SELECT cur.user_id
+                    FROM organization_member cur
+                    WHERE cur.organization_id = #{organizationId}
+                      AND cur.id = #{memberId}
+                    LIMIT 1
+                )
+            </otherwise>
+        </choose>
+        )
         <if test="filter == 'PENDING'">
             AND conv.status IN ('OPEN', 'UNMATCHED')
         </if>

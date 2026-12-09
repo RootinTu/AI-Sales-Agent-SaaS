@@ -230,14 +230,15 @@ public class FeishuService {
 	}
 
 	public List<FeishuMessageResponse> getMessages(AuthPrincipal actor, UUID conversationId) {
-		var orgId = BusinessAccess.organizationId(actor);
+		BusinessAccess.organizationId(actor);
 		var conversation = requireConversation(actor, conversationId);
+		var convOrgId = conversation.getOrganizationId();
 		if (conversation.getUnreadCount() > 0) {
 			var now = clock.instant();
 			transactionTemplate.executeWithoutResult(status ->
-					mapper.markConversationRead(orgId, conversationId, now));
+					mapper.markConversationRead(convOrgId, conversationId, now));
 		}
-		return mapper.selectConversationMessages(orgId, conversationId, 200)
+		return mapper.selectConversationMessages(convOrgId, conversationId, 200)
 				.stream()
 				.map(FeishuMessageResponse::from)
 				.toList();
@@ -248,6 +249,9 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
+		if (!conversation.getOrganizationId().equals(orgId)) {
+			throw new FeishuWorkflowException("该会话归属于你配置飞书机器人时的原团队，请切回原团队关联已有客户，或在当前团队直接一键建线索");
+		}
 		var customer = mapper.selectCustomer(orgId, request.customerId());
 		if (customer == null) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的客户档案");
@@ -287,6 +291,9 @@ public class FeishuService {
 				nextAction,
 				null));
 
+		if (!conversation.getOrganizationId().equals(orgId)) {
+			return FeishuConversationResponse.from(conversation);
+		}
 		var now = clock.instant();
 		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
 		var updated = transactionTemplate.execute(status -> {
@@ -301,7 +308,7 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
-		var messages = mapper.selectConversationMessages(orgId, conversationId, 40);
+		var messages = mapper.selectConversationMessages(conversation.getOrganizationId(), conversationId, 40);
 		if (messages.isEmpty()) {
 			throw new FeishuWorkflowException("当前飞书会话暂无消息可供分析");
 		}
@@ -324,7 +331,7 @@ public class FeishuService {
 		recordModelCall(
 				orgId,
 				actor.memberId(),
-				conversation.getCustomerId(),
+				conversation.getOrganizationId().equals(orgId) ? conversation.getCustomerId() : null,
 				"FEISHU_ANALYSIS",
 				runtime.provider(),
 				usedModel,
@@ -346,7 +353,7 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
-		var messages = mapper.selectConversationMessages(orgId, conversationId, 30);
+		var messages = mapper.selectConversationMessages(conversation.getOrganizationId(), conversationId, 30);
 		if (messages.isEmpty()) {
 			throw new FeishuWorkflowException("当前飞书会话暂无客户消息，无法起草回复");
 		}
@@ -432,7 +439,7 @@ public class FeishuService {
 		recordModelCall(
 				orgId,
 				actor.memberId(),
-				conversation.getCustomerId(),
+				conversation.getOrganizationId().equals(orgId) ? conversation.getCustomerId() : null,
 				"FEISHU_DRAFT",
 				runtime.provider(),
 				usedModel,
@@ -454,6 +461,10 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
+		var convOrgId = conversation.getOrganizationId();
+		var convSenderMemberId = convOrgId.equals(orgId)
+				? actor.memberId()
+				: (conversation.getOwnerMemberId() != null ? conversation.getOwnerMemberId() : actor.memberId());
 		var account = requireConfiguredAccount(orgId, actor.memberId());
 		if (!account.isEnabled()) {
 			throw new FeishuWorkflowException("飞书机器人当前处于停用状态，请先在设置中启用");
@@ -465,13 +476,13 @@ public class FeishuService {
 
 		var messageRow = new FeishuMessageRow();
 		messageRow.setId(UUID.randomUUID());
-		messageRow.setOrganizationId(orgId);
+		messageRow.setOrganizationId(convOrgId);
 		messageRow.setConversationId(conversationId);
 		messageRow.setDirection("OUTBOUND");
 		messageRow.setMessageType("TEXT");
 		messageRow.setBodyText(text);
 		messageRow.setDeliveryStatus("SENDING");
-		messageRow.setSenderMemberId(actor.memberId());
+		messageRow.setSenderMemberId(convSenderMemberId);
 		messageRow.setSenderMemberName(actor.displayName());
 		messageRow.setReplyToFeishuMessageId(replyToMessageId);
 		messageRow.setOccurredAt(now);
@@ -494,7 +505,7 @@ public class FeishuService {
 							: "fs:" + conversation.getChatId() + ":" + messageRow.getId();
 					if (mapper.insertInteraction(
 							candidateId,
-							orgId,
+							convOrgId,
 							conversation.getCustomerId(),
 							"OUTBOUND",
 							"飞书回复 · " + conversation.getDisplayName(),
@@ -504,11 +515,11 @@ public class FeishuService {
 							sentAt,
 							sentAt) > 0) {
 						interactionId = candidateId;
-						mapper.touchCustomerLastInteraction(orgId, conversation.getCustomerId(), sentAt, sentAt);
+						mapper.touchCustomerLastInteraction(convOrgId, conversation.getCustomerId(), sentAt, sentAt);
 					}
 				}
-				mapper.updateOutboundResult(orgId, messageRow.getId(), sentMessageId, "SENT", null, interactionId);
-				mapper.updateConversationOutbound(orgId, conversationId, "REPLIED", sentAt, preview, sentAt);
+				mapper.updateOutboundResult(convOrgId, messageRow.getId(), sentMessageId, "SENT", null, interactionId);
+				mapper.updateConversationOutbound(convOrgId, conversationId, "REPLIED", sentAt, preview, sentAt);
 				messageRow.setFeishuMessageId(sentMessageId);
 				messageRow.setDeliveryStatus("SENT");
 				messageRow.setInteractionId(interactionId);
@@ -518,7 +529,7 @@ public class FeishuService {
 		catch (FeishuWorkflowException exception) {
 			var errorMsg = truncate(exception.getMessage(), 480);
 			transactionTemplate.executeWithoutResult(status ->
-					mapper.updateOutboundResult(orgId, messageRow.getId(), null, "FAILED", errorMsg, null));
+					mapper.updateOutboundResult(convOrgId, messageRow.getId(), null, "FAILED", errorMsg, null));
 			throw exception;
 		}
 	}
@@ -572,13 +583,9 @@ public class FeishuService {
 	}
 
 	private FeishuConversationRow requireConversation(AuthPrincipal actor, UUID conversationId) {
-		var conversation = mapper.selectConversation(actor.organizationId(), conversationId);
+		var conversation = mapper.selectConversationForUser(actor.organizationId(), actor.memberId(), conversationId);
 		if (conversation == null) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的飞书会话");
-		}
-		if (conversation.getOwnerMemberId() != null
-				&& !conversation.getOwnerMemberId().equals(actor.memberId())) {
-			throw new AccessDeniedException("你无权查看其他成员的飞书客户会话");
 		}
 		return conversation;
 	}

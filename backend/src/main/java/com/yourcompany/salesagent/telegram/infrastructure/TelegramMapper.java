@@ -38,6 +38,7 @@ public interface TelegramMapper {
 			@Param("organizationId") UUID organizationId,
 			@Param("memberId") UUID memberId,
 			@Param("webhookUrl") String webhookUrl,
+			@Param("webhookSecret") String webhookSecret,
 			@Param("pollingEnabled") boolean pollingEnabled,
 			@Param("lastError") String lastError,
 			@Param("updatedAt") Instant updatedAt);
@@ -60,6 +61,11 @@ public interface TelegramMapper {
 
 	TelegramConversationRow selectConversation(
 			@Param("organizationId") UUID organizationId,
+			@Param("conversationId") UUID conversationId);
+
+	TelegramConversationRow selectConversationForUser(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
 			@Param("conversationId") UUID conversationId);
 
 	IPage<TelegramConversationRow> selectConversations(

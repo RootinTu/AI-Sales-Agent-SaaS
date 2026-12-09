@@ -238,6 +238,42 @@ class TelegramUpdateServiceTests {
 		verify(botClient, never()).sendMessage(anyString(), anyString(), anyString(), anyString());
 	}
 
+	@Test
+	void manualSyncFromAnotherTeamIngestsIntoCanonicalPersonalBotAccount() throws Exception {
+		var orgB = UUID.randomUUID();
+		var memberB = UUID.randomUUID();
+		var account = enabledAccount();
+		account.setPollingEnabled(true);
+		when(mapper.selectAccount(orgB, memberB)).thenReturn(account);
+		when(secretCipher.decrypt(orgId, "v1.encrypted")).thenReturn("123456:PLAIN-TOKEN");
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 601,
+				  "message": {
+				    "message_id": 401,
+				    "date": 1796371400,
+				    "from": { "id": 880011, "is_bot": false, "first_name": "Elena" },
+				    "chat": { "id": 880011, "type": "private" },
+				    "text": "Hello from Team B sync"
+				  }
+				}
+				""");
+		when(botClient.getUpdates("https://api.telegram.org", "123456:PLAIN-TOKEN", 0L))
+				.thenReturn(java.util.List.of(update));
+		when(mapper.selectConversationByChatId(orgId, memberId, "880011")).thenReturn(null);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+
+		var result = service.syncNow(orgB, memberB);
+
+		assertThat(result.imported()).isEqualTo(1);
+		assertThat(result.lastUpdateId()).isEqualTo(601L);
+		var convCaptor = ArgumentCaptor.forClass(TelegramConversationRow.class);
+		verify(mapper).insertConversation(convCaptor.capture());
+		assertThat(convCaptor.getValue().getOrganizationId()).isEqualTo(orgId);
+		assertThat(convCaptor.getValue().getOwnerMemberId()).isEqualTo(memberId);
+		verify(mapper).updateSyncCursor(eq(orgId), eq(memberId), eq(601L), any(Instant.class), eq(null));
+	}
+
 	private TelegramBotAccountRow enabledAccount() {
 		var account = new TelegramBotAccountRow();
 		account.setOrganizationId(orgId);

@@ -76,7 +76,8 @@ public class TelegramUpdateService {
 		if (!account.isEnabled()) {
 			throw new TelegramWorkflowException("Telegram Bot 当前处于停用状态，请先开启后再同步");
 		}
-		return pullUpdates(account, organizationId, memberId);
+		// 统一写入个人 Bot 归属的规范 (organization_id, member_id)，与 Webhook 和后台轮询一致，避免跨团队分裂会话
+		return pullUpdates(account, account.getOrganizationId(), account.getMemberId());
 	}
 
 	public void pollOrganization(TelegramBotAccountRow account) {

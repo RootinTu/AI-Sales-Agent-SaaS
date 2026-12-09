@@ -50,6 +50,11 @@ public interface FeishuMapper {
 			@Param("organizationId") UUID organizationId,
 			@Param("conversationId") UUID conversationId);
 
+	FeishuConversationRow selectConversationForUser(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
+			@Param("conversationId") UUID conversationId);
+
 	IPage<FeishuConversationRow> selectConversations(
 			Page<FeishuConversationRow> page,
 			@Param("organizationId") UUID organizationId,

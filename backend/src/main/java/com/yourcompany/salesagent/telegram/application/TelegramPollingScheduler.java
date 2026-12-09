@@ -37,7 +37,8 @@ public class TelegramPollingScheduler {
 		}
 		var accounts = mapper.selectPollingAccounts();
 		for (var account : accounts) {
-			var lock = runningLocks.computeIfAbsent(account.getOrganizationId(), ignored -> new AtomicBoolean(false));
+			var lockKey = account.getUserId() != null ? account.getUserId() : account.getMemberId();
+			var lock = runningLocks.computeIfAbsent(lockKey, ignored -> new AtomicBoolean(false));
 			if (!lock.compareAndSet(false, true)) {
 				continue;
 			}

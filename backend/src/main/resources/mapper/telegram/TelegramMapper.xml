@@ -68,6 +68,7 @@
         SET encrypted_bot_token = #{encryptedBotToken},
             api_base_url = #{apiBaseUrl},
             webhook_secret = #{webhookSecret},
+            webhook_url = #{webhookUrl},
             welcome_message = #{welcomeMessage},
             enabled = #{enabled},
             polling_enabled = #{pollingEnabled},
@@ -93,6 +94,7 @@
     <update id="updateWebhookState">
         UPDATE telegram_bot_account
         SET webhook_url = #{webhookUrl},
+            webhook_secret = COALESCE(#{webhookSecret}, webhook_secret),
             polling_enabled = #{pollingEnabled},
             last_error = #{lastError},
             updated_at = #{updatedAt}
@@ -152,6 +154,31 @@
         LIMIT 1
     </select>
 
+    <select id="selectConversationForUser" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramConversationRow">
+        SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
+               conv.username, conv.display_name, conv.language_code,
+               conv.customer_id, c.name AS customer_name,
+               conv.owner_member_id, u.display_name AS owner_name,
+               conv.status, conv.unread_count, conv.last_inbound_at,
+               conv.last_message_at, conv.last_message_preview, conv.created_at, conv.updated_at
+        FROM telegram_conversation conv
+        LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
+        LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE conv.id = #{conversationId}
+          AND (
+              (conv.organization_id = #{organizationId} AND conv.owner_member_id = #{memberId})
+              OR m.user_id = (
+                  SELECT cur.user_id
+                  FROM organization_member cur
+                  WHERE cur.organization_id = #{organizationId}
+                    AND cur.id = #{memberId}
+                  LIMIT 1
+              )
+          )
+        LIMIT 1
+    </select>
+
     <select id="selectConversations" resultType="com.yourcompany.salesagent.telegram.infrastructure.TelegramConversationRow">
         SELECT conv.id, conv.organization_id, conv.chat_id, conv.chat_type,
                conv.username, conv.display_name, conv.language_code,
@@ -163,10 +190,23 @@
         LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
         LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
         LEFT JOIN app_user u ON u.id = m.user_id
-        WHERE conv.organization_id = #{organizationId}
-        <if test="!teamScope">
-            AND conv.owner_member_id = #{memberId}
-        </if>
+        WHERE (
+        <choose>
+            <when test="teamScope">
+                conv.organization_id = #{organizationId}
+            </when>
+            <otherwise>
+                (conv.organization_id = #{organizationId} AND conv.owner_member_id = #{memberId})
+                OR m.user_id = (
+                    SELECT cur.user_id
+                    FROM organization_member cur
+                    WHERE cur.organization_id = #{organizationId}
+                      AND cur.id = #{memberId}
+                    LIMIT 1
+                )
+            </otherwise>
+        </choose>
+        )
         <if test="filter == 'PENDING'">
             AND conv.status IN ('OPEN', 'UNMATCHED')
         </if>
