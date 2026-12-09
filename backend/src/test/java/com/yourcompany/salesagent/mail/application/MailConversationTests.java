@@ -34,4 +34,16 @@ class MailConversationTests {
         when(mapper.message(org,id)).thenReturn(row); when(mapper.customer(org,customer.getId())).thenReturn(customer);
         assertThatThrownBy(() -> service.get(actor("SALES"),id)).isInstanceOf(AccessDeniedException.class);
     }
+    @Test void salesCanReadOwnPersonalUnmatchedMail() {
+        var row=new MailMessageRow(); row.setId(id); row.setOrganizationId(org); row.setOwnerMemberId(member); row.setStatus("UNMATCHED");
+        when(mapper.message(org,id)).thenReturn(row);
+        assertThat(service.get(actor("SALES"),id)).isSameAs(row);
+    }
+    @Test void userCanReadPersonalMailSyncedUnderAnotherTeam() {
+        var orgA=UUID.randomUUID(); var salesActor=actor("SALES");
+        var row=new MailMessageRow(); row.setId(id); row.setOrganizationId(orgA); row.setOwnerMemberId(UUID.randomUUID()); row.setOwnerUserId(salesActor.userId()); row.setStatus("UNMATCHED");
+        when(mapper.message(org,id)).thenReturn(null);
+        when(mapper.messageForUser(org,member,id)).thenReturn(row);
+        assertThat(service.get(salesActor,id)).isSameAs(row);
+    }
 }

@@ -32,6 +32,7 @@ public class HttpAgentModelCatalogSyncClient implements AgentModelCatalogSyncCli
 	private static final String VOLCENGINE_ARK_SERVICE = "ark";
 	private static final String VOLCENGINE_ARK_VERSION = "2024-01-01";
 	private static final String VOLCENGINE_ACTION_LIST_AGENT_PLAN_MODELS = "ListArkAgentPlanModel";
+	private static final String VOLCENGINE_ACTION_GET_AFP_USAGE = "GetAFPUsage";
 	private static final String DEFAULT_VOLCENGINE_REGION = "cn-beijing";
 	private static final Pattern ARK_REGION_HOST_PATTERN = Pattern.compile("^ark\\.([a-z0-9-]+)\\.volces\\.com$", Pattern.CASE_INSENSITIVE);
 	private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
@@ -64,6 +65,22 @@ public class HttpAgentModelCatalogSyncClient implements AgentModelCatalogSyncCli
 			// 若首次因 Edition 参数报错，尝试无 Edition 兜底；鉴权/网络类错误直接抛出
 			if (firstError.getMessage() != null && firstError.getMessage().contains("Edition")) {
 				return callListArkAgentPlanModel(region, accessKey, secretKey, "{}");
+			}
+			throw firstError;
+		}
+	}
+
+	@Override
+	public VolcengineAfpUsageSnapshot fetchVolcengineAfpUsage(String baseUrl, String accessKey, String secretKey) {
+		var region = resolveVolcengineRegion(baseUrl);
+		var regionalHost = "ark." + region + ".volcengineapi.com";
+		try {
+			return callGetAfpUsage(regionalHost, region, accessKey, secretKey);
+		}
+		catch (AiModelConnectionException firstError) {
+			// 若区域域名不可达或返回不支持，尝试回退通用 open.volcengineapi.com 端点
+			if (firstError.getCause() instanceof IOException) {
+				return callGetAfpUsage(VOLCENGINE_OPENAPI_HOST, region, accessKey, secretKey);
 			}
 			throw firstError;
 		}
@@ -139,6 +156,109 @@ public class HttpAgentModelCatalogSyncClient implements AgentModelCatalogSyncCli
 			Thread.currentThread().interrupt();
 			throw new AiModelConnectionException("同步火山引擎模型列表被中断，请稍后重试。", exception);
 		}
+	}
+
+	private VolcengineAfpUsageSnapshot callGetAfpUsage(String host, String region, String accessKey, String secretKey) {
+		Map<String, String> queryParams = new LinkedHashMap<>();
+		queryParams.put("Action", VOLCENGINE_ACTION_GET_AFP_USAGE);
+		queryParams.put("Version", VOLCENGINE_ARK_VERSION);
+		if (VOLCENGINE_OPENAPI_HOST.equals(host)) {
+			queryParams.put("Region", region);
+		}
+
+		var contentType = "application/json; charset=utf-8";
+		byte[] bodyBytes = "{}".getBytes(StandardCharsets.UTF_8);
+		var signed = VolcengineSignerV4.sign(
+				"POST",
+				host,
+				"/",
+				queryParams,
+				contentType,
+				bodyBytes,
+				accessKey,
+				secretKey,
+				region,
+				VOLCENGINE_ARK_SERVICE,
+				clock.instant());
+
+		var uri = URI.create("https://" + host + "/?" + signed.canonicalQueryString());
+		var request = HttpRequest.newBuilder(uri)
+				.timeout(REQUEST_TIMEOUT)
+				.header("Content-Type", contentType)
+				.header("Accept", "application/json")
+				.header("X-Date", signed.xDate())
+				.header("X-Content-Sha256", signed.xContentSha256())
+				.header("Authorization", signed.authorization())
+				.POST(HttpRequest.BodyPublishers.ofByteArray(bodyBytes))
+				.build();
+
+		try {
+			var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			return parseVolcengineAfpUsageResponse(response.statusCode(), response.body());
+		}
+		catch (IOException exception) {
+			throw new AiModelConnectionException("连接火山引擎方舟 GetAFPUsage 接口失败，请检查服务器网络是否可访问 " + host + "。", exception);
+		}
+		catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+			throw new AiModelConnectionException("同步火山方舟 AFP 用量被中断，请稍后重试。", exception);
+		}
+	}
+
+	VolcengineAfpUsageSnapshot parseVolcengineAfpUsageResponse(int statusCode, String rawBody) {
+		JsonNode root;
+		try {
+			root = objectMapper.readTree(rawBody == null ? "" : rawBody);
+		}
+		catch (JacksonException exception) {
+			throw new AiModelConnectionException("火山引擎 GetAFPUsage 返回了无法解析的响应（HTTP " + statusCode + "）。", exception);
+		}
+
+		var errorNode = root.path("ResponseMetadata").path("Error");
+		if (!errorNode.isMissingNode() && !errorNode.isNull()) {
+			var code = errorNode.path("Code").asString("");
+			var message = errorNode.path("Message").asString("");
+			throw new AiModelConnectionException(formatVolcengineError(code, message, statusCode));
+		}
+		if (statusCode < 200 || statusCode >= 300) {
+			throw new AiModelConnectionException("火山引擎 GetAFPUsage 返回异常状态（HTTP " + statusCode + "），请检查 AK/SK 与方舟权限。");
+		}
+
+		var result = root.path("Result");
+		var planType = firstNonBlankText(result, "PlanType", "planType", "Edition", "edition");
+		var fiveHour = result.path("AFPFiveHour");
+		var weekly = result.path("AFPWeekly");
+		var monthly = result.path("AFPMonthly");
+		return new VolcengineAfpUsageSnapshot(
+				planType,
+				readDoubleField(fiveHour, "Used", "used"),
+				readDoubleField(fiveHour, "Quota", "quota"),
+				readDoubleField(weekly, "Used", "used"),
+				readDoubleField(weekly, "Quota", "quota"),
+				readDoubleField(monthly, "Used", "used"),
+				readDoubleField(monthly, "Quota", "quota"),
+				clock.instant());
+	}
+
+	private static Double readDoubleField(JsonNode node, String... fields) {
+		if (node == null || !node.isObject()) {
+			return null;
+		}
+		for (String field : fields) {
+			var child = node.path(field);
+			if (child.isNumber()) {
+				return child.doubleValue();
+			}
+			if (child.isString() && StringUtils.hasText(child.asString(""))) {
+				try {
+					return Double.parseDouble(child.asString("").strip());
+				}
+				catch (NumberFormatException ignored) {
+					// try next candidate
+				}
+			}
+		}
+		return null;
 	}
 
 	List<String> parseVolcengineModelsResponse(int statusCode, String rawBody) {

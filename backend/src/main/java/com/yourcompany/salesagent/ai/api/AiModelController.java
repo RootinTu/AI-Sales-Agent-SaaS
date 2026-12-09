@@ -73,6 +73,11 @@ public class AiModelController {
 		return modelService.syncAgentModels(organizationId(authentication), memberId(authentication));
 	}
 
+	@PostMapping("/agent/sync-afp")
+	public AiModelStatusResponse syncAgentAfp(Authentication authentication) {
+		return modelService.syncAgentAfpUsage(organizationId(authentication), memberId(authentication));
+	}
+
 	@PutMapping("/agent/afp-calibration")
 	public AiModelStatusResponse calibrateAgentAfp(
 			Authentication authentication,

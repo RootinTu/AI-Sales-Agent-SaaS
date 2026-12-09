@@ -21,7 +21,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { getAgentRuns, getAgentRunSteps, type AgentRunPage } from '../api/agent-runs-api'
-import { calibrateAgentAfp, getAiModelStatus, syncAgentModels, type AiModelStatus } from '../api/ai-settings-api'
+import { calibrateAgentAfp, getAiModelStatus, syncAgentAfp, syncAgentModels, type AiModelStatus } from '../api/ai-settings-api'
 import * as mcpChatApi from '../api/mcp-chat-api'
 import { isDesktopClient, type AssistantCapabilities, type AssistantStorageMode } from '../api/mcp-chat-api'
 import { useAuth, useIsGuest } from '../auth/use-auth'
@@ -853,6 +853,12 @@ function AgentUsageDashboard({
       setCalibrating(false)
     },
   })
+  const afpSyncMutation = useMutation({
+    mutationFn: syncAgentAfp,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['ai-model-status'], updated)
+    },
+  })
   const modelSyncMutation = useMutation({
     mutationFn: syncAgentModels,
     onSuccess: (result) => {
@@ -863,6 +869,7 @@ function AgentUsageDashboard({
     status?.agent?.ready
     && (!isArk || status?.agent?.controlPlaneCredentialsConfigured),
   )
+  const canSyncAfpApi = Boolean(isArk && status?.agent?.ready && status?.agent?.controlPlaneCredentialsConfigured)
 
   function openCalibration() {
     setCal5h(fiveHourAfp > 0 ? String(fiveHourAfp) : '')
@@ -948,18 +955,39 @@ function AgentUsageDashboard({
           <section className="surface agent-usage-card" aria-label="Agent 燃料值 AFP 估算">
             <div className="agent-usage-card-head">
               <div>
-                <small>{isArk ? 'Agent Plan Small 参考限额' : 'AFP 燃料值估算'}</small>
+                <small>
+                  {agentUsage?.afpSource === 'VOLCENGINE_API'
+                    ? `方舟 OpenAPI 实时同步${agentUsage.afpPlanType ? ` · ${agentUsage.afpPlanType} 套餐` : ''}`
+                    : isArk
+                      ? 'Agent Plan 套餐参考限额'
+                      : 'AFP 燃料值估算'}
+                </small>
                 <h2>Agent 燃料值（AFP）用量</h2>
               </div>
-              <button
-                type="button"
-                className="compact-button"
-                disabled={previewOnly}
-                onClick={() => (calibrating ? setCalibrating(false) : openCalibration())}
-              >
-                {calibrating ? '取消校准' : '校准控制台 AFP'}
-              </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {canSyncAfpApi ? (
+                  <button
+                    type="button"
+                    className="compact-button"
+                    disabled={previewOnly || afpSyncMutation.isPending}
+                    onClick={() => afpSyncMutation.mutate()}
+                  >
+                    {afpSyncMutation.isPending ? '同步中…' : '实时同步 AFP'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="compact-button"
+                  disabled={previewOnly}
+                  onClick={() => (calibrating ? setCalibrating(false) : openCalibration())}
+                >
+                  {calibrating ? '取消校准' : '校准控制台 AFP'}
+                </button>
+              </div>
             </div>
+            {afpSyncMutation.isError ? (
+              <p className="admin-form-error" style={{ margin: 0 }}>{afpSyncMutation.error.message}</p>
+            ) : null}
             {calibrating ? (
               <div className="agent-afp-calibration-box" aria-label="AFP 校准表单">
                 <p>填入方舟控制台当前已用 AFP（如 95），用于同步历史/站外消耗；后续本系统新调用将自动累加，不会重复计算。</p>
@@ -1020,9 +1048,11 @@ function AgentUsageDashboard({
               <AfpBarItem label="近一月用量" used={monthlyAfp} limit={monthlyLimit} detailed />
             </div>
             <p className="agent-usage-io-note">
-              {agentUsage?.calibratedAt
-                ? `已按控制台基线校准（${formatTime(agentUsage.calibratedAt)}），后续调用自动累加。`
-                : '按官方公式 (入×系数 + 出×系数)/1万 统计本系统调用；如含历史或站外消耗，可点右上角「校准控制台 AFP」同步。'}
+              {agentUsage?.afpSource === 'VOLCENGINE_API'
+                ? `已通过火山方舟 GetAFPUsage 接口自动同步实时额度与已用量${agentUsage.calibratedAt ? `（${formatTime(agentUsage.calibratedAt)}）` : ''}。`
+                : agentUsage?.calibratedAt
+                  ? `已按控制台基线校准（${formatTime(agentUsage.calibratedAt)}），跨团队后续调用自动累加。`
+                  : '在设置中填写火山引擎 AK/SK 后，可自动通过 GetAFPUsage 接口实时获取官方 AFP 额度与用量；未填时按官方公式跨团队本地估算。'}
             </p>
           </section>
         </div>

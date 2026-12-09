@@ -129,7 +129,31 @@ public record AiModelUsageResponse(
 			double fiveHourAfpLimit,
 			double weeklyAfpLimit,
 			double monthlyAfpLimit,
-			Instant calibratedAt) {
+			Instant calibratedAt,
+			String afpSource,
+			String afpPlanType) {
+
+		public AgentUsageSummary(
+				long inputTokens,
+				long outputTokens,
+				long cachedInputTokens,
+				long totalTokens,
+				long successfulCalls,
+				Instant lastCalledAt,
+				List<ModelUsageItem> models,
+				double totalEstimatedAfp,
+				double last5HoursAfp,
+				double last7DaysAfp,
+				double last30DaysAfp,
+				double fiveHourAfpLimit,
+				double weeklyAfpLimit,
+				double monthlyAfpLimit,
+				Instant calibratedAt) {
+			this(inputTokens, outputTokens, cachedInputTokens, totalTokens, successfulCalls, lastCalledAt, models,
+					totalEstimatedAfp, last5HoursAfp, last7DaysAfp, last30DaysAfp,
+					fiveHourAfpLimit, weeklyAfpLimit, monthlyAfpLimit, calibratedAt,
+					calibratedAt != null ? "CALIBRATED" : "LOCAL_ESTIMATE", null);
+		}
 
 		public AgentUsageSummary(
 				long inputTokens,
@@ -140,7 +164,7 @@ public record AiModelUsageResponse(
 				Instant lastCalledAt,
 				List<ModelUsageItem> models) {
 			this(inputTokens, outputTokens, cachedInputTokens, totalTokens, successfulCalls, lastCalledAt, models,
-					0.0, 0.0, 0.0, 0.0, 2000.0, 7000.0, 20000.0, null);
+					0.0, 0.0, 0.0, 0.0, 2000.0, 7000.0, 20000.0, null, "LOCAL_ESTIMATE", null);
 		}
 
 		public static AgentUsageSummary empty() {

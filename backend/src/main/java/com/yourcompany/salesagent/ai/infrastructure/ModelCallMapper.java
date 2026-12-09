@@ -114,6 +114,87 @@ public interface ModelCallMapper {
 			@Param("since") Instant since);
 
 	@Select("""
+			SELECT COALESCE(SUM(mc.input_tokens), 0)::bigint AS input_tokens,
+			       COALESCE(SUM(mc.output_tokens), 0)::bigint AS output_tokens,
+			       COALESCE(SUM(mc.cached_input_tokens), 0)::bigint AS cached_input_tokens,
+			       COUNT(*)::bigint AS successful_calls,
+			       MAX(mc.completed_at) AS last_called_at
+			FROM model_call mc
+			JOIN organization_member m
+			  ON m.organization_id = mc.organization_id AND m.id = mc.member_id
+			JOIN organization_member cur
+			  ON cur.user_id = m.user_id
+			WHERE cur.organization_id = #{organizationId}
+			  AND cur.id = #{memberId}
+			  AND mc.status = 'SUCCEEDED'
+			  AND (
+			      mc.purpose = 'AGENT_PLAN'
+			      OR COALESCE(mc.input_snapshot->>'mode', '') = 'AGENT'
+			      OR mc.provider = 'VOLCENGINE_ARK'
+			  )
+			""")
+	ModelUsageSummaryRow selectUserAgentUsageSummary(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId);
+
+	@Select("""
+			SELECT mc.provider,
+			       mc.model,
+			       COALESCE(SUM(mc.input_tokens), 0)::bigint AS input_tokens,
+			       COALESCE(SUM(mc.output_tokens), 0)::bigint AS output_tokens,
+			       COALESCE(SUM(mc.cached_input_tokens), 0)::bigint AS cached_input_tokens,
+			       COUNT(*)::bigint AS successful_calls,
+			       MAX(mc.completed_at) AS last_called_at
+			FROM model_call mc
+			JOIN organization_member m
+			  ON m.organization_id = mc.organization_id AND m.id = mc.member_id
+			JOIN organization_member cur
+			  ON cur.user_id = m.user_id
+			WHERE cur.organization_id = #{organizationId}
+			  AND cur.id = #{memberId}
+			  AND mc.status = 'SUCCEEDED'
+			  AND (
+			      mc.purpose = 'AGENT_PLAN'
+			      OR COALESCE(mc.input_snapshot->>'mode', '') = 'AGENT'
+			      OR mc.provider = 'VOLCENGINE_ARK'
+			  )
+			GROUP BY mc.provider, mc.model
+			ORDER BY (COALESCE(SUM(mc.input_tokens), 0) + COALESCE(SUM(mc.output_tokens), 0)) DESC, mc.model ASC
+			""")
+	List<ModelUsageBreakdownRow> selectUserAgentUsageByModel(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId);
+
+	@Select("""
+			SELECT mc.provider,
+			       mc.model,
+			       COALESCE(SUM(mc.input_tokens), 0)::bigint AS input_tokens,
+			       COALESCE(SUM(mc.output_tokens), 0)::bigint AS output_tokens,
+			       COALESCE(SUM(mc.cached_input_tokens), 0)::bigint AS cached_input_tokens,
+			       COUNT(*)::bigint AS successful_calls,
+			       MAX(mc.completed_at) AS last_called_at
+			FROM model_call mc
+			JOIN organization_member m
+			  ON m.organization_id = mc.organization_id AND m.id = mc.member_id
+			JOIN organization_member cur
+			  ON cur.user_id = m.user_id
+			WHERE cur.organization_id = #{organizationId}
+			  AND cur.id = #{memberId}
+			  AND mc.status = 'SUCCEEDED'
+			  AND (
+			      mc.purpose = 'AGENT_PLAN'
+			      OR COALESCE(mc.input_snapshot->>'mode', '') = 'AGENT'
+			      OR mc.provider = 'VOLCENGINE_ARK'
+			  )
+			  AND COALESCE(mc.completed_at, mc.started_at) >= #{since}
+			GROUP BY mc.provider, mc.model
+			""")
+	List<ModelUsageBreakdownRow> selectUserAgentUsageByModelSince(
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
+			@Param("since") Instant since);
+
+	@Select("""
 			SELECT provider,
 			       model,
 			       COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,

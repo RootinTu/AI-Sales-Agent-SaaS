@@ -15,7 +15,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -106,6 +109,14 @@ public class AiModelService {
 			boolean personal) {
 	}
 
+	private static final Logger log = LoggerFactory.getLogger(AiModelService.class);
+	private static final Duration LIVE_AFP_CACHE_TTL = Duration.ofSeconds(60);
+
+	private record CachedAfpSnapshot(
+			AgentModelCatalogSyncClient.VolcengineAfpUsageSnapshot snapshot,
+			Instant fetchedAt) {
+	}
+
 	private final AiOrchestrationClient modelClient;
 	private final AiModelConfigurationMapper configurationMapper;
 	private final MemberAiModelConfigurationMapper memberConfigurationMapper;
@@ -114,6 +125,7 @@ public class AiModelService {
 	private final AiModelDefaultsProperties properties;
 	private final Clock clock;
 	private final AgentModelCatalogSyncClient catalogSyncClient;
+	private final ConcurrentHashMap<String, CachedAfpSnapshot> liveAfpCache = new ConcurrentHashMap<>();
 
 	public AiModelService(
 			AiOrchestrationClient modelClient,
@@ -214,7 +226,7 @@ public class AiModelService {
 					false,
 					false,
 					"MISSING_API_KEY",
-					usageSummary(organizationId, memberId, usageConfig),
+					usageSummary(organizationId, memberId, agentResolved, usageConfig),
 					agentStatusResponse,
 					agentPersonal ? "PERSONAL" : "UNCONFIGURED",
 					agentPersonal);
@@ -231,10 +243,59 @@ public class AiModelService {
 				true,
 				ready,
 				ready ? "READY" : "ENCRYPTION_KEY_UNAVAILABLE",
-				usageSummary(organizationId, memberId, usageConfig),
+				usageSummary(organizationId, memberId, agentResolved, usageConfig),
 				agentStatusResponse,
 				defaultResolved.personal() ? "PERSONAL" : "TEAM_FALLBACK",
 				personalConfigured);
+	}
+
+	/**
+	 * 主动通过火山引擎方舟 OpenAPI（GetAFPUsage）拉取最新实时 AFP 用量与真实套餐配额，
+	 * 并落库为最新基线，同时刷新 60 秒内存缓存。
+	 */
+	@Transactional
+	public AiModelStatusResponse syncAgentAfpUsage(UUID organizationId, UUID memberId) {
+		var resolved = resolveAgentConfiguration(organizationId, memberId);
+		if (resolved == null) {
+			throw new AiModelNotConfiguredException("尚未启用自主 Agent 专用通道，请先保存火山方舟 Agent Plan 配置。");
+		}
+		var configuration = resolved.configuration();
+		var provider = StringUtils.hasText(configuration.getAgentProvider())
+				? configuration.getAgentProvider().strip()
+				: DEFAULT_AGENT_PROVIDER;
+		if (!DEFAULT_AGENT_PROVIDER.equalsIgnoreCase(provider)) {
+			throw new AiModelConfigurationException("仅火山引擎方舟（VOLCENGINE_ARK）通道支持通过 GetAFPUsage 实时同步 AFP 用量。");
+		}
+		if (!configuration.hasAgentControlPlaneCredentials()) {
+			throw new AiModelConfigurationException("请先在「设置 → 自主 Agent 专用模型」中填写并保存火山引擎 AccessKey ID（AK）和 SecretAccessKey（SK）。");
+		}
+		var cipherScope = cipherScopeId(organizationId, configuration);
+		String accessKey;
+		String secretKey;
+		try {
+			accessKey = secretCipher.decrypt(cipherScope, configuration.getEncryptedAgentAccessKey());
+			secretKey = secretCipher.decrypt(cipherScope, configuration.getEncryptedAgentSecretKey());
+		}
+		catch (SecretEncryptionException exception) {
+			throw new AiModelConfigurationException("服务器加密主密钥不可用，无法解密已保存的火山引擎 AK/SK。", exception);
+		}
+		var snapshot = catalogSyncClient.fetchVolcengineAfpUsage(configuration.getAgentBaseUrl(), accessKey, secretKey);
+		if (snapshot == null) {
+			throw new AiModelConnectionException("火山引擎 GetAFPUsage 未返回有效用量数据，请稍后重试。");
+		}
+		var now = clock.instant();
+		var b5h = snapshot.fiveHourUsed() != null ? normalizeAfp(BigDecimal.valueOf(snapshot.fiveHourUsed())) : BigDecimal.ZERO;
+		var b7d = snapshot.weeklyUsed() != null ? normalizeAfp(BigDecimal.valueOf(snapshot.weeklyUsed())) : b5h;
+		var b30d = snapshot.monthlyUsed() != null ? normalizeAfp(BigDecimal.valueOf(snapshot.monthlyUsed())) : b7d;
+		configuration.updateAgentAfpCalibration(b5h, b7d, b30d, now, now);
+		if (resolved.personal()) {
+			memberConfigurationMapper.update(configuration);
+		}
+		else {
+			configurationMapper.updateById(configuration);
+		}
+		liveAfpCache.put(liveAfpCacheKey(organizationId, configuration), new CachedAfpSnapshot(snapshot, now));
+		return status(organizationId, memberId);
 	}
 
 	/**
@@ -921,13 +982,29 @@ public class AiModelService {
 		}
 	}
 
-	private AiModelUsageResponse usageSummary(UUID organizationId, UUID memberId, AiModelConfiguration configuration) {
+	private AiModelUsageResponse usageSummary(
+			UUID organizationId,
+			UUID memberId,
+			ResolvedStoredConfig agentResolved,
+			AiModelConfiguration configuration) {
 		ModelUsageSummaryRow summary = modelCallMapper.selectAllUsageSummary(organizationId);
 		ModelUsageSummaryRow embeddingSummary = modelCallMapper.selectEmbeddingUsageSummary(organizationId);
-		ModelUsageSummaryRow agentSummary = modelCallMapper.selectAgentUsageSummary(organizationId);
+		boolean useUserAgentScope = memberId != null && agentResolved != null && agentResolved.personal();
+		ModelUsageSummaryRow agentSummary = useUserAgentScope
+				? modelCallMapper.selectUserAgentUsageSummary(organizationId, memberId)
+				: modelCallMapper.selectAgentUsageSummary(organizationId);
+		if (useUserAgentScope && agentSummary == null) {
+			agentSummary = modelCallMapper.selectAgentUsageSummary(organizationId);
+		}
 		var memberUsage = memberId == null ? null : modelCallMapper.selectMemberTokenUsage(organizationId, memberId);
 		var modelItems = toModelUsageItems(modelCallMapper.selectUsageByModel(organizationId));
-		var agentModelItems = toModelUsageItems(modelCallMapper.selectAgentUsageByModel(organizationId));
+		var rawAgentModelRows = useUserAgentScope
+				? modelCallMapper.selectUserAgentUsageByModel(organizationId, memberId)
+				: modelCallMapper.selectAgentUsageByModel(organizationId);
+		if (useUserAgentScope && (rawAgentModelRows == null || rawAgentModelRows.isEmpty())) {
+			rawAgentModelRows = modelCallMapper.selectAgentUsageByModel(organizationId);
+		}
+		var agentModelItems = toModelUsageItems(rawAgentModelRows);
 		var inputTokens = summary == null ? 0 : summary.getInputTokens();
 		var outputTokens = summary == null ? 0 : summary.getOutputTokens();
 		var cachedInputTokens = summary == null ? 0 : summary.getCachedInputTokens();
@@ -941,30 +1018,60 @@ public class AiModelService {
 		var now = clock.instant();
 		var allTimeDbAfp = sumEstimatedAfp(agentModelItems);
 		var calibratedAt = configuration == null ? null : configuration.getAgentAfpCalibratedAt();
-		var sinceCalibratedAfp = calibratedAt != null
-				? sumRowsAfp(modelCallMapper.selectAgentUsageByModelSince(organizationId, calibratedAt))
-				: 0.0;
+		var sinceCalibratedRows = calibratedAt == null
+				? List.<com.yourcompany.salesagent.ai.infrastructure.ModelUsageBreakdownRow>of()
+				: (useUserAgentScope
+						? modelCallMapper.selectUserAgentUsageByModelSince(organizationId, memberId, calibratedAt)
+						: modelCallMapper.selectAgentUsageByModelSince(organizationId, calibratedAt));
+		var sinceCalibratedAfp = sumRowsAfp(sinceCalibratedRows);
 		var last5HoursAfp = resolveWindowAfp(
 				organizationId,
+				memberId,
+				useUserAgentScope,
 				now.minus(Duration.ofHours(5)),
 				calibratedAt,
 				configuration == null ? null : configuration.getAgentAfpBaseline5h(),
 				sinceCalibratedAfp);
 		var last7DaysAfp = resolveWindowAfp(
 				organizationId,
+				memberId,
+				useUserAgentScope,
 				startOfCurrentWeekMonday(now),
 				calibratedAt,
 				configuration == null ? null : configuration.getAgentAfpBaseline7d(),
 				sinceCalibratedAfp);
 		var last30DaysAfp = resolveWindowAfp(
 				organizationId,
+				memberId,
+				useUserAgentScope,
 				now.minus(Duration.ofDays(30)),
 				calibratedAt,
 				configuration == null ? null : configuration.getAgentAfpBaseline30d(),
 				sinceCalibratedAfp);
-		var totalEstimatedAfp = calibratedAt != null && configuration.getAgentAfpBaseline30d() != null
-				? roundAfp(Math.max(allTimeDbAfp, configuration.getAgentAfpBaseline30d().doubleValue() + sinceCalibratedAfp))
-				: allTimeDbAfp;
+		var fiveHourLimit = DEFAULT_AGENT_5H_AFP_LIMIT;
+		var weeklyLimit = DEFAULT_AGENT_7D_AFP_LIMIT;
+		var monthlyLimit = DEFAULT_AGENT_30D_AFP_LIMIT;
+		var afpSource = calibratedAt != null ? "CALIBRATED" : "LOCAL_ESTIMATE";
+		String afpPlanType = null;
+
+		var liveAfp = fetchLiveVolcengineAfpIfAvailable(organizationId, agentResolved != null ? agentResolved.configuration() : configuration);
+		if (liveAfp != null) {
+			if (liveAfp.fiveHourUsed() != null) last5HoursAfp = roundAfp(liveAfp.fiveHourUsed());
+			if (liveAfp.weeklyUsed() != null) last7DaysAfp = roundAfp(liveAfp.weeklyUsed());
+			if (liveAfp.monthlyUsed() != null) last30DaysAfp = roundAfp(liveAfp.monthlyUsed());
+			if (liveAfp.fiveHourQuota() != null && liveAfp.fiveHourQuota() > 0) fiveHourLimit = roundAfp(liveAfp.fiveHourQuota());
+			if (liveAfp.weeklyQuota() != null && liveAfp.weeklyQuota() > 0) weeklyLimit = roundAfp(liveAfp.weeklyQuota());
+			if (liveAfp.monthlyQuota() != null && liveAfp.monthlyQuota() > 0) monthlyLimit = roundAfp(liveAfp.monthlyQuota());
+			calibratedAt = liveAfp.syncedAt();
+			afpSource = "VOLCENGINE_API";
+			afpPlanType = liveAfp.planType();
+		}
+
+		var totalEstimatedAfp = "VOLCENGINE_API".equals(afpSource)
+				? roundAfp(Math.max(allTimeDbAfp, last30DaysAfp))
+				: (calibratedAt != null && configuration != null && configuration.getAgentAfpBaseline30d() != null
+						? roundAfp(Math.max(allTimeDbAfp, configuration.getAgentAfpBaseline30d().doubleValue() + sinceCalibratedAfp))
+						: allTimeDbAfp);
 		var agentUsage = new AiModelUsageResponse.AgentUsageSummary(
 				agentInputTokens,
 				agentOutputTokens,
@@ -977,10 +1084,12 @@ public class AiModelService {
 				last5HoursAfp,
 				last7DaysAfp,
 				last30DaysAfp,
-				DEFAULT_AGENT_5H_AFP_LIMIT,
-				DEFAULT_AGENT_7D_AFP_LIMIT,
-				DEFAULT_AGENT_30D_AFP_LIMIT,
-				calibratedAt);
+				fiveHourLimit,
+				weeklyLimit,
+				monthlyLimit,
+				calibratedAt,
+				afpSource,
+				afpPlanType);
 		return new AiModelUsageResponse(
 				inputTokens,
 				outputTokens,
@@ -1100,8 +1209,55 @@ public class AiModelService {
 				.toInstant();
 	}
 
+	private AgentModelCatalogSyncClient.VolcengineAfpUsageSnapshot fetchLiveVolcengineAfpIfAvailable(
+			UUID organizationId,
+			AiModelConfiguration configuration) {
+		if (configuration == null || !configuration.hasCustomAgentConfiguration()
+				|| !configuration.hasAgentControlPlaneCredentials()) {
+			return null;
+		}
+		var provider = StringUtils.hasText(configuration.getAgentProvider())
+				? configuration.getAgentProvider().strip()
+				: DEFAULT_AGENT_PROVIDER;
+		if (!DEFAULT_AGENT_PROVIDER.equalsIgnoreCase(provider)) {
+			return null;
+		}
+		var cacheKey = liveAfpCacheKey(organizationId, configuration);
+		var now = clock.instant();
+		var cached = liveAfpCache.get(cacheKey);
+		if (cached != null && Duration.between(cached.fetchedAt(), now).compareTo(LIVE_AFP_CACHE_TTL) < 0) {
+			return cached.snapshot();
+		}
+		try {
+			var cipherScope = cipherScopeId(organizationId, configuration);
+			var accessKey = secretCipher.decrypt(cipherScope, configuration.getEncryptedAgentAccessKey());
+			var secretKey = secretCipher.decrypt(cipherScope, configuration.getEncryptedAgentSecretKey());
+			var snapshot = catalogSyncClient.fetchVolcengineAfpUsage(configuration.getAgentBaseUrl(), accessKey, secretKey);
+			if (snapshot != null) {
+				liveAfpCache.put(cacheKey, new CachedAfpSnapshot(snapshot, now));
+			}
+			return snapshot;
+		}
+		catch (RuntimeException exception) {
+			log.debug("自动拉取火山方舟实时 AFP 失败，平滑回退本地统计: {}", exception.getMessage());
+			return cached != null ? cached.snapshot() : null;
+		}
+	}
+
+	private static String liveAfpCacheKey(UUID organizationId, AiModelConfiguration configuration) {
+		if (configuration != null && configuration.getUserId() != null) {
+			return "user:" + configuration.getUserId();
+		}
+		if (configuration != null && configuration.getMemberId() != null) {
+			return "member:" + configuration.getMemberId();
+		}
+		return "org:" + organizationId;
+	}
+
 	private double resolveWindowAfp(
 			UUID organizationId,
+			UUID memberId,
+			boolean useUserAgentScope,
 			Instant windowStart,
 			Instant calibratedAt,
 			BigDecimal baseline,
@@ -1109,7 +1265,10 @@ public class AiModelService {
 		if (calibratedAt != null && baseline != null && !calibratedAt.isBefore(windowStart)) {
 			return roundAfp(baseline.doubleValue() + sinceCalibratedAfp);
 		}
-		return sumRowsAfp(modelCallMapper.selectAgentUsageByModelSince(organizationId, windowStart));
+		var rows = useUserAgentScope
+				? modelCallMapper.selectUserAgentUsageByModelSince(organizationId, memberId, windowStart)
+				: modelCallMapper.selectAgentUsageByModelSince(organizationId, windowStart);
+		return sumRowsAfp(rows);
 	}
 
 	private static double roundAfp(double value) {

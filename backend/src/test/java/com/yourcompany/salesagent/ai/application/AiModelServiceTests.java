@@ -695,4 +695,58 @@ class AiModelServiceTests {
 		assertThat(afterDisableAgent.model()).isEqualTo("qwen4-max");
 		assertThat(afterDisableAgent.agent().enabled()).isFalse();
 	}
+
+	@Test
+	void volcengineGetAfpUsageApiPopulatesRealTimeQuotaAndUsed() {
+		var orgId = UUID.fromString("00000000-0000-0000-0000-000000000031");
+		var memberId = UUID.fromString("00000000-0000-0000-0000-000000000032");
+		var userId = UUID.fromString("00000000-0000-0000-0000-000000000033");
+
+		var row = AiModelConfiguration.createAgentOnly(orgId, clock.instant());
+		row.setMemberId(memberId);
+		row.setUserId(userId);
+		row.updateAgentConfiguration(
+				"VOLCENGINE_ARK",
+				"doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3",
+				"v1.enc-ark-key",
+				"doubao-seed-2.1-pro",
+				clock.instant());
+		row.updateAgentControlPlaneCredentials("v1.enc-ak", "v1.enc-sk", clock.instant());
+
+		var teamMapper = mock(AiModelConfigurationMapper.class);
+		var memberMapper = mock(MemberAiModelConfigurationMapper.class);
+		var modelCallMapper = mock(ModelCallMapper.class);
+		var cipher = mock(SecretCipher.class);
+		var syncClient = mock(AgentModelCatalogSyncClient.class);
+
+		when(memberMapper.selectByOrgAndMember(orgId, memberId)).thenReturn(row);
+		when(cipher.decrypt(orgId, "v1.enc-ark-key")).thenReturn("ark-key");
+		when(cipher.decrypt(orgId, "v1.enc-ak")).thenReturn("AK-real");
+		when(cipher.decrypt(orgId, "v1.enc-sk")).thenReturn("SK-real");
+		when(syncClient.fetchVolcengineAfpUsage("https://ark.cn-beijing.volces.com/api/plan/v3", "AK-real", "SK-real"))
+				.thenReturn(new AgentModelCatalogSyncClient.VolcengineAfpUsageSnapshot(
+						"Large", 123.5, 4000.0, 888.25, 14000.0, 2100.0, 40000.0, clock.instant()));
+
+		var service = new AiModelService(
+				mock(AiOrchestrationClient.class),
+				teamMapper,
+				memberMapper,
+				modelCallMapper,
+				cipher,
+				new AiModelDefaultsProperties("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+				clock,
+				syncClient);
+
+		var synced = service.syncAgentAfpUsage(orgId, memberId);
+		assertThat(synced.usage().agent().afpSource()).isEqualTo("VOLCENGINE_API");
+		assertThat(synced.usage().agent().afpPlanType()).isEqualTo("Large");
+		assertThat(synced.usage().agent().last5HoursAfp()).isEqualTo(123.5);
+		assertThat(synced.usage().agent().fiveHourAfpLimit()).isEqualTo(4000.0);
+		assertThat(synced.usage().agent().last7DaysAfp()).isEqualTo(888.25);
+		assertThat(synced.usage().agent().weeklyAfpLimit()).isEqualTo(14000.0);
+		assertThat(synced.usage().agent().last30DaysAfp()).isEqualTo(2100.0);
+		assertThat(synced.usage().agent().monthlyAfpLimit()).isEqualTo(40000.0);
+		verify(memberMapper).update(any(AiModelConfiguration.class));
+	}
 }

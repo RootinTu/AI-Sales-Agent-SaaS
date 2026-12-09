@@ -32,7 +32,8 @@ public class MailSyncService {
             var batch=client.fetch(account, accounts.password(account), clock.instant());
             int count=0, unmatched=0;
             for(var message:batch.messages()) {
-                var result=transactions.execute(status -> importMessage(org, member, message));
+                // 统一写入个人邮箱归属的规范 (accountOrg, accountMember)，与后台定时拉取一致，避免跨团队分裂
+                var result=transactions.execute(status -> importMessage(accountOrg, accountMember, message));
                 if(result!=null && result>=0) { count++; if(result==0) unmatched++; }
             }
             validity=batch.validity(); uid=batch.lastUid();

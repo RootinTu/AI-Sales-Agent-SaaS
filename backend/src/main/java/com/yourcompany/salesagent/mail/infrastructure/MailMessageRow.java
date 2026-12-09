@@ -19,6 +19,9 @@ public class MailMessageRow {
     private java.util.UUID ownerMemberId;
     public java.util.UUID getOwnerMemberId() { return ownerMemberId; }
     public void setOwnerMemberId(java.util.UUID value) { ownerMemberId = value; }
+    private java.util.UUID ownerUserId;
+    public java.util.UUID getOwnerUserId() { return ownerUserId; }
+    public void setOwnerUserId(java.util.UUID value) { ownerUserId = value; }
     private java.util.UUID interactionId;
     public java.util.UUID getInteractionId() { return interactionId; }
     public void setInteractionId(java.util.UUID value) { interactionId = value; }

@@ -16,10 +16,12 @@ public interface MailMapper {
     int finishSync(@Param("org") UUID org, @Param("member") UUID member, @Param("token") UUID token, @Param("validity") long validity, @Param("uid") long uid, @Param("error") String error, @Param("now") Instant now);
     int insertMessage(@Param("row") MailMessageRow row);
     MailMessageRow message(@Param("org") UUID org, @Param("id") UUID id);
+    MailMessageRow messageForUser(@Param("org") UUID org, @Param("member") UUID member, @Param("id") UUID id);
     MailMessageRow parent(@Param("org") UUID org, @Param("references") List<String> references, @Param("sender") String sender, @Param("recipients") List<String> recipients);
     List<MailCustomerRow> customersByEmail(@Param("org") UUID org, @Param("email") String email);
     MailCustomerRow customer(@Param("org") UUID org, @Param("id") UUID id);
     IPage<MailMessageRow> page(Page<MailMessageRow> page, @Param("org") UUID org, @Param("owner") UUID owner, @Param("filter") String filter);
+    IPage<MailMessageRow> pageForUser(Page<MailMessageRow> page, @Param("org") UUID org, @Param("member") UUID member, @Param("owner") UUID owner, @Param("filter") String filter);
     List<MailMessageRow> thread(@Param("org") UUID org, @Param("thread") UUID thread, @Param("owner") UUID owner);
     void insertInteraction(@Param("row") MailMessageRow row);
     void attachInteraction(@Param("org") UUID org, @Param("id") UUID id, @Param("interaction") UUID interaction);

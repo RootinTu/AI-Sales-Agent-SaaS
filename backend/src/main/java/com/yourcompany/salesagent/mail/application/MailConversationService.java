@@ -30,22 +30,33 @@ public class MailConversationService {
     }
     public IPage<MailMessageRow> list(AuthPrincipal actor,String filter,int page,int size) {
         if(!Set.of("PENDING","UNMATCHED","CLOSED","SENT","ALL").contains(filter)) throw new MailWorkflowException("不支持的邮件筛选");
-        return mapper.page(Page.of(page+1L,size),actor.organizationId(),MailAccess.owner(actor),filter);
+        return mapper.pageForUser(Page.of(page+1L,size),actor.organizationId(),actor.memberId(),MailAccess.owner(actor),filter);
     }
     public MailMessageRow get(AuthPrincipal actor,UUID id) {
         var row=mapper.message(actor.organizationId(),id);
+        if(row==null) row=mapper.messageForUser(actor.organizationId(),actor.memberId(),id);
         if(row==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND,"邮件不存在");
-        if(!MailAccess.manages(actor)) {
+        boolean ownsPersonalMail=isPersonalMailOwner(actor,row);
+        if(!MailAccess.manages(actor) && !ownsPersonalMail) {
             var customer=row.getCustomerId()==null?null:mapper.customer(actor.organizationId(),row.getCustomerId());
             if(customer==null || (customer.getOwnerMemberId()!=null && !actor.memberId().equals(customer.getOwnerMemberId()))) throw new AccessDeniedException("无权查看该客户邮件");
         }
         return row;
     }
-    public List<MailMessageRow> thread(AuthPrincipal actor,UUID id) { var row=get(actor,id); return mapper.thread(actor.organizationId(),row.getThreadId(),MailAccess.owner(actor)); }
+    public List<MailMessageRow> thread(AuthPrincipal actor,UUID id) {
+        var row=get(actor,id);
+        var mailOrg=row.getOrganizationId()!=null?row.getOrganizationId():actor.organizationId();
+        var ownerScope=mailOrg.equals(actor.organizationId()) && !isPersonalMailOwner(actor,row) ? MailAccess.owner(actor) : null;
+        return mapper.thread(mailOrg,row.getThreadId(),ownerScope);
+    }
     @Transactional
     public MailMessageRow link(AuthPrincipal actor,UUID id,MailLinkRequest input) {
-        MailAccess.writer(actor); if(!MailAccess.manages(actor)) throw new AccessDeniedException("仅团队负责人可关联待匹配邮件");
-        var row=get(actor,id); var customer=mapper.customer(actor.organizationId(),input.customerId());
+        MailAccess.writer(actor);
+        var row=get(actor,id);
+        if(!MailAccess.manages(actor) && !isPersonalMailOwner(actor,row)) throw new AccessDeniedException("仅团队负责人或个人邮箱所有者可关联待匹配邮件");
+        var mailOrg=row.getOrganizationId()!=null?row.getOrganizationId():actor.organizationId();
+        if(!mailOrg.equals(actor.organizationId())) throw new MailWorkflowException("该邮件归属于配置个人邮箱时的原团队，请切回原团队关联客户");
+        var customer=mapper.customer(actor.organizationId(),input.customerId());
         if(customer==null) throw new MailWorkflowException("客户不存在或已停用");
         if(mapper.link(actor.organizationId(),id,customer,null,input.version())!=1) conflict();
         row.setCustomerId(customer.getId()); row.setOwnerMemberId(customer.getOwnerMemberId()); sync.persistIncoming(row);
@@ -53,12 +64,16 @@ public class MailConversationService {
     }
     @Transactional
     public void handle(AuthPrincipal actor,UUID id,long version) {
-        MailAccess.writer(actor); get(actor,id);
-        if(mapper.handle(actor.organizationId(),id,version)!=1) conflict();
-        mapper.completeTask(actor.organizationId(),id,clock.instant());
+        MailAccess.writer(actor);
+        var row=get(actor,id);
+        var mailOrg=row.getOrganizationId()!=null?row.getOrganizationId():actor.organizationId();
+        if(mapper.handle(mailOrg,id,version)!=1) conflict();
+        mapper.completeTask(mailOrg,id,clock.instant());
     }
     public ChatAnalysisResponse analyze(AuthPrincipal actor,UUID id) {
         MailAccess.writer(actor); var row=get(actor,id);
+        var mailOrg=row.getOrganizationId()!=null?row.getOrganizationId():actor.organizationId();
+        if(!mailOrg.equals(actor.organizationId())) throw new MailWorkflowException("该邮件归属于配置个人邮箱时的原团队，请切回原团队进行 AI 分析");
         if(row.getCustomerId()==null || row.getInteractionId()==null || !row.getDirection().equals("INBOUND")) throw new MailWorkflowException("请先关联客户再分析邮件");
         if(row.getBodyText().isBlank() || row.getBodyText().startsWith("[邮件超过")) throw new MailWorkflowException("该邮件没有可分析的文本正文，请到原邮箱核对内容");
         return analysis.analyze(actor.organizationId(),row.getCustomerId(),row.getInteractionId(),actor.memberId());
@@ -67,6 +82,8 @@ public class MailConversationService {
     @Transactional
     public ReplyResult reply(AuthPrincipal actor,UUID id,MailReplyRequest input) {
         MailAccess.writer(actor); var row=get(actor,id); var org=actor.organizationId(); var now=clock.instant();
+        var mailOrg=row.getOrganizationId()!=null?row.getOrganizationId():org;
+        if(!mailOrg.equals(org)) throw new MailWorkflowException("该邮件归属于配置个人邮箱时的原团队，请切回原团队提交审批回复");
         if(!"INBOUND".equals(row.getDirection()) || row.getCustomerId()==null || !"RECEIVED".equals(row.getStatus())) throw new MailWorkflowException("只能回复已关联且待处理的客户来信");
         if(input.subject().contains("\r") || input.subject().contains("\n")) throw new MailWorkflowException("主题不能包含换行");
         email.requireRuntimeConfiguration(org);
@@ -85,6 +102,11 @@ public class MailConversationService {
         agent.insertApproval(approval,org,action,actor.memberId(),"客户邮件回复",hash,now,now.plus(Duration.ofDays(7)));
         agent.completeRun(run,org,"WAITING_APPROVAL",1,1,1,0,0,1,Map.of("message","邮件回复等待审批"),null,null);
         mapper.attachApproval(org,id,approval); return new ReplyResult(approval,run);
+    }
+    private static boolean isPersonalMailOwner(AuthPrincipal actor, MailMessageRow row) {
+        if (actor == null || row == null) return false;
+        if (row.getOwnerMemberId() != null && row.getOwnerMemberId().equals(actor.memberId())) return true;
+        return actor.userId() != null && actor.userId().equals(row.getOwnerUserId());
     }
     private static void conflict() { throw new OptimisticLockingFailureException("邮件已变化或已有待执行回复，请刷新并核对审批状态"); }
 }

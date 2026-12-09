@@ -25,6 +25,7 @@ vi.mock('../api/mcp-chat-api', () => ({
 vi.mock('../api/ai-settings-api', () => ({
   getAiModelStatus: vi.fn(),
   calibrateAgentAfp: vi.fn(),
+  syncAgentAfp: vi.fn(),
   syncAgentModels: vi.fn(),
 }))
 

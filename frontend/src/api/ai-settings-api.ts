@@ -46,6 +46,8 @@ export interface AiAgentUsageSummary {
   weeklyAfpLimit?: number
   monthlyAfpLimit?: number
   calibratedAt?: string | null
+  afpSource?: 'VOLCENGINE_API' | 'CALIBRATED' | 'LOCAL_ESTIMATE'
+  afpPlanType?: string | null
 }
 
 export interface AiModelStatus {
@@ -161,6 +163,10 @@ export interface AiAgentModelSyncResult {
 
 export function syncAgentModels() {
   return requestJson<AiAgentModelSyncResult>('/api/v1/ai/model/agent/sync-models', { method: 'POST' })
+}
+
+export function syncAgentAfp() {
+  return requestJson<AiModelStatus>('/api/v1/ai/model/agent/sync-afp', { method: 'POST' })
 }
 
 export function calibrateAgentAfp(input: AiAgentAfpCalibrationInput) {
