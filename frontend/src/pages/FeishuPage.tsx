@@ -69,6 +69,14 @@ function isGroupConversation(conv: FeishuConversation) {
   return conv.chatType === 'GROUP'
 }
 
+function isMeaningfulLeadSnippet(text?: string | null, messageType?: string | null) {
+  if (!text) return false
+  if (messageType?.toUpperCase() === 'STICKER') return false
+  const cleaned = text.replace(/\[(?:贴纸表情|收到一个表情包|表情包|表情)\]/g, '').trim()
+  if (!cleaned || cleaned.startsWith('/')) return false
+  return /[\p{L}\p{N}]/u.test(cleaned)
+}
+
 function resolveInboundSpeaker(msg: FeishuMessage, conv: FeishuConversation) {
   return msg.senderDisplayName || conv.displayName
 }
@@ -234,7 +242,12 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
     setLeadIndustry('')
     setLeadEmail('')
     setLeadPhone('')
-    setLeadNextAction(conv.lastMessagePreview ? `跟进飞书询盘：${conv.lastMessagePreview.slice(0, 80)}` : '跟进飞书客户询盘')
+    const latestSubstantive = [...messages]
+      .reverse()
+      .find((m) => m.direction === 'INBOUND' && isMeaningfulLeadSnippet(m.bodyText, m.messageType))
+    const snippet = latestSubstantive?.bodyText
+      ?? (isMeaningfulLeadSnippet(conv.lastMessagePreview) ? conv.lastMessagePreview : null)
+    setLeadNextAction(snippet ? `跟进飞书询盘：${snippet.slice(0, 80)}` : '跟进飞书客户询盘')
     setLeadModalOpen(true)
   }
 

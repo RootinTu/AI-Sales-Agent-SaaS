@@ -32,6 +32,7 @@ import com.yourcompany.salesagent.ai.application.AiModelService;
 import com.yourcompany.salesagent.ai.application.ConversationAnalysisParser;
 import com.yourcompany.salesagent.ai.application.ConversationLanguageDetector;
 import com.yourcompany.salesagent.ai.application.DraftReplySanitizer;
+import com.yourcompany.salesagent.ai.application.InteractionSyncFilter;
 import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
 import com.yourcompany.salesagent.ai.application.ModelCallRecorder;
 import com.yourcompany.salesagent.ai.application.ModelUsage;
@@ -538,7 +539,8 @@ public class FeishuService {
 
 			transactionTemplate.executeWithoutResult(status -> {
 				UUID interactionId = null;
-				if (conversation.getCustomerId() != null) {
+				if (conversation.getCustomerId() != null
+						&& InteractionSyncFilter.shouldRecordAsInteraction("OUTBOUND", "TEXT", text, convSenderMemberId)) {
 					var candidateId = UUID.randomUUID();
 					var externalId = sentMessageId != null
 							? "fs:" + conversation.getChatId() + ":" + sentMessageId
@@ -583,6 +585,10 @@ public class FeishuService {
 				continue;
 			}
 			if (!"RECEIVED".equals(message.getDeliveryStatus()) && !"SENT".equals(message.getDeliveryStatus())) {
+				continue;
+			}
+			if (!InteractionSyncFilter.shouldRecordAsInteraction(
+					message.getDirection(), message.getMessageType(), message.getBodyText(), message.getSenderMemberId())) {
 				continue;
 			}
 			var interactionId = UUID.randomUUID();

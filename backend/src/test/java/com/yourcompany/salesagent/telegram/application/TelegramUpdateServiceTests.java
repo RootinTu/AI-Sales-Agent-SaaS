@@ -192,6 +192,54 @@ class TelegramUpdateServiceTests {
 	}
 
 	@Test
+	void linkedConversationSkipsInteractionForStickersAndBotCommands() throws Exception {
+		var account = enabledAccount();
+		var convId = UUID.randomUUID();
+		var customerId = UUID.randomUUID();
+		var existingConv = new TelegramConversationRow();
+		existingConv.setId(convId);
+		existingConv.setOrganizationId(orgId);
+		existingConv.setOwnerMemberId(memberId);
+		existingConv.setChatId("8709718777");
+		existingConv.setDisplayName("Ri Tu");
+		existingConv.setCustomerId(customerId);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "8709718777")).thenReturn(existingConv);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+
+		var stickerUpdate = objectMapper.readTree("""
+				{
+				  "update_id": 511,
+				  "message": {
+				    "message_id": 402,
+				    "date": 1796371700,
+				    "from": { "id": 8709718777, "is_bot": false, "first_name": "Ri" },
+				    "chat": { "id": 8709718777, "type": "private" },
+				    "sticker": { "emoji": "🗿" }
+				  }
+				}
+				""");
+		var startUpdate = objectMapper.readTree("""
+				{
+				  "update_id": 512,
+				  "message": {
+				    "message_id": 403,
+				    "date": 1796371760,
+				    "from": { "id": 8709718777, "is_bot": false, "first_name": "Ri" },
+				    "chat": { "id": 8709718777, "type": "private" },
+				    "text": "/start"
+				  }
+				}
+				""");
+
+		service.handleWebhook(memberId, "valid-secret", stickerUpdate);
+		service.handleWebhook(memberId, "valid-secret", startUpdate);
+
+		verify(mapper, never()).insertInteraction(
+				any(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
 	void duplicateTelegramMessageIsIgnoredIdempotently() throws Exception {
 		var account = enabledAccount();
 		var existingConv = new TelegramConversationRow();

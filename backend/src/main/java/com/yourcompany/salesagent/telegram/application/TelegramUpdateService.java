@@ -14,6 +14,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+import com.yourcompany.salesagent.ai.application.InteractionSyncFilter;
 import com.yourcompany.salesagent.shared.security.SecretCipher;
 import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow;
 import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotClient;
@@ -239,7 +240,8 @@ public class TelegramUpdateService {
 						now);
 			}
 
-			if (conversation.getCustomerId() != null) {
+			if (conversation.getCustomerId() != null
+					&& InteractionSyncFilter.shouldRecordAsInteraction("INBOUND", parsed.messageType(), parsed.bodyText(), null)) {
 				var interactionId = UUID.randomUUID();
 				var externalId = telegramMessageId != null
 						? "tg:" + chatId + ":" + telegramMessageId

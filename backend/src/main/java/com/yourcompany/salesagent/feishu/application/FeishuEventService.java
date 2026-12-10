@@ -15,6 +15,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+import com.yourcompany.salesagent.ai.application.InteractionSyncFilter;
 import com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow;
 import com.yourcompany.salesagent.feishu.infrastructure.FeishuBotClient;
 import com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow;
@@ -254,7 +255,8 @@ public class FeishuEventService {
 						now);
 			}
 
-			if (conversation.getCustomerId() != null) {
+			if (conversation.getCustomerId() != null
+					&& InteractionSyncFilter.shouldRecordAsInteraction("INBOUND", parsed.messageType(), parsed.bodyText(), null)) {
 				var interactionId = UUID.randomUUID();
 				var externalId = feishuMessageId != null
 						? "fs:" + chatId + ":" + feishuMessageId
