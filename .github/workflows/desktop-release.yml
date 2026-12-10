@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.12"
+        default: "desktop-v2.0.13"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.12。
+            AI Sales Agent 2.0.13。
 
-            - 新增 CRM 跟进记录噪声过滤器（`InteractionSyncFilter`）：Telegram / 飞书转为线索、关联客户回填历史消息以及后续实时同步互动记录时，自动过滤 `/start`、`/help` 等机器人命令、贴纸表情包（`STICKER` / `[贴纸表情]` / `[收到一个表情包]`）、纯 Emoji/纯标点消息及机器人自动欢迎语，同时完整保留真实对话与文件/图片/语音/视频/名片等实质业务附件。
-            - 优化前端「一键建线索」弹窗默认跟进摘要：自动跳过表情包和命令，优先提取客户最近一条真实询盘正文。
+            - 知识库文档上传、文本入库、标题/分类变更重解析及重新解析全面升级为有界线程池异步向量化（`KnowledgeAsyncConfiguration` / `knowledgeExecutor`）：接口秒级返回 `PROCESSING`，不再因大 PDF 解析或慢 Embedding 阻塞超时，前端自动提示并复用 3 秒轮询跟踪至就绪。
+            - 新增智能客服单机 SSE 实时消息推送（`GET /api/v1/customer-service/events` + `CustomerServiceEventHub`，按 `userId` 跨团队广播并带 25 秒心跳与连接数上限保护）：Telegram 与飞书新消息入库/发送即时推送前端刷新，长连接正常时兜底轮询自动降频至 60 秒（减少 75% 无效查询），断线自动指数退避重连并回退 15 秒兜底。
 
-            完整发布说明见仓库 docs/releases/2.0.12.md。
+            完整发布说明见仓库 docs/releases/2.0.13.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
