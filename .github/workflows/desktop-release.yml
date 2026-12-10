@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.9"
+        default: "desktop-v2.0.10"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,14 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.9。
+            AI Sales Agent 2.0.10。
 
-            - 修复 Telegram / 飞书「自动匹配买家语种」误按客户端界面语言（如 `ZH-HANS`）覆盖全英文/外语询盘的问题：新增 `ConversationLanguageDetector`，优先依据客户实际发出的聊天内容（引用消息最优先，其次最近实质性入站消息）识别 `EN/ZH/JA/RU/AR/ES/FR/DE/PT`，并自动跳过 `/start` 命令与纯数字/符号等无语种信号消息。
-            - 起草回复上下文移除 `客户端语言` 干扰项，同时知识库检索改用最近实质性客户消息，避免最新消息为 `/start` 或 `"1"` 时检索失效。
+            - 修复贴纸/图片/语音/文件等系统中文占位符（如 `🗿 [贴纸表情]`）污染自动语种识别的问题：`ConversationLanguageDetector` 自动剔除系统媒体占位标签，纯贴纸/纯媒体自动跳过并向上回溯客户真实询盘语种，带配文媒体仅按真实配文识别。
+            - 对齐 Telegram / 飞书「AI 分析意图」与 `ai-service` 返回字段（`ConversationAnalysisParser`）：完整提取预算、交期、决策人、需求、痛点、顾虑与 `suggestedNextAction`，解决关键信号为空、下一步建议长期落入默认兜底话术的问题。
+            - 新增 Flyway `V33` 并打通跨团队个人收件箱认领（Telegram / 飞书 / IMAP 邮件）：支持在任意团队直接对未绑定的个人会话/邮件执行「一键建线索」或「关联已有客户」，原子迁移归属并回填历史聊天记录，且后续新消息按 `user_id + chat_id` 自动路由回已认领团队。
+            - 修复 Telegram 自动欢迎语在老会话重复 `/start` 时反复触发、清空 `unread_count` 及覆盖询盘预览的问题；清理 `ChatAnalysisService` 硬编码 `"QWEN"` 供应商日志。
 
-            完整发布说明见仓库 docs/releases/2.0.9.md。
+            完整发布说明见仓库 docs/releases/2.0.10.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
