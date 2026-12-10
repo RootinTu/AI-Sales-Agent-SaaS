@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.10"
+        default: "desktop-v2.0.11"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,14 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.10。
+            AI Sales Agent 2.0.11。
 
-            - 修复贴纸/图片/语音/文件等系统中文占位符（如 `🗿 [贴纸表情]`）污染自动语种识别的问题：`ConversationLanguageDetector` 自动剔除系统媒体占位标签，纯贴纸/纯媒体自动跳过并向上回溯客户真实询盘语种，带配文媒体仅按真实配文识别。
-            - 对齐 Telegram / 飞书「AI 分析意图」与 `ai-service` 返回字段（`ConversationAnalysisParser`）：完整提取预算、交期、决策人、需求、痛点、顾虑与 `suggestedNextAction`，解决关键信号为空、下一步建议长期落入默认兜底话术的问题。
-            - 新增 Flyway `V33` 并打通跨团队个人收件箱认领（Telegram / 飞书 / IMAP 邮件）：支持在任意团队直接对未绑定的个人会话/邮件执行「一键建线索」或「关联已有客户」，原子迁移归属并回填历史聊天记录，且后续新消息按 `user_id + chat_id` 自动路由回已认领团队。
-            - 修复 Telegram 自动欢迎语在老会话重复 `/start` 时反复触发、清空 `unread_count` 及覆盖询盘预览的问题；清理 `ChatAnalysisService` 硬编码 `"QWEN"` 供应商日志。
+            - 优化 Telegram / 飞书智能客服会话列表体验：默认视图由「待回复」调整为「全部」（按最新消息时间排序，并在会话卡片上清晰展示 `待回复` / `已回复` 状态标签），回复客户后会话稳稳保留在列表中不再突然消失或跳到「已回复」。
+            - 新增当前会话锁定机制：即使手动切换到「待回复」或「陌生询盘」筛选视图，发送消息或执行一键建线索/关联客户后，右侧聊天窗口仍稳定停留在当前客户不强行跳窗。
 
-            完整发布说明见仓库 docs/releases/2.0.10.md。
+            完整发布说明见仓库 docs/releases/2.0.11.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
