@@ -347,4 +347,103 @@ describe('TelegramPage', () => {
     expect(accountSpy).not.toHaveBeenCalled()
     expect(convSpy).not.toHaveBeenCalled()
   })
+
+  it('默认展示全部会话；即使切到待回复标签发送回复后仍保持当前聊天窗口不跳走', async () => {
+    const conv = {
+      id: 'conv-stay-1',
+      chatId: '8709718777',
+      chatType: 'PRIVATE',
+      username: 'ritu_buyer',
+      displayName: 'Ri Tu',
+      languageCode: 'en',
+      customerId: null,
+      customerName: null,
+      ownerMemberId: null,
+      ownerName: null,
+      status: 'OPEN',
+      unreadCount: 1,
+      lastInboundAt: '2026-12-10T06:00:00Z',
+      lastMessageAt: '2026-12-10T06:00:00Z',
+      lastMessagePreview: 'Please send quotation',
+      createdAt: '2026-12-10T05:50:00Z',
+      updatedAt: '2026-12-10T06:00:00Z',
+    }
+    let replied = false
+
+    vi.spyOn(telegramApi, 'getTelegramAccount').mockResolvedValue({
+      configured: true,
+      organizationId: 'org-1',
+      hasBotToken: true,
+      botId: '7920412345',
+      botUsername: 'export_sales_bot',
+      botDisplayName: 'Export Sales Bot',
+      botLink: 'https://t.me/export_sales_bot',
+      apiBaseUrl: 'https://api.telegram.org',
+      webhookUrl: null,
+      recommendedWebhookPath: '/api/public/telegram/webhook/org-1',
+      welcomeMessage: 'Hello!',
+      enabled: true,
+      pollingEnabled: true,
+      lastUpdateId: 10,
+      lastSyncAt: '2026-12-10T06:00:00Z',
+      lastError: null,
+      version: 1,
+      updatedAt: '2026-12-10T06:00:00Z',
+    })
+    const convSpy = vi.spyOn(telegramApi, 'getTelegramConversations').mockImplementation(async (filter) => ({
+      content: filter === 'PENDING' && replied ? [] : [{ ...conv, status: replied ? 'REPLIED' : 'OPEN' }],
+      page: 0,
+      size: 40,
+      totalElements: filter === 'PENDING' && replied ? 0 : 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    }))
+    vi.spyOn(telegramApi, 'getTelegramMessages').mockResolvedValue([])
+    vi.spyOn(telegramApi, 'sendTelegramMessage').mockImplementation(async () => {
+      replied = true
+      return {
+        id: 'msg-sent',
+        conversationId: 'conv-stay-1',
+        telegramMessageId: 500,
+        direction: 'OUTBOUND',
+        messageType: 'TEXT',
+        bodyText: 'Sure, sending the quote shortly.',
+        attachmentName: null,
+        deliveryStatus: 'SENT',
+        errorMessage: null,
+        interactionId: null,
+        senderMemberId: 'member-1',
+        senderMemberName: '陈默',
+        occurredAt: '2026-12-10T06:01:00Z',
+        createdAt: '2026-12-10T06:01:00Z',
+      }
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const user = userEvent.setup()
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TelegramPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Ri Tu' })).toBeInTheDocument()
+    expect(convSpy).toHaveBeenCalledWith('ALL', '', 0, 40)
+
+    await user.click(screen.getByRole('tab', { name: '待回复' }))
+    expect(await screen.findByRole('heading', { name: 'Ri Tu' })).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Telegram 回复内容'), 'Sure, sending the quote shortly.')
+    await user.click(screen.getByRole('button', { name: /发送给客户/ }))
+
+    expect(await screen.findByText('回复已发送至客户 Telegram。')).toBeInTheDocument()
+    // 即使在「待回复」筛选下该会话已被移除出左侧列表，右侧聊天窗仍稳定停留在 Ri Tu 不跳走
+    expect(screen.getByRole('heading', { name: 'Ri Tu' })).toBeInTheDocument()
+  })
 })

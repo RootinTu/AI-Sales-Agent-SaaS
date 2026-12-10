@@ -37,10 +37,10 @@ import { EmojiPickerButton } from '../components/messaging/EmojiPickerButton'
 import './telegram.css'
 
 const FILTER_OPTIONS = [
+  { key: 'ALL', label: '全部' },
   { key: 'PENDING', label: '待回复' },
   { key: 'UNMATCHED', label: '陌生询盘' },
   { key: 'REPLIED', label: '已回复' },
-  { key: 'ALL', label: '全部' },
 ] as const
 
 const LANGUAGE_OPTIONS = [
@@ -86,9 +86,10 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
   const csAccess = useCustomerServiceAccess()
   const actionsDisabled = isGuest || !csAccess.available
   const queryClient = useQueryClient()
-  const [filter, setFilter] = useState<string>('PENDING')
+  const [filter, setFilter] = useState<string>('ALL')
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [pinnedConversation, setPinnedConversation] = useState<TelegramConversation | null>(null)
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null)
   const [copiedBotLink, setCopiedBotLink] = useState(false)
 
@@ -130,7 +131,10 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
 
   const conversations = conversationsQuery.data?.content ?? []
   const activeConversation: TelegramConversation | null =
-    conversations.find((item) => item.id === selectedId) ?? conversations[0] ?? null
+    conversations.find((item) => item.id === selectedId)
+    ?? (pinnedConversation && pinnedConversation.id === selectedId ? pinnedConversation : null)
+    ?? conversations[0]
+    ?? null
   const activeId = activeConversation?.id ?? null
 
   const messagesQuery = useQuery({
@@ -190,7 +194,17 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
   const sendMutation = useMutation({
     mutationFn: ({ conversationId, text, replyToTelegramMessageId }: { conversationId: string; text: string; replyToTelegramMessageId?: number | null }) =>
       sendTelegramMessage(conversationId, text, replyToTelegramMessageId),
-    onSuccess: (_, variables) => {
+    onSuccess: (sent, variables) => {
+      if (activeConversation && activeConversation.id === variables.conversationId) {
+        setSelectedId(activeConversation.id)
+        setPinnedConversation({
+          ...activeConversation,
+          status: 'REPLIED',
+          unreadCount: 0,
+          lastMessageAt: sent.occurredAt || activeConversation.lastMessageAt,
+          lastMessagePreview: variables.text.slice(0, 160),
+        })
+      }
       setReplyText('')
       setReplyToMessage(null)
       setDraftSources([])
@@ -212,6 +226,8 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
         nextAction: leadNextAction.trim() || undefined,
       }),
     onSuccess: (updated) => {
+      setSelectedId(updated.id)
+      setPinnedConversation(updated)
       setLeadModalOpen(false)
       setNotice({ text: `已一键创建线索并关联客户「${updated.customerName ?? leadCompany}」，历史聊天已同步至客户档案。` })
       void queryClient.invalidateQueries({ queryKey: ['telegram-conversations'] })
@@ -223,6 +239,8 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
     mutationFn: ({ conversationId, customerId }: { conversationId: string; customerId: string }) =>
       linkTelegramCustomer(conversationId, customerId),
     onSuccess: (updated) => {
+      setSelectedId(updated.id)
+      setPinnedConversation(updated)
       setLinkModalOpen(false)
       setNotice({ text: `已关联客户「${updated.customerName ?? ''}」，历史聊天已回填至客户互动记录。` })
       void queryClient.invalidateQueries({ queryKey: ['telegram-conversations'] })
@@ -242,9 +260,15 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
 
   function handleSelectConversation(conv: TelegramConversation) {
     setSelectedId(conv.id)
+    setPinnedConversation(conv)
     setReplyText('')
     setReplyToMessage(null)
     setDraftSources([])
+  }
+
+  function handleFilterChange(nextFilter: string) {
+    setFilter(nextFilter)
+    setPinnedConversation(null)
   }
 
   function handleSendSubmit(event: FormEvent<HTMLFormElement>) {
@@ -338,7 +362,7 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
                   role="tab"
                   aria-selected={filter === item.key}
                   className={`tg-filter-tab${filter === item.key ? ' is-active' : ''}`}
-                  onClick={() => setFilter(item.key)}
+                  onClick={() => handleFilterChange(item.key)}
                 >
                   {item.label}
                 </button>
@@ -399,6 +423,11 @@ export function TelegramPage({ embedded = false }: { embedded?: boolean } = {}) 
                           <span className="tg-tag tg-tag-linked">{conv.customerName}</span>
                         ) : (
                           <span className="tg-tag tg-tag-unmatched">陌生询盘</span>
+                        )}
+                        {conv.status === 'REPLIED' ? (
+                          <span className="tg-tag tg-tag-replied">已回复</span>
+                        ) : (
+                          <span className="tg-tag tg-tag-pending">待回复</span>
                         )}
                         {conv.unreadCount > 0 ? (
                           <span className="tg-unread-dot">{conv.unreadCount}</span>
