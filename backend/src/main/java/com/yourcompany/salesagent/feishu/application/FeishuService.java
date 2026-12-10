@@ -29,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yourcompany.salesagent.ai.application.AiModelService;
+import com.yourcompany.salesagent.ai.application.ConversationLanguageDetector;
 import com.yourcompany.salesagent.ai.application.DraftReplySanitizer;
 import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
 import com.yourcompany.salesagent.ai.application.ModelCallRecorder;
@@ -346,7 +347,13 @@ public class FeishuService {
 				startedAt,
 				completedAt);
 
-		return parseAnalysis(result.content(), usedModel);
+		var inboundTexts = messages.stream()
+				.filter(item -> "INBOUND".equals(item.getDirection()))
+				.map(FeishuMessageRow::getBodyText)
+				.toList();
+		var detectedFallbackLang = ConversationLanguageDetector.resolveTargetLanguage(
+				"AUTO", null, inboundTexts, null, "ZH");
+		return parseAnalysis(result.content(), detectedFallbackLang, usedModel);
 	}
 
 	public FeishuDraftResponse draftReply(
@@ -361,7 +368,6 @@ public class FeishuService {
 		aiModelService.requireAvailableTokenQuota(orgId, actor.memberId());
 		var runtime = aiModelService.requireRuntimeConfiguration(orgId, actor.memberId());
 
-		var targetLang = resolveTargetLanguage(request != null ? request.targetLanguage() : null);
 		var useKb = request != null && request.useKnowledgeBase();
 		var extraInstruction = request == null ? null : trimToNull(request.extraInstruction());
 		var replyToMessageId = request == null ? null : trimToNull(request.replyToFeishuMessageId());
@@ -370,16 +376,22 @@ public class FeishuService {
 				.findFirst()
 				.orElse(null);
 
+		var inboundTexts = messages.stream()
+				.filter(item -> "INBOUND".equals(item.getDirection()))
+				.map(FeishuMessageRow::getBodyText)
+				.toList();
+		var quotedText = quotedMessage != null ? quotedMessage.getBodyText() : null;
+		var targetLang = ConversationLanguageDetector.resolveTargetLanguage(
+				request != null ? request.targetLanguage() : null,
+				quotedText,
+				inboundTexts,
+				null,
+				"ZH");
+
 		var kbSources = new ArrayList<String>();
 		var verifiedKnowledge = new StringBuilder();
 		if (useKb) {
-			var queryText = quotedMessage != null
-					? quotedMessage.getBodyText()
-					: messages.stream()
-							.filter(item -> "INBOUND".equals(item.getDirection()))
-							.reduce((first, second) -> second)
-							.map(FeishuMessageRow::getBodyText)
-							.orElse("");
+			var queryText = ConversationLanguageDetector.extractLatestSubstantiveText(quotedText, inboundTexts);
 			if (StringUtils.hasText(queryText)) {
 				try {
 					var answer = knowledgeService.ask(actor, new KnowledgeQueryRequest(truncate(queryText, 1500), null));
@@ -629,7 +641,7 @@ public class FeishuService {
 				row.getUpdatedAt());
 	}
 
-	private FeishuAnalysisResponse parseAnalysis(String rawContent, String model) {
+	private FeishuAnalysisResponse parseAnalysis(String rawContent, String fallbackLang, String model) {
 		var cleaned = stripCodeFence(rawContent);
 		try {
 			JsonNode node = objectMapper.readTree(cleaned);
@@ -646,7 +658,7 @@ public class FeishuService {
 						readStringList(node.path("keySignals")),
 						readStringList(node.path("risks")),
 						nextAction != null ? nextAction : "建议尽快确认客户具体型号、数量与交付周期并给出方案报价",
-						suggestedLang != null ? suggestedLang.toUpperCase(Locale.ROOT) : "ZH",
+						suggestedLang != null ? suggestedLang.toUpperCase(Locale.ROOT) : fallbackLang,
 						model);
 			}
 		}
@@ -660,7 +672,7 @@ public class FeishuService {
 				List.of(),
 				List.of(),
 				"建议尽快与客户确认采购清单、预算范围和交付时间",
-				"ZH",
+				fallbackLang,
 				model);
 	}
 
@@ -811,13 +823,6 @@ public class FeishuService {
 		catch (IllegalArgumentException exception) {
 			throw new FeishuWorkflowException("飞书 API 地址格式无效");
 		}
-	}
-
-	private static String resolveTargetLanguage(String requested) {
-		if (StringUtils.hasText(requested) && !"AUTO".equalsIgnoreCase(requested.strip())) {
-			return requested.strip().toUpperCase(Locale.ROOT);
-		}
-		return "ZH";
 	}
 
 	private static void requireAdmin(AuthPrincipal actor) {

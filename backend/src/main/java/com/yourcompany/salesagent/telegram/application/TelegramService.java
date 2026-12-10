@@ -32,6 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yourcompany.salesagent.ai.application.AiModelService;
+import com.yourcompany.salesagent.ai.application.ConversationLanguageDetector;
 import com.yourcompany.salesagent.ai.application.DraftReplySanitizer;
 import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
 import com.yourcompany.salesagent.ai.application.ModelCallRecorder;
@@ -407,7 +408,13 @@ public class TelegramService {
 				startedAt,
 				completedAt);
 
-		return parseAnalysis(result.content(), conversation.getLanguageCode(), usedModel);
+		var inboundTexts = messages.stream()
+				.filter(item -> "INBOUND".equals(item.getDirection()))
+				.map(TelegramMessageRow::getBodyText)
+				.toList();
+		var detectedFallbackLang = ConversationLanguageDetector.resolveTargetLanguage(
+				"AUTO", null, inboundTexts, conversation.getLanguageCode(), "EN");
+		return parseAnalysis(result.content(), detectedFallbackLang, usedModel);
 	}
 
 	public TelegramDraftResponse draftReply(
@@ -422,7 +429,6 @@ public class TelegramService {
 		aiModelService.requireAvailableTokenQuota(orgId, actor.memberId());
 		var runtime = aiModelService.requireRuntimeConfiguration(orgId, actor.memberId());
 
-		var targetLang = resolveTargetLanguage(request != null ? request.targetLanguage() : null, conversation.getLanguageCode());
 		var useKb = request != null && request.useKnowledgeBase();
 		var extraInstruction = request == null ? null : trimToNull(request.extraInstruction());
 		var replyToMessageId = request == null ? null : request.replyToTelegramMessageId();
@@ -431,16 +437,22 @@ public class TelegramService {
 				.findFirst()
 				.orElse(null);
 
+		var inboundTexts = messages.stream()
+				.filter(item -> "INBOUND".equals(item.getDirection()))
+				.map(TelegramMessageRow::getBodyText)
+				.toList();
+		var quotedText = quotedMessage != null ? quotedMessage.getBodyText() : null;
+		var targetLang = ConversationLanguageDetector.resolveTargetLanguage(
+				request != null ? request.targetLanguage() : null,
+				quotedText,
+				inboundTexts,
+				conversation.getLanguageCode(),
+				"EN");
+
 		var kbSources = new ArrayList<String>();
 		var verifiedKnowledge = new StringBuilder();
 		if (useKb) {
-			var queryText = quotedMessage != null
-					? quotedMessage.getBodyText()
-					: messages.stream()
-							.filter(item -> "INBOUND".equals(item.getDirection()))
-							.reduce((first, second) -> second)
-							.map(TelegramMessageRow::getBodyText)
-							.orElse("");
+			var queryText = ConversationLanguageDetector.extractLatestSubstantiveText(quotedText, inboundTexts);
 			if (StringUtils.hasText(queryText)) {
 				try {
 					var answer = knowledgeService.ask(actor, new KnowledgeQueryRequest(truncate(queryText, 1500), null));
@@ -462,9 +474,10 @@ public class TelegramService {
 		}
 
 		var prompt = buildDraftPrompt(conversation, messages, targetLang, extraInstruction, quotedMessage);
+		var buyerContext = buildDraftBuyerContext(conversation);
 		var verifiedContext = verifiedKnowledge.isEmpty()
-				? buildBuyerContext(conversation)
-				: buildBuyerContext(conversation) + "\n\n" + verifiedKnowledge;
+				? buyerContext
+				: buyerContext + "\n\n" + verifiedKnowledge;
 
 		var startedAt = clock.instant();
 		var chunks = aiOrchestrationClient
@@ -699,9 +712,8 @@ public class TelegramService {
 				row.getUpdatedAt());
 	}
 
-	private TelegramAnalysisResponse parseAnalysis(String rawContent, String languageCode, String model) {
+	private TelegramAnalysisResponse parseAnalysis(String rawContent, String fallbackLang, String model) {
 		var cleaned = stripCodeFence(rawContent);
-		var fallbackLang = resolveTargetLanguage("AUTO", languageCode);
 		try {
 			JsonNode node = objectMapper.readTree(cleaned);
 			if (node != null && node.isObject()) {
@@ -751,6 +763,14 @@ public class TelegramService {
 	}
 
 	private static String buildBuyerContext(TelegramConversationRow conversation) {
+		return buildBuyerContext(conversation, true);
+	}
+
+	private static String buildDraftBuyerContext(TelegramConversationRow conversation) {
+		return buildBuyerContext(conversation, false);
+	}
+
+	private static String buildBuyerContext(TelegramConversationRow conversation, boolean includeClientLocale) {
 		var isGroup = !"PRIVATE".equalsIgnoreCase(conversation.getChatType());
 		var builder = new StringBuilder();
 		builder.append("渠道：").append(isGroup ? "Telegram 外部客户群聊" : "Telegram 外部客户私聊").append("\n");
@@ -758,7 +778,7 @@ public class TelegramService {
 		if (StringUtils.hasText(conversation.getUsername())) {
 			builder.append(isGroup ? "群用户名：@" : "Telegram 用户名：@").append(conversation.getUsername()).append("\n");
 		}
-		if (StringUtils.hasText(conversation.getLanguageCode())) {
+		if (includeClientLocale && StringUtils.hasText(conversation.getLanguageCode())) {
 			builder.append("客户端语言：").append(conversation.getLanguageCode()).append("\n");
 		}
 		if (StringUtils.hasText(conversation.getCustomerName())) {
@@ -914,24 +934,6 @@ public class TelegramService {
 		catch (IllegalArgumentException exception) {
 			throw new TelegramWorkflowException("Webhook URL 格式无效，请填写合法的 https:// 地址");
 		}
-	}
-
-	private static String resolveTargetLanguage(String requested, String clientLanguageCode) {
-		if (StringUtils.hasText(requested) && !"AUTO".equalsIgnoreCase(requested.strip())) {
-			return requested.strip().toUpperCase(Locale.ROOT);
-		}
-		if (StringUtils.hasText(clientLanguageCode)) {
-			var lower = clientLanguageCode.strip().toLowerCase(Locale.ROOT);
-			if (lower.startsWith("zh")) return "ZH";
-			if (lower.startsWith("ru")) return "RU";
-			if (lower.startsWith("es")) return "ES";
-			if (lower.startsWith("fr")) return "FR";
-			if (lower.startsWith("de")) return "DE";
-			if (lower.startsWith("ar")) return "AR";
-			if (lower.startsWith("ja")) return "JA";
-			if (lower.startsWith("pt")) return "PT";
-		}
-		return "EN";
 	}
 
 	private static void requireAdmin(AuthPrincipal actor) {
