@@ -23,6 +23,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import com.yourcompany.salesagent.customerservice.application.CustomerServiceEventHub;
 import com.yourcompany.salesagent.shared.security.SecretCipher;
 import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow;
 import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotClient;
@@ -237,6 +238,39 @@ class TelegramUpdateServiceTests {
 
 		verify(mapper, never()).insertInteraction(
 				any(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString(), any(), any());
+	}
+
+	@Test
+	void inboundMessagePublishesRealtimeSseEventToAccountOwnerUser() throws Exception {
+		var eventHub = mock(CustomerServiceEventHub.class);
+		var txManager = mock(PlatformTransactionManager.class);
+		when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+		var clock = Clock.fixed(Instant.parse("2026-12-04T08:00:00Z"), ZoneOffset.UTC);
+		var sseService = new TelegramUpdateService(mapper, botClient, secretCipher, txManager, clock, eventHub);
+
+		var userId = UUID.randomUUID();
+		var account = enabledAccount();
+		account.setUserId(userId);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "8709718777")).thenReturn(null);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 601,
+				  "message": {
+				    "message_id": 701,
+				    "date": 1796371800,
+				    "from": { "id": 8709718777, "is_bot": false, "first_name": "Ri" },
+				    "chat": { "id": 8709718777, "type": "private" },
+				    "text": "Hi, please send quotation."
+				  }
+				}
+				""");
+
+		sseService.handleWebhook(memberId, "valid-secret", update);
+
+		verify(eventHub).publish(eq(userId), eq("TELEGRAM"), any(UUID.class), eq("INBOUND_MESSAGE"));
 	}
 
 	@Test

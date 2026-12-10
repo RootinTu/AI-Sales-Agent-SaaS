@@ -15,6 +15,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { getCustomers } from '../api/customers-api'
+import { useCustomerServiceEvents } from '../api/customer-service-events'
 import {
   analyzeFeishuConversation,
   createLeadFromFeishu,
@@ -113,6 +114,19 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
+  const activeIdRef = useRef<string | null>(null)
+  const { connected: sseConnected } = useCustomerServiceEvents({
+    enabled: csAccess.available,
+    channel: 'FEISHU',
+    onMessage: (event) => {
+      void queryClient.invalidateQueries({ queryKey: ['feishu-conversations'] })
+      const currentActiveId = activeIdRef.current
+      if (currentActiveId && (!event.conversationId || event.conversationId === currentActiveId)) {
+        void queryClient.invalidateQueries({ queryKey: ['feishu-messages', currentActiveId] })
+      }
+    },
+  })
+
   const accountQuery = useQuery({
     queryKey: ['feishu-account'],
     queryFn: getFeishuAccount,
@@ -123,7 +137,7 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
     queryKey: ['feishu-conversations', filter, search],
     queryFn: () => getFeishuConversations(filter, search, 0, 40),
     enabled: csAccess.available,
-    refetchInterval: csAccess.available ? 15_000 : false,
+    refetchInterval: csAccess.available ? (sseConnected ? 60_000 : 15_000) : false,
   })
 
   const conversations = conversationsQuery.data?.content ?? []
@@ -134,11 +148,15 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
     ?? null
   const activeId = activeConversation?.id ?? null
 
+  useEffect(() => {
+    activeIdRef.current = activeId
+  }, [activeId])
+
   const messagesQuery = useQuery({
     queryKey: ['feishu-messages', activeId],
     queryFn: () => getFeishuMessages(activeId!),
     enabled: csAccess.available && Boolean(activeId),
-    refetchInterval: csAccess.available ? 15_000 : false,
+    refetchInterval: csAccess.available ? (sseConnected ? 60_000 : 15_000) : false,
   })
 
   const customersQuery = useQuery({

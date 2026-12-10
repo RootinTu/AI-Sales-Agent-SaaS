@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -16,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import com.yourcompany.salesagent.ai.application.InteractionSyncFilter;
+import com.yourcompany.salesagent.customerservice.application.CustomerServiceEventHub;
 import com.yourcompany.salesagent.feishu.infrastructure.FeishuBotAccountRow;
 import com.yourcompany.salesagent.feishu.infrastructure.FeishuBotClient;
 import com.yourcompany.salesagent.feishu.infrastructure.FeishuConversationRow;
@@ -41,6 +43,7 @@ public class FeishuEventService {
 	private final ObjectMapper objectMapper;
 	private final TransactionTemplate transactionTemplate;
 	private final Clock clock;
+	private final CustomerServiceEventHub eventHub;
 
 	public FeishuEventService(
 			FeishuMapper mapper,
@@ -49,12 +52,25 @@ public class FeishuEventService {
 			ObjectMapper objectMapper,
 			PlatformTransactionManager transactionManager,
 			Clock clock) {
+		this(mapper, botClient, secretCipher, objectMapper, transactionManager, clock, null);
+	}
+
+	@Autowired
+	public FeishuEventService(
+			FeishuMapper mapper,
+			FeishuBotClient botClient,
+			SecretCipher secretCipher,
+			ObjectMapper objectMapper,
+			PlatformTransactionManager transactionManager,
+			Clock clock,
+			CustomerServiceEventHub eventHub) {
 		this.mapper = mapper;
 		this.botClient = botClient;
 		this.secretCipher = secretCipher;
 		this.objectMapper = objectMapper;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.clock = clock;
+		this.eventHub = eventHub;
 	}
 
 	public Map<String, Object> handleCallback(
@@ -199,7 +215,7 @@ public class FeishuEventService {
 		final var preview = preview(previewText);
 		final var now = clock.instant();
 
-		transactionTemplate.executeWithoutResult(status -> {
+		var insertedConversationId = transactionTemplate.execute(status -> {
 			var conversation = mapper.selectConversationByChatId(orgId, ownerMemberId, chatId);
 			var createdConversation = false;
 			if (conversation == null) {
@@ -239,7 +255,7 @@ public class FeishuEventService {
 			row.setCreatedAt(now);
 
 			if (mapper.insertMessageIfAbsent(row) == 0) {
-				return;
+				return null;
 			}
 
 			if (!createdConversation) {
@@ -279,7 +295,12 @@ public class FeishuEventService {
 					mapper.touchCustomerLastInteraction(convOrgId, conversation.getCustomerId(), occurredAt, now);
 				}
 			}
+			return conversation.getId();
 		});
+		if (insertedConversationId != null && eventHub != null) {
+			var userId = account.getUserId() != null ? account.getUserId() : account.getMemberId();
+			eventHub.publish(userId, "FEISHU", insertedConversationId, "INBOUND_MESSAGE");
+		}
 	}
 
 	private ParsedContent parseMessageContent(JsonNode message, String botOpenId) {

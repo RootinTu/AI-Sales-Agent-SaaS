@@ -238,4 +238,47 @@ class KnowledgeServiceTests {
 				&& "doubao-embedding-vision".equals(call.model())
 				&& call.usage().totalTokens() == 12));
 	}
+
+	@Test
+	void uploadReturnsProcessingImmediatelyAndRunsIngestionOnAsyncExecutor() {
+		var queuedTasks = new ArrayList<Runnable>();
+		var asyncService = new KnowledgeService(
+				mapper, files, python, models, recorder, Clock.fixed(now, ZoneOffset.UTC), tx, queuedTasks::add);
+
+		var processingRow = row();
+		processingRow.setStatus("PROCESSING");
+		var fileId = processingRow.getFileId();
+		var uploadedFile = mock(UploadedFile.class);
+		when(uploadedFile.getOriginalFilename()).thenReturn("manual.pdf");
+		when(uploadedFile.getContent()).thenReturn("PDF content".getBytes());
+		when(files.uploadContent(any(), isNull(), eq("manual.pdf"), eq("application/pdf"), any()))
+				.thenReturn(new UploadedFileResponse(fileId, null, "manual.pdf", "application/pdf", 11L, null, now));
+		when(files.requireActive(org, fileId)).thenReturn(uploadedFile);
+		when(mapper.selectDocument(eq(org), eq(member), any(UUID.class))).thenReturn(processingRow);
+		when(mapper.lockDocument(eq(org), eq(member), eq(document))).thenReturn(processingRow);
+		when(python.ingestDocument(eq("manual.pdf"), eq("报价流程"), eq("POLICY"), any(), any(), eq(1024)))
+				.thenReturn(new PythonAiClient.PythonDocument(
+						List.of(new PythonAiClient.PythonDocumentChunk(0, 1, "核心条款", "核心 | 条款", List.of(0.1, 0.2))),
+						4,
+						"qwen3.7-text-embedding-flash",
+						null,
+						null));
+
+		var response = asyncService.uploadBytes(
+				actor("SALES"),
+				new KnowledgeDocumentRequest("报价流程", "POLICY", "TEAM", null),
+				"manual.pdf",
+				"application/pdf",
+				"PDF content".getBytes());
+
+		// 上传接口立刻返回 PROCESSING，尚未阻塞调用 Python 解析服务
+		assertThat(response.status()).isEqualTo("PROCESSING");
+		assertThat(queuedTasks).hasSize(1);
+		verify(python, never()).ingestDocument(anyString(), anyString(), anyString(), any(), any(), anyInt());
+
+		// 后台线程执行完成后写入片段并标记完成
+		queuedTasks.get(0).run();
+		verify(python).ingestDocument(eq("manual.pdf"), eq("报价流程"), eq("POLICY"), any(), any(), eq(1024));
+		verify(mapper).completeProcessing(eq(org), eq(document), eq(1L), eq(1), eq(4), isNull(), eq(now));
+	}
 }

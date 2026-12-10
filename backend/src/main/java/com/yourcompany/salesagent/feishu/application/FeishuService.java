@@ -17,6 +17,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -40,6 +41,7 @@ import com.yourcompany.salesagent.ai.infrastructure.AiOrchestrationClient;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.auth.security.BusinessAccess;
 import com.yourcompany.salesagent.customer.domain.CustomerSource;
+import com.yourcompany.salesagent.customerservice.application.CustomerServiceEventHub;
 import com.yourcompany.salesagent.feishu.api.FeishuAccountRequest;
 import com.yourcompany.salesagent.feishu.api.FeishuAccountResponse;
 import com.yourcompany.salesagent.feishu.api.FeishuAccountTestResponse;
@@ -90,6 +92,7 @@ public class FeishuService {
 	private final ObjectMapper objectMapper;
 	private final TransactionTemplate transactionTemplate;
 	private final Clock clock;
+	private final CustomerServiceEventHub eventHub;
 
 	public FeishuService(
 			FeishuMapper mapper,
@@ -104,6 +107,25 @@ public class FeishuService {
 			ObjectMapper objectMapper,
 			PlatformTransactionManager transactionManager,
 			Clock clock) {
+		this(mapper, properties, botClient, secretCipher, leadService, aiModelService,
+				aiOrchestrationClient, modelCallRecorder, knowledgeService, objectMapper, transactionManager, clock, null);
+	}
+
+	@Autowired
+	public FeishuService(
+			FeishuMapper mapper,
+			FeishuProperties properties,
+			FeishuBotClient botClient,
+			SecretCipher secretCipher,
+			LeadService leadService,
+			AiModelService aiModelService,
+			AiOrchestrationClient aiOrchestrationClient,
+			ModelCallRecorder modelCallRecorder,
+			KnowledgeService knowledgeService,
+			ObjectMapper objectMapper,
+			PlatformTransactionManager transactionManager,
+			Clock clock,
+			CustomerServiceEventHub eventHub) {
 		this.mapper = mapper;
 		this.properties = properties;
 		this.botClient = botClient;
@@ -116,6 +138,7 @@ public class FeishuService {
 		this.objectMapper = objectMapper;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.clock = clock;
+		this.eventHub = eventHub;
 	}
 
 	public void requireCustomerServiceAccess(AuthPrincipal actor) {
@@ -566,6 +589,10 @@ public class FeishuService {
 				messageRow.setDeliveryStatus("SENT");
 				messageRow.setInteractionId(interactionId);
 			});
+			if (eventHub != null) {
+				var userId = actor.userId() != null ? actor.userId() : actor.memberId();
+				eventHub.publish(userId, "FEISHU", conversationId, "OUTBOUND_MESSAGE");
+			}
 			return FeishuMessageResponse.from(messageRow);
 		}
 		catch (FeishuWorkflowException exception) {

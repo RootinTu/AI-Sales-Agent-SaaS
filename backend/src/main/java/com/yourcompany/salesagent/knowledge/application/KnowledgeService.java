@@ -3,7 +3,13 @@ package com.yourcompany.salesagent.knowledge.application;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,6 +30,7 @@ import com.yourcompany.salesagent.knowledge.infrastructure.*;
 
 @Service
 public class KnowledgeService {
+	private static final Logger LOGGER = LoggerFactory.getLogger(KnowledgeService.class);
 	private final KnowledgeMapper mapper;
 	private final FileStorageService files;
 	private final PythonAiClient python;
@@ -31,10 +38,20 @@ public class KnowledgeService {
 	private final ModelCallRecorder recorder;
 	private final Clock clock;
 	private final TransactionTemplate transactions;
+	private final Executor knowledgeExecutor;
+
 	public KnowledgeService(KnowledgeMapper mapper, FileStorageService files, PythonAiClient python,
 			AiModelService models, ModelCallRecorder recorder, Clock clock, PlatformTransactionManager tx) {
+		this(mapper, files, python, models, recorder, clock, tx, Runnable::run);
+	}
+
+	@Autowired
+	public KnowledgeService(KnowledgeMapper mapper, FileStorageService files, PythonAiClient python,
+			AiModelService models, ModelCallRecorder recorder, Clock clock, PlatformTransactionManager tx,
+			@Qualifier("knowledgeExecutor") Executor knowledgeExecutor) {
 		this.mapper = mapper; this.files = files; this.python = python; this.models = models;
 		this.recorder = recorder; this.clock = clock; this.transactions = new TransactionTemplate(tx);
+		this.knowledgeExecutor = knowledgeExecutor == null ? Runnable::run : knowledgeExecutor;
 	}
 	public IPage<KnowledgeDocumentResponse> find(AuthPrincipal actor, String query, String category, int page, int size) {
 		return mapper.selectDocuments(new Page<>(page + 1L, size), actor.organizationId(), actor.memberId(), query.strip(), category)
@@ -59,7 +76,7 @@ public class KnowledgeService {
 			mapper.insertDocument(actor.organizationId(), actor.memberId(), id, uploaded.id(), input, clock.instant());
 			return require(actor, id, false);
 		});
-		return process(actor, Objects.requireNonNull(row));
+		return enqueueProcessing(actor, Objects.requireNonNull(row));
 	}
 
 	public KnowledgeDocumentResponse uploadBytes(
@@ -77,7 +94,7 @@ public class KnowledgeService {
 			mapper.insertDocument(actor.organizationId(), actor.memberId(), id, uploaded.id(), input, clock.instant());
 			return require(actor, id, false);
 		});
-		return process(actor, Objects.requireNonNull(row));
+		return enqueueProcessing(actor, Objects.requireNonNull(row));
 	}
 	public KnowledgeDocumentResponse createText(AuthPrincipal actor, KnowledgeTextRequest request) {
 		requireWriter(actor);
@@ -89,7 +106,7 @@ public class KnowledgeService {
 			mapper.insertDocument(actor.organizationId(), actor.memberId(), id, file.id(), request.metadata(), clock.instant());
 			return require(actor, id, false);
 		});
-		return process(actor, Objects.requireNonNull(row));
+		return enqueueProcessing(actor, Objects.requireNonNull(row));
 	}
 	public KnowledgeDocumentResponse edit(AuthPrincipal actor, UUID id, KnowledgeDocumentRequest input) {
 		var row = transactions.execute(tx -> {
@@ -106,19 +123,28 @@ public class KnowledgeService {
 			}
 			return updated;
 		});
-		return "PROCESSING".equals(Objects.requireNonNull(row).getStatus()) ? process(actor, row) : response(actor, row);
+		return "PROCESSING".equals(Objects.requireNonNull(row).getStatus()) ? enqueueProcessing(actor, row) : response(actor, row);
 	}
 	public KnowledgeDocumentResponse reprocess(AuthPrincipal actor, UUID id, long version, MultipartFile replacement) {
+		var row = startReprocess(actor, id, version, replacement);
+		return enqueueProcessing(actor, row);
+	}
+
+	private KnowledgeDocumentResponse reprocessSync(AuthPrincipal actor, UUID id, long version, MultipartFile replacement) {
+		var row = startReprocess(actor, id, version, replacement);
+		return process(actor, row);
+	}
+
+	private KnowledgeDocumentRow startReprocess(AuthPrincipal actor, UUID id, long version, MultipartFile replacement) {
 		requireEmbeddingQuotaIfNeeded(actor);
 		if (replacement != null) validateFilename(replacement.getOriginalFilename());
-		var row = transactions.execute(tx -> {
+		return Objects.requireNonNull(transactions.execute(tx -> {
 			var current = requireManage(actor, id);
 			requireIdle(current);
 			UUID fileId = replacement == null ? current.getFileId() : files.upload(actor, null, replacement).id();
 			start(actor, current, fileId, version);
 			return require(actor, id, false);
-		});
-		return process(actor, Objects.requireNonNull(row));
+		}));
 	}
 	public KnowledgeDocumentResponse state(AuthPrincipal actor, UUID id, KnowledgeStateRequest input) {
 		return transactions.execute(tx -> {
@@ -147,7 +173,7 @@ public class KnowledgeService {
 			if (!canManage(actor, doc)) continue;
 			processed++;
 			try {
-				var updated = reprocess(actor, doc.getId(), doc.getVersion(), null);
+				var updated = reprocessSync(actor, doc.getId(), doc.getVersion(), null);
 				if ("READY".equals(updated.status()) && updated.embeddedChunkCount() > 0) {
 					succeeded++;
 				}
@@ -299,6 +325,32 @@ public class KnowledgeService {
 			models.requireAvailableEmbeddingQuota(actor.organizationId(), actor.memberId());
 		}
 	}
+	private KnowledgeDocumentResponse enqueueProcessing(AuthPrincipal actor, KnowledgeDocumentRow snapshot) {
+		try {
+			knowledgeExecutor.execute(() -> {
+				try {
+					process(actor, snapshot);
+				}
+				catch (RuntimeException exception) {
+					LOGGER.warn("Background knowledge ingestion failed for document {}", snapshot.getId(), exception);
+				}
+			});
+		}
+		catch (RejectedExecutionException exception) {
+			LOGGER.warn("Knowledge ingest queue is full, marking document {} failed", snapshot.getId());
+			transactions.executeWithoutResult(tx -> mapper.completeProcessing(
+					actor.organizationId(),
+					snapshot.getId(),
+					snapshot.getRevision(),
+					0,
+					0,
+					"当前知识库解析任务较多，请稍后点击重新解析",
+					clock.instant()));
+			return get(actor, snapshot.getId());
+		}
+		return get(actor, snapshot.getId());
+	}
+
 	private KnowledgeDocumentResponse process(AuthPrincipal actor, KnowledgeDocumentRow snapshot) {
 		PythonAiClient.PythonDocument parsed;
 		var optionalConfig = models.findEmbeddingRuntimeConfiguration(actor.organizationId(), actor.memberId())

@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -15,6 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import com.yourcompany.salesagent.ai.application.InteractionSyncFilter;
+import com.yourcompany.salesagent.customerservice.application.CustomerServiceEventHub;
 import com.yourcompany.salesagent.shared.security.SecretCipher;
 import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotAccountRow;
 import com.yourcompany.salesagent.telegram.infrastructure.TelegramBotClient;
@@ -37,6 +39,7 @@ public class TelegramUpdateService {
 	private final SecretCipher secretCipher;
 	private final TransactionTemplate transactionTemplate;
 	private final Clock clock;
+	private final CustomerServiceEventHub eventHub;
 
 	public TelegramUpdateService(
 			TelegramMapper mapper,
@@ -44,11 +47,23 @@ public class TelegramUpdateService {
 			SecretCipher secretCipher,
 			PlatformTransactionManager transactionManager,
 			Clock clock) {
+		this(mapper, botClient, secretCipher, transactionManager, clock, null);
+	}
+
+	@Autowired
+	public TelegramUpdateService(
+			TelegramMapper mapper,
+			TelegramBotClient botClient,
+			SecretCipher secretCipher,
+			PlatformTransactionManager transactionManager,
+			Clock clock,
+			CustomerServiceEventHub eventHub) {
 		this.mapper = mapper;
 		this.botClient = botClient;
 		this.secretCipher = secretCipher;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.clock = clock;
+		this.eventHub = eventHub;
 	}
 
 	public void handleWebhook(UUID accountKey, String secretTokenHeader, JsonNode update) {
@@ -276,6 +291,7 @@ public class TelegramUpdateService {
 		if (ingestResult == null || !ingestResult.inserted()) {
 			return false;
 		}
+		publishEvent(account, ingestResult.conversation().getId(), "INBOUND_MESSAGE");
 		if (ingestResult.shouldSendWelcome()) {
 			sendWelcomeAutoReply(account, ingestResult.conversation());
 		}
@@ -308,12 +324,21 @@ public class TelegramUpdateService {
 				// 自动欢迎语不清空客户未读数，也不覆盖客户真实询盘预览
 				mapper.touchConversationAfterAutoWelcome(convOrgId, conversation.getId(), now, now);
 			});
+			publishEvent(account, conversation.getId(), "OUTBOUND_MESSAGE");
 		}
 		catch (Exception exception) {
 			// 自动欢迎语发送失败不阻断 Webhook 200 响应，仅记录日志
 			log.warn("Telegram 自动欢迎语发送失败 orgId={} chatId={}: {}",
 					account.getOrganizationId(), conversation.getChatId(), exception.getMessage());
 		}
+	}
+
+	private void publishEvent(TelegramBotAccountRow account, UUID conversationId, String eventType) {
+		if (eventHub == null || account == null) {
+			return;
+		}
+		var userId = account.getUserId() != null ? account.getUserId() : account.getMemberId();
+		eventHub.publish(userId, "TELEGRAM", conversationId, eventType);
 	}
 
 	private static boolean matchesSecret(String expected, String actual) {

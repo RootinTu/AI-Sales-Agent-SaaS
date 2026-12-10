@@ -54,7 +54,17 @@ export function KnowledgePage() {
     mutationFn: (input: { metadata: KnowledgeMetadata; file: File | null; content: string }) => editor && editor !== 'new'
       ? editKnowledgeDocument(editor.id, input.metadata)
       : input.file ? uploadKnowledgeDocument(input.metadata, input.file) : createKnowledgeText(input.metadata, input.content),
-    onSuccess: async (doc) => { setEditor(null); setNotice(doc.status === 'FAILED' ? '资料已保存，解析失败，可在详情中重试。' : '资料已保存'); await refresh(doc) },
+    onSuccess: async (doc) => {
+      setEditor(null)
+      setNotice(
+        doc.status === 'FAILED'
+          ? '资料已保存，解析失败，可在详情中重试。'
+          : doc.status === 'PROCESSING'
+            ? '资料已上传，正在后台解析并建立向量索引…'
+            : '资料已保存',
+      )
+      await refresh(doc)
+    },
   })
   const remove = useMutation({ mutationFn: deleteKnowledgeDocument, onSuccess: async () => { setDeleting(null); select(null); setScope(''); setNotice('资料已删除'); await refresh() } })
   const backfill = useMutation({
