@@ -98,6 +98,12 @@ public interface TelegramMapper {
 			@Param("lastMessagePreview") String lastMessagePreview,
 			@Param("updatedAt") Instant updatedAt);
 
+	int touchConversationAfterAutoWelcome(
+			@Param("organizationId") UUID organizationId,
+			@Param("conversationId") UUID conversationId,
+			@Param("lastMessageAt") Instant lastMessageAt,
+			@Param("updatedAt") Instant updatedAt);
+
 	int markConversationRead(
 			@Param("organizationId") UUID organizationId,
 			@Param("conversationId") UUID conversationId,
@@ -110,6 +116,21 @@ public interface TelegramMapper {
 			@Param("ownerMemberId") UUID ownerMemberId,
 			@Param("status") String status,
 			@Param("updatedAt") Instant updatedAt);
+
+	int claimConversationToOrg(
+			@Param("sourceOrganizationId") UUID sourceOrganizationId,
+			@Param("conversationId") UUID conversationId,
+			@Param("targetOrganizationId") UUID targetOrganizationId,
+			@Param("targetOwnerMemberId") UUID targetOwnerMemberId,
+			@Param("customerId") UUID customerId,
+			@Param("status") String status,
+			@Param("updatedAt") Instant updatedAt);
+
+	int migrateConversationMessagesToOrg(
+			@Param("sourceOrganizationId") UUID sourceOrganizationId,
+			@Param("conversationId") UUID conversationId,
+			@Param("targetOrganizationId") UUID targetOrganizationId,
+			@Param("targetSenderMemberId") UUID targetSenderMemberId);
 
 	int insertMessageIfAbsent(TelegramMessageRow row);
 

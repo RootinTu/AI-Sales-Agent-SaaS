@@ -103,9 +103,18 @@
         LEFT JOIN customer c ON c.organization_id = conv.organization_id AND c.id = conv.customer_id
         LEFT JOIN organization_member m ON m.organization_id = conv.organization_id AND m.id = conv.owner_member_id
         LEFT JOIN app_user u ON u.id = m.user_id
-        WHERE conv.organization_id = #{organizationId}
-          AND conv.owner_member_id = #{ownerMemberId}
-          AND conv.chat_id = #{chatId}
+        WHERE conv.chat_id = #{chatId}
+          AND (
+              (conv.organization_id = #{organizationId} AND conv.owner_member_id = #{ownerMemberId})
+              OR m.user_id = (
+                  SELECT cur.user_id
+                  FROM organization_member cur
+                  WHERE cur.organization_id = #{organizationId}
+                    AND cur.id = #{ownerMemberId}
+                  LIMIT 1
+              )
+          )
+        ORDER BY (conv.customer_id IS NOT NULL) DESC, conv.updated_at DESC
         LIMIT 1
     </select>
 
@@ -248,6 +257,33 @@
             updated_at = #{updatedAt}
         WHERE organization_id = #{organizationId}
           AND id = #{conversationId}
+    </update>
+
+    <update id="claimConversationToOrg">
+        UPDATE feishu_conversation conv
+        SET organization_id = #{targetOrganizationId},
+            owner_member_id = #{targetOwnerMemberId},
+            customer_id = #{customerId},
+            status = #{status},
+            updated_at = #{updatedAt}
+        WHERE conv.organization_id = #{sourceOrganizationId}
+          AND conv.id = #{conversationId}
+          AND conv.customer_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM feishu_conversation dup
+              WHERE dup.organization_id = #{targetOrganizationId}
+                AND dup.owner_member_id = #{targetOwnerMemberId}
+                AND dup.chat_id = conv.chat_id
+          )
+    </update>
+
+    <update id="migrateConversationMessagesToOrg">
+        UPDATE feishu_message
+        SET organization_id = #{targetOrganizationId},
+            sender_member_id = CASE WHEN sender_member_id IS NOT NULL THEN #{targetSenderMemberId} ELSE NULL END
+        WHERE organization_id = #{sourceOrganizationId}
+          AND conversation_id = #{conversationId}
     </update>
 
     <insert id="insertMessageIfAbsent">

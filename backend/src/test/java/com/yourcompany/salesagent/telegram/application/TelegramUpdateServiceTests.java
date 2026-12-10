@@ -112,7 +112,83 @@ class TelegramUpdateServiceTests {
 
 		verify(botClient).sendMessage("https://api.telegram.org", "123456:PLAIN-TOKEN", "619820411", "Welcome buyer!");
 		verify(mapper).insertOutboundMessage(any(TelegramMessageRow.class));
+		verify(mapper).touchConversationAfterAutoWelcome(eq(orgId), any(UUID.class), any(Instant.class), any(Instant.class));
+		verify(mapper, never()).updateConversationOutbound(any(), any(), any(), any(), any(), any());
 		verify(mapper).updateSyncCursor(eq(orgId), eq(memberId), eq(501L), any(Instant.class), eq(null));
+	}
+
+	@Test
+	void repeatedStartOnExistingConversationDoesNotResendWelcomeOrClearUnread() throws Exception {
+		var account = enabledAccount();
+		var existingConv = new TelegramConversationRow();
+		existingConv.setId(UUID.randomUUID());
+		existingConv.setOrganizationId(orgId);
+		existingConv.setOwnerMemberId(memberId);
+		existingConv.setChatId("619820411");
+		existingConv.setDisplayName("Marcus Weber");
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "619820411")).thenReturn(existingConv);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 509,
+				  "message": {
+				    "message_id": 199,
+				    "date": 1796371500,
+				    "from": { "id": 619820411, "is_bot": false, "first_name": "Marcus" },
+				    "chat": { "id": 619820411, "type": "private" },
+				    "text": "/start"
+				  }
+				}
+				""");
+
+		service.handleWebhook(memberId, "valid-secret", update);
+
+		verify(botClient, never()).sendMessage(anyString(), anyString(), anyString(), anyString());
+		verify(mapper, never()).updateConversationOutbound(any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void inboundMessageForCrossTeamClaimedConversationRoutesToClaimedOrg() throws Exception {
+		var account = enabledAccount();
+		var orgB = UUID.randomUUID();
+		var memberB = UUID.randomUUID();
+		var convId = UUID.randomUUID();
+		var customerB = UUID.randomUUID();
+		var claimedConv = new TelegramConversationRow();
+		claimedConv.setId(convId);
+		claimedConv.setOrganizationId(orgB);
+		claimedConv.setOwnerMemberId(memberB);
+		claimedConv.setChatId("8709718777");
+		claimedConv.setDisplayName("Ri Tu");
+		claimedConv.setCustomerId(customerB);
+		when(mapper.selectAccountByWebhookKey(memberId)).thenReturn(account);
+		when(mapper.selectConversationByChatId(orgId, memberId, "8709718777")).thenReturn(claimedConv);
+		when(mapper.insertMessageIfAbsent(any(TelegramMessageRow.class))).thenReturn(1);
+		when(mapper.insertInteraction(any(), eq(orgB), eq(customerB), eq("INBOUND"), anyString(), anyString(),
+				anyString(), eq("tg:8709718777:401"), any(), any())).thenReturn(1);
+
+		var update = objectMapper.readTree("""
+				{
+				  "update_id": 510,
+				  "message": {
+				    "message_id": 401,
+				    "date": 1796371600,
+				    "from": { "id": 8709718777, "is_bot": false, "first_name": "Ri", "last_name": "Tu" },
+				    "chat": { "id": 8709718777, "type": "private" },
+				    "text": "Following up on the VDE certificate package."
+				  }
+				}
+				""");
+
+		service.handleWebhook(memberId, "valid-secret", update);
+
+		var msgCaptor = ArgumentCaptor.forClass(TelegramMessageRow.class);
+		verify(mapper).insertMessageIfAbsent(msgCaptor.capture());
+		assertThat(msgCaptor.getValue().getOrganizationId()).isEqualTo(orgB);
+		verify(mapper).insertInteraction(any(), eq(orgB), eq(customerB), eq("INBOUND"), anyString(),
+				eq("Following up on the VDE certificate package."), anyString(), eq("tg:8709718777:401"), any(), any());
 	}
 
 	@Test

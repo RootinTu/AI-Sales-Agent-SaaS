@@ -28,6 +28,7 @@ public interface MailMapper {
     void touchCustomer(@Param("row") MailMessageRow row);
     void createTask(@Param("row") MailMessageRow row, @Param("now") Instant now);
     int link(@Param("org") UUID org, @Param("id") UUID id, @Param("customer") MailCustomerRow customer, @Param("interaction") UUID interaction, @Param("version") long version);
+    int claimAndLink(@Param("sourceOrg") UUID sourceOrg, @Param("targetOrg") UUID targetOrg, @Param("id") UUID id, @Param("customer") MailCustomerRow customer, @Param("interaction") UUID interaction, @Param("version") long version);
     int handle(@Param("org") UUID org, @Param("id") UUID id, @Param("version") long version);
     void completeTask(@Param("org") UUID org, @Param("id") UUID id, @Param("now") Instant now);
     int reserveReply(@Param("org") UUID org, @Param("id") UUID id, @Param("version") long version);

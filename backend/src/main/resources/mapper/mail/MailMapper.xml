@@ -163,6 +163,32 @@
         UPDATE mail_message SET customer_id = #{customer.id}, owner_member_id = #{customer.ownerMemberId}, interaction_id = #{interaction}, status = 'RECEIVED', version = version + 1
         WHERE organization_id = #{org} AND id = #{id} AND status = 'UNMATCHED' AND version = #{version}
     </update>
+    <update id="claimAndLink">
+        UPDATE mail_message
+        SET organization_id = #{targetOrg},
+            customer_id = #{customer.id},
+            owner_member_id = #{customer.ownerMemberId},
+            interaction_id = #{interaction},
+            parent_id = NULL,
+            status = 'RECEIVED',
+            version = version + 1
+        WHERE organization_id = #{sourceOrg}
+          AND id = #{id}
+          AND status = 'UNMATCHED'
+          AND customer_id IS NULL
+          AND version = #{version}
+          AND NOT EXISTS (
+              SELECT 1 FROM mail_message child
+              WHERE child.organization_id = mail_message.organization_id
+                AND child.parent_id = mail_message.id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM mail_message dup
+              WHERE dup.organization_id = #{targetOrg}
+                AND dup.direction = mail_message.direction
+                AND dup.message_id = mail_message.message_id
+          )
+    </update>
     <sql id="NoActiveApproval">NOT EXISTS (SELECT 1 FROM approval a JOIN action_request ar ON ar.organization_id = a.organization_id AND ar.id = a.action_request_id
         WHERE a.organization_id = mail_message.organization_id AND a.id = mail_message.reply_approval_id
           AND (a.status = 'PENDING' OR (a.status = 'APPROVED' AND ar.status IN ('APPROVED', 'EXECUTING'))))</sql>

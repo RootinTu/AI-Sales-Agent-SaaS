@@ -119,9 +119,12 @@ public class ChatAnalysisService {
 			completedAt = clock.instant();
 		}
 		catch (RuntimeException exception) {
-			throw new AiModelConnectionException("千问聊天分析失败，请检查模型配置和服务器网络", exception);
+			throw new AiModelConnectionException("AI 聊天分析失败，请检查模型配置和服务器网络", exception);
 		}
 		rawOutput = modelResult.content();
+		var recordedProvider = StringUtils.hasText(modelConfiguration.provider())
+				? modelConfiguration.provider()
+				: "CUSTOM";
 		try {
 			modelCallRecorder.record(new ModelCallRecordRequest(
 					organizationId,
@@ -130,7 +133,7 @@ public class ChatAnalysisService {
 					null,
 					customerId,
 					"SALES_ANALYSIS",
-					"QWEN",
+					recordedProvider,
 					modelResult.model() == null ? modelConfiguration.model() : modelResult.model(),
 					modelResult.providerRequestId(),
 					PROMPT_VERSION,
@@ -153,7 +156,7 @@ public class ChatAnalysisService {
 					completedAt));
 		}
 		catch (RuntimeException exception) {
-			LOGGER.warn("Failed to record Qwen model usage for chat analysis {}", interactionId, exception);
+			LOGGER.warn("Failed to record AI model usage for chat analysis {}", interactionId, exception);
 		}
 
 		var output = parseAndValidate(rawOutput);

@@ -66,7 +66,7 @@ class ChatAnalysisServiceTests {
 		when(interactionMapper.selectOne(any())).thenReturn(interaction);
 		when(analysisMapper.selectOne(any())).thenReturn(null);
 		when(modelService.requireRuntimeConfiguration(ORGANIZATION_ID)).thenReturn(
-				new AiModelRuntimeConfiguration("QWEN", "qwen-test", "https://example.invalid", "sk-test"));
+				new AiModelRuntimeConfiguration("VOLCENGINE", "doubao-test", "https://example.invalid", "sk-test"));
 		when(modelClient.analyzeChat(any(), any(), any())).thenReturn(new AiOrchestrationClient.ChatResult("""
 				{
 				  "summary":"客户关注部署周期，销售已承诺补充。",
@@ -110,6 +110,7 @@ class ChatAnalysisServiceTests {
 		assertThat(response.suggestedNextAction()).contains("部署周期");
 		assertThat(captor.getValue().getPromptVersion()).isEqualTo("chat-analysis-v1");
 		assertThat(modelCall.getValue().purpose()).isEqualTo("SALES_ANALYSIS");
+		assertThat(modelCall.getValue().provider()).isEqualTo("VOLCENGINE");
 		assertThat(modelCall.getValue().usage().promptTokens()).isEqualTo(320);
 		assertThat(modelCall.getValue().usage().completionTokens()).isEqualTo(96);
 	}

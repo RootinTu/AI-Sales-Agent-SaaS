@@ -29,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yourcompany.salesagent.ai.application.AiModelService;
+import com.yourcompany.salesagent.ai.application.ConversationAnalysisParser;
 import com.yourcompany.salesagent.ai.application.ConversationLanguageDetector;
 import com.yourcompany.salesagent.ai.application.DraftReplySanitizer;
 import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
@@ -251,8 +252,9 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
-		if (!conversation.getOrganizationId().equals(orgId)) {
-			throw new FeishuWorkflowException("该会话归属于你配置飞书机器人时的原团队，请切回原团队关联已有客户，或在当前团队直接一键建线索");
+		var crossOrg = !conversation.getOrganizationId().equals(orgId);
+		if (crossOrg && conversation.getCustomerId() != null) {
+			throw new FeishuWorkflowException("该飞书会话已关联至原团队的客户档案，无法跨团队重复绑定");
 		}
 		var customer = mapper.selectCustomer(orgId, request.customerId());
 		if (customer == null) {
@@ -263,7 +265,19 @@ public class FeishuService {
 		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
 
 		var updated = transactionTemplate.execute(status -> {
-			mapper.linkConversationCustomer(orgId, conversationId, customer.id(), ownerId, nextStatus, now);
+			if (crossOrg) {
+				var sourceOrgId = conversation.getOrganizationId();
+				var claimed = mapper.claimConversationToOrg(
+						sourceOrgId, conversationId, orgId, ownerId, customer.id(), nextStatus, now);
+				if (claimed == 0) {
+					throw new FeishuWorkflowException("该飞书会话已在当前团队存在同 chatId 记录或已被关联，请刷新后重试");
+				}
+				mapper.migrateConversationMessagesToOrg(sourceOrgId, conversationId, orgId, actor.memberId());
+				conversation.setOrganizationId(orgId);
+			}
+			else {
+				mapper.linkConversationCustomer(orgId, conversationId, customer.id(), ownerId, nextStatus, now);
+			}
 			backfillInteractions(orgId, conversation, customer.id(), now);
 			return mapper.selectConversation(orgId, conversationId);
 		});
@@ -275,6 +289,10 @@ public class FeishuService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
+		var crossOrg = !conversation.getOrganizationId().equals(orgId);
+		if (crossOrg && conversation.getCustomerId() != null) {
+			throw new FeishuWorkflowException("该飞书会话已关联至原团队客户，无法在当前团队重复建线索关联");
+		}
 		var nextAction = StringUtils.hasText(request.nextAction())
 				? request.nextAction().strip()
 				: "跟进飞书客户询盘（" + conversation.getDisplayName() + "）";
@@ -293,13 +311,22 @@ public class FeishuService {
 				nextAction,
 				null));
 
-		if (!conversation.getOrganizationId().equals(orgId)) {
-			return FeishuConversationResponse.from(conversation);
-		}
 		var now = clock.instant();
 		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
 		var updated = transactionTemplate.execute(status -> {
-			mapper.linkConversationCustomer(orgId, conversationId, lead.id(), actor.memberId(), nextStatus, now);
+			if (crossOrg) {
+				var sourceOrgId = conversation.getOrganizationId();
+				var claimed = mapper.claimConversationToOrg(
+						sourceOrgId, conversationId, orgId, actor.memberId(), lead.id(), nextStatus, now);
+				if (claimed == 0) {
+					throw new FeishuWorkflowException("线索已创建，但当前团队已存在同 chatId 会话，请刷新列表核对");
+				}
+				mapper.migrateConversationMessagesToOrg(sourceOrgId, conversationId, orgId, actor.memberId());
+				conversation.setOrganizationId(orgId);
+			}
+			else {
+				mapper.linkConversationCustomer(orgId, conversationId, lead.id(), actor.memberId(), nextStatus, now);
+			}
 			backfillInteractions(orgId, conversation, lead.id(), now);
 			return mapper.selectConversation(orgId, conversationId);
 		});
@@ -642,49 +669,21 @@ public class FeishuService {
 	}
 
 	private FeishuAnalysisResponse parseAnalysis(String rawContent, String fallbackLang, String model) {
-		var cleaned = stripCodeFence(rawContent);
-		try {
-			JsonNode node = objectMapper.readTree(cleaned);
-			if (node != null && node.isObject()) {
-				var summary = trimToNull(node.path("summary").asString(null));
-				var sentiment = trimToNull(node.path("sentiment").asString(null));
-				var intentLevel = trimToNull(node.path("intentLevel").asString(null));
-				var nextAction = trimToNull(node.path("nextAction").asString(null));
-				var suggestedLang = trimToNull(node.path("suggestedLanguage").asString(null));
-				return new FeishuAnalysisResponse(
-						summary != null ? summary : truncate(rawContent, 1200),
-						sentiment != null ? sentiment : "NEUTRAL",
-						intentLevel != null ? intentLevel : "MEDIUM",
-						readStringList(node.path("keySignals")),
-						readStringList(node.path("risks")),
-						nextAction != null ? nextAction : "建议尽快确认客户具体型号、数量与交付周期并给出方案报价",
-						suggestedLang != null ? suggestedLang.toUpperCase(Locale.ROOT) : fallbackLang,
-						model);
-			}
-		}
-		catch (Exception ignored) {
-			// 模型输出自然语言时降级展示
-		}
-		return new FeishuAnalysisResponse(
-				truncate(rawContent, 1200),
-				"NEUTRAL",
-				"MEDIUM",
-				List.of(),
-				List.of(),
-				"建议尽快与客户确认采购清单、预算范围和交付时间",
+		var parsed = ConversationAnalysisParser.parse(
+				objectMapper,
+				rawContent,
 				fallbackLang,
+				"建议尽快确认客户具体型号、数量与交付周期并给出方案报价",
+				"建议尽快与客户确认采购清单、预算范围和交付时间");
+		return new FeishuAnalysisResponse(
+				parsed.summary(),
+				parsed.sentiment(),
+				parsed.intentLevel(),
+				parsed.keySignals(),
+				parsed.risks(),
+				parsed.nextAction(),
+				parsed.suggestedLanguage(),
 				model);
-	}
-
-	private static List<String> readStringList(JsonNode node) {
-		var result = new ArrayList<String>();
-		if (node != null && node.isArray()) {
-			for (var item : node) {
-				var text = trimToNull(item.asString(null));
-				if (text != null) result.add(text);
-			}
-		}
-		return result;
 	}
 
 	private static String buildBuyerContext(FeishuConversationRow conversation) {

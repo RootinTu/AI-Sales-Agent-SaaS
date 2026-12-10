@@ -32,6 +32,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yourcompany.salesagent.ai.application.AiModelService;
+import com.yourcompany.salesagent.ai.application.ConversationAnalysisParser;
 import com.yourcompany.salesagent.ai.application.ConversationLanguageDetector;
 import com.yourcompany.salesagent.ai.application.DraftReplySanitizer;
 import com.yourcompany.salesagent.ai.application.ModelCallRecordRequest;
@@ -309,8 +310,9 @@ public class TelegramService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
-		if (!conversation.getOrganizationId().equals(orgId)) {
-			throw new TelegramWorkflowException("该会话归属于你配置 Bot 时的原团队，请切回原团队关联已有客户，或在当前团队直接一键建线索");
+		var crossOrg = !conversation.getOrganizationId().equals(orgId);
+		if (crossOrg && conversation.getCustomerId() != null) {
+			throw new TelegramWorkflowException("该会话已关联至原团队的客户档案，无法跨团队重复绑定");
 		}
 		var customer = mapper.selectCustomer(orgId, request.customerId());
 		if (customer == null) {
@@ -321,7 +323,19 @@ public class TelegramService {
 		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
 
 		var updated = transactionTemplate.execute(status -> {
-			mapper.linkConversationCustomer(orgId, conversationId, customer.id(), ownerId, nextStatus, now);
+			if (crossOrg) {
+				var sourceOrgId = conversation.getOrganizationId();
+				var claimed = mapper.claimConversationToOrg(
+						sourceOrgId, conversationId, orgId, ownerId, customer.id(), nextStatus, now);
+				if (claimed == 0) {
+					throw new TelegramWorkflowException("该会话已在当前团队存在同 chatId 记录或已被关联，请刷新后重试");
+				}
+				mapper.migrateConversationMessagesToOrg(sourceOrgId, conversationId, orgId, actor.memberId());
+				conversation.setOrganizationId(orgId);
+			}
+			else {
+				mapper.linkConversationCustomer(orgId, conversationId, customer.id(), ownerId, nextStatus, now);
+			}
 			backfillInteractions(orgId, conversation, customer.id(), now);
 			return mapper.selectConversation(orgId, conversationId);
 		});
@@ -333,6 +347,10 @@ public class TelegramService {
 		BusinessAccess.requireWriter(actor);
 		var orgId = actor.organizationId();
 		var conversation = requireConversation(actor, conversationId);
+		var crossOrg = !conversation.getOrganizationId().equals(orgId);
+		if (crossOrg && conversation.getCustomerId() != null) {
+			throw new TelegramWorkflowException("该会话已关联至原团队客户，无法在当前团队重复建线索关联");
+		}
 		var telegramHandle = StringUtils.hasText(conversation.getUsername())
 				? "@" + conversation.getUsername()
 				: "chat:" + conversation.getChatId();
@@ -354,13 +372,22 @@ public class TelegramService {
 				nextAction,
 				null));
 
-		if (!conversation.getOrganizationId().equals(orgId)) {
-			return TelegramConversationResponse.from(conversation);
-		}
 		var now = clock.instant();
 		var nextStatus = "REPLIED".equals(conversation.getStatus()) ? "REPLIED" : "OPEN";
 		var updated = transactionTemplate.execute(status -> {
-			mapper.linkConversationCustomer(orgId, conversationId, lead.id(), actor.memberId(), nextStatus, now);
+			if (crossOrg) {
+				var sourceOrgId = conversation.getOrganizationId();
+				var claimed = mapper.claimConversationToOrg(
+						sourceOrgId, conversationId, orgId, actor.memberId(), lead.id(), nextStatus, now);
+				if (claimed == 0) {
+					throw new TelegramWorkflowException("线索已创建，但当前团队已存在同 chatId 会话，请刷新列表核对");
+				}
+				mapper.migrateConversationMessagesToOrg(sourceOrgId, conversationId, orgId, actor.memberId());
+				conversation.setOrganizationId(orgId);
+			}
+			else {
+				mapper.linkConversationCustomer(orgId, conversationId, lead.id(), actor.memberId(), nextStatus, now);
+			}
 			backfillInteractions(orgId, conversation, lead.id(), now);
 			return mapper.selectConversation(orgId, conversationId);
 		});
@@ -713,53 +740,21 @@ public class TelegramService {
 	}
 
 	private TelegramAnalysisResponse parseAnalysis(String rawContent, String fallbackLang, String model) {
-		var cleaned = stripCodeFence(rawContent);
-		try {
-			JsonNode node = objectMapper.readTree(cleaned);
-			if (node != null && node.isObject()) {
-				var summary = trimToNull(node.path("summary").asString(null));
-				var sentiment = trimToNull(node.path("sentiment").asString(null));
-				var intentLevel = trimToNull(node.path("intentLevel").asString(null));
-				var nextAction = trimToNull(node.path("nextAction").asString(null));
-				var suggestedLang = trimToNull(node.path("suggestedLanguage").asString(null));
-				var keySignals = readStringList(node.path("keySignals"));
-				var risks = readStringList(node.path("risks"));
-				return new TelegramAnalysisResponse(
-						summary != null ? summary : truncate(rawContent, 1200),
-						sentiment != null ? sentiment : "NEUTRAL",
-						intentLevel != null ? intentLevel : "MEDIUM",
-						keySignals,
-						risks,
-						nextAction != null ? nextAction : "建议结合产品目录与报价条款尽快回复客户",
-						suggestedLang != null ? suggestedLang.toUpperCase(Locale.ROOT) : fallbackLang,
-						model);
-			}
-		}
-		catch (Exception ignored) {
-			// 模型返回自然语言时兜底为可读摘要
-		}
-		return new TelegramAnalysisResponse(
-				truncate(rawContent, 1200),
-				"NEUTRAL",
-				"MEDIUM",
-				List.of(),
-				List.of(),
-				"建议确认客户目标产品型号、采购数量与目的港后给出阶梯报价",
+		var parsed = ConversationAnalysisParser.parse(
+				objectMapper,
+				rawContent,
 				fallbackLang,
+				"建议结合产品目录与报价条款尽快回复客户",
+				"建议确认客户目标产品型号、采购数量与目的港后给出阶梯报价");
+		return new TelegramAnalysisResponse(
+				parsed.summary(),
+				parsed.sentiment(),
+				parsed.intentLevel(),
+				parsed.keySignals(),
+				parsed.risks(),
+				parsed.nextAction(),
+				parsed.suggestedLanguage(),
 				model);
-	}
-
-	private static List<String> readStringList(JsonNode node) {
-		var result = new ArrayList<String>();
-		if (node != null && node.isArray()) {
-			for (var item : node) {
-				var text = trimToNull(item.asString(null));
-				if (text != null) {
-					result.add(text);
-				}
-			}
-		}
-		return result;
 	}
 
 	private static String buildBuyerContext(TelegramConversationRow conversation) {

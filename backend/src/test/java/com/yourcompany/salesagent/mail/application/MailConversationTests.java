@@ -46,4 +46,19 @@ class MailConversationTests {
         when(mapper.messageForUser(org,member,id)).thenReturn(row);
         assertThat(service.get(salesActor,id)).isSameAs(row);
     }
+    @Test void personalOwnerCanClaimAndLinkUnmatchedMailFromAnotherTeam() {
+        var orgA=UUID.randomUUID(); var salesActor=actor("SALES");
+        var row=new MailMessageRow(); row.setId(id); row.setOrganizationId(orgA); row.setOwnerMemberId(UUID.randomUUID()); row.setOwnerUserId(salesActor.userId()); row.setStatus("UNMATCHED");
+        var customer=new MailCustomerRow(); customer.setId(UUID.randomUUID()); customer.setOwnerMemberId(member);
+        var linkedRow=new MailMessageRow(); linkedRow.setId(id); linkedRow.setOrganizationId(org); linkedRow.setCustomerId(customer.getId()); linkedRow.setOwnerMemberId(member); linkedRow.setStatus("RECEIVED");
+        when(mapper.message(org,id)).thenReturn(null, linkedRow);
+        when(mapper.messageForUser(org,member,id)).thenReturn(row);
+        when(mapper.customer(org,customer.getId())).thenReturn(customer);
+        when(mapper.claimAndLink(orgA,org,id,customer,null,0L)).thenReturn(1);
+
+        var result=service.link(salesActor,id,new MailLinkRequest(customer.getId(),0L));
+        assertThat(result).isSameAs(linkedRow);
+        assertThat(row.getOrganizationId()).isEqualTo(org);
+        verify(mapper).claimAndLink(orgA,org,id,customer,null,0L);
+    }
 }

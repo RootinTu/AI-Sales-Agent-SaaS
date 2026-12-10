@@ -55,10 +55,18 @@ public class MailConversationService {
         var row=get(actor,id);
         if(!MailAccess.manages(actor) && !isPersonalMailOwner(actor,row)) throw new AccessDeniedException("仅团队负责人或个人邮箱所有者可关联待匹配邮件");
         var mailOrg=row.getOrganizationId()!=null?row.getOrganizationId():actor.organizationId();
-        if(!mailOrg.equals(actor.organizationId())) throw new MailWorkflowException("该邮件归属于配置个人邮箱时的原团队，请切回原团队关联客户");
         var customer=mapper.customer(actor.organizationId(),input.customerId());
         if(customer==null) throw new MailWorkflowException("客户不存在或已停用");
-        if(mapper.link(actor.organizationId(),id,customer,null,input.version())!=1) conflict();
+        if(mailOrg.equals(actor.organizationId())) {
+            if(mapper.link(actor.organizationId(),id,customer,null,input.version())!=1) conflict();
+        } else {
+            if(!"UNMATCHED".equals(row.getStatus()) || row.getCustomerId()!=null) {
+                throw new MailWorkflowException("该邮件已在原团队关联客户，无法跨团队重复绑定");
+            }
+            if(mapper.claimAndLink(mailOrg,actor.organizationId(),id,customer,null,input.version())!=1) conflict();
+            row.setOrganizationId(actor.organizationId());
+            row.setParentId(null);
+        }
         row.setCustomerId(customer.getId()); row.setOwnerMemberId(customer.getOwnerMemberId()); sync.persistIncoming(row);
         return get(actor,id);
     }

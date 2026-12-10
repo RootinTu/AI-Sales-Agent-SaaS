@@ -96,6 +96,21 @@ public interface FeishuMapper {
 			@Param("status") String status,
 			@Param("updatedAt") Instant updatedAt);
 
+	int claimConversationToOrg(
+			@Param("sourceOrganizationId") UUID sourceOrganizationId,
+			@Param("conversationId") UUID conversationId,
+			@Param("targetOrganizationId") UUID targetOrganizationId,
+			@Param("targetOwnerMemberId") UUID targetOwnerMemberId,
+			@Param("customerId") UUID customerId,
+			@Param("status") String status,
+			@Param("updatedAt") Instant updatedAt);
+
+	int migrateConversationMessagesToOrg(
+			@Param("sourceOrganizationId") UUID sourceOrganizationId,
+			@Param("conversationId") UUID conversationId,
+			@Param("targetOrganizationId") UUID targetOrganizationId,
+			@Param("targetSenderMemberId") UUID targetSenderMemberId);
+
 	int insertMessageIfAbsent(FeishuMessageRow row);
 
 	int insertOutboundMessage(FeishuMessageRow row);

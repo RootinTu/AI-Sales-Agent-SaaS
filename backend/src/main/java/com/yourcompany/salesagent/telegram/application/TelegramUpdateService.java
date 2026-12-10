@@ -202,9 +202,10 @@ public class TelegramUpdateService {
 				createdConversation = true;
 			}
 
+			var convOrgId = conversation.getOrganizationId();
 			var row = new TelegramMessageRow();
 			row.setId(UUID.randomUUID());
-			row.setOrganizationId(orgId);
+			row.setOrganizationId(convOrgId);
 			row.setConversationId(conversation.getId());
 			row.setTelegramMessageId(telegramMessageId);
 			row.setDirection("INBOUND");
@@ -226,7 +227,7 @@ public class TelegramUpdateService {
 			if (!createdConversation) {
 				var nextStatus = conversation.getCustomerId() == null ? "UNMATCHED" : "OPEN";
 				mapper.updateConversationInbound(
-						orgId,
+						convOrgId,
 						conversation.getId(),
 						conversationUsername,
 						displayName,
@@ -248,7 +249,7 @@ public class TelegramUpdateService {
 						: "Telegram 客户消息 · " + displayName;
 				if (mapper.insertInteraction(
 						interactionId,
-						orgId,
+						convOrgId,
 						conversation.getCustomerId(),
 						"INBOUND",
 						subject,
@@ -257,12 +258,14 @@ public class TelegramUpdateService {
 						externalId,
 						occurredAt,
 						now) > 0) {
-					mapper.attachMessageInteraction(orgId, row.getId(), interactionId);
-					mapper.touchCustomerLastInteraction(orgId, conversation.getCustomerId(), occurredAt, now);
+					mapper.attachMessageInteraction(convOrgId, row.getId(), interactionId);
+					mapper.touchCustomerLastInteraction(convOrgId, conversation.getCustomerId(), occurredAt, now);
 				}
 			}
 
-			var isStartCommand = "PRIVATE".equals(chatType)
+			// 仅在首次建会话且买家发送 /start 时自动回复欢迎语，避免老会话重复触发覆盖询盘
+			var isStartCommand = createdConversation
+					&& "PRIVATE".equals(chatType)
 					&& parsed.bodyText().strip().toLowerCase().startsWith("/start")
 					&& StringUtils.hasText(account.getWelcomeMessage());
 			return new IngestOutcome(true, conversation, isStartCommand);
@@ -286,11 +289,11 @@ public class TelegramUpdateService {
 			var token = secretCipher.decrypt(account.getOrganizationId(), account.getEncryptedBotToken());
 			var sentMsgId = botClient.sendMessage(account.getApiBaseUrl(), token, conversation.getChatId(), welcome);
 			var now = clock.instant();
-			var preview = preview(welcome);
+			var convOrgId = conversation.getOrganizationId();
 			transactionTemplate.executeWithoutResult(status -> {
 				var outRow = new TelegramMessageRow();
 				outRow.setId(UUID.randomUUID());
-				outRow.setOrganizationId(account.getOrganizationId());
+				outRow.setOrganizationId(convOrgId);
 				outRow.setConversationId(conversation.getId());
 				outRow.setTelegramMessageId(sentMsgId);
 				outRow.setDirection("OUTBOUND");
@@ -300,14 +303,8 @@ public class TelegramUpdateService {
 				outRow.setOccurredAt(now);
 				outRow.setCreatedAt(now);
 				mapper.insertOutboundMessage(outRow);
-				var nextStatus = conversation.getCustomerId() == null ? "UNMATCHED" : "OPEN";
-				mapper.updateConversationOutbound(
-						account.getOrganizationId(),
-						conversation.getId(),
-						nextStatus,
-						now,
-						preview,
-						now);
+				// 自动欢迎语不清空客户未读数，也不覆盖客户真实询盘预览
+				mapper.touchConversationAfterAutoWelcome(convOrgId, conversation.getId(), now, now);
 			});
 		}
 		catch (Exception exception) {

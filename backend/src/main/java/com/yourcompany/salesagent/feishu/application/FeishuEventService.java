@@ -220,9 +220,10 @@ public class FeishuEventService {
 				createdConversation = true;
 			}
 
+			var convOrgId = conversation.getOrganizationId();
 			var row = new FeishuMessageRow();
 			row.setId(UUID.randomUUID());
-			row.setOrganizationId(orgId);
+			row.setOrganizationId(convOrgId);
 			row.setConversationId(conversation.getId());
 			row.setFeishuMessageId(feishuMessageId);
 			row.setDirection("INBOUND");
@@ -243,7 +244,7 @@ public class FeishuEventService {
 			if (!createdConversation) {
 				var nextStatus = conversation.getCustomerId() == null ? "UNMATCHED" : "OPEN";
 				mapper.updateConversationInbound(
-						orgId,
+						convOrgId,
 						conversation.getId(),
 						conversationTitle,
 						nextStatus,
@@ -263,7 +264,7 @@ public class FeishuEventService {
 						: "飞书客户消息 · " + conversationTitle;
 				if (mapper.insertInteraction(
 						interactionId,
-						orgId,
+						convOrgId,
 						conversation.getCustomerId(),
 						"INBOUND",
 						subject,
@@ -272,8 +273,8 @@ public class FeishuEventService {
 						externalId,
 						occurredAt,
 						now) > 0) {
-					mapper.attachMessageInteraction(orgId, row.getId(), interactionId);
-					mapper.touchCustomerLastInteraction(orgId, conversation.getCustomerId(), occurredAt, now);
+					mapper.attachMessageInteraction(convOrgId, row.getId(), interactionId);
+					mapper.touchCustomerLastInteraction(convOrgId, conversation.getCustomerId(), occurredAt, now);
 				}
 			}
 		});

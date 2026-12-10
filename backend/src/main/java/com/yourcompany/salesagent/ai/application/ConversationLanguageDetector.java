@@ -17,6 +17,13 @@ public final class ConversationLanguageDetector {
 
 	private static final Pattern NON_LETTER_SPLIT = Pattern.compile("[^\\p{L}]+");
 
+	/**
+	 * 过滤系统在接收非文本消息时自动生成的中文占位标签（如 `🗿 [贴纸表情]`、`🖼️ [收到一张图片]`、`[文件: xx.pdf] caption`），
+	 * 避免这些系统生成的中文标签被误判为客户发了中文消息。
+	 */
+	private static final Pattern SYSTEM_MEDIA_PLACEHOLDER = Pattern.compile(
+			"\\[(?:贴纸表情|收到一个表情包|表情包|表情|收到一张图片|图片|收到一段语音消息|语音|收到音频文件|音频|收到一段视频[^\\]\\r\\n]*|视频|收到文件[^\\]\\r\\n]*|文件[^\\]\\r\\n]*|联系人名片|富文本消息|分享了群名片|分享了个人名片|飞书消息[^\\]\\r\\n]*)\\]");
+
 	private static final Set<String> LATIN_LANGUAGES = Set.of("EN", "ES", "FR", "DE", "PT");
 
 	private static final Set<String> EN_WORDS = Set.of(
@@ -49,16 +56,23 @@ public final class ConversationLanguageDetector {
 	private ConversationLanguageDetector() {
 	}
 
-	public static boolean isSubstantiveMessage(String raw) {
+	public static String stripSystemPlaceholders(String raw) {
 		if (!StringUtils.hasText(raw)) {
+			return "";
+		}
+		return SYSTEM_MEDIA_PLACEHOLDER.matcher(raw).replaceAll(" ").replaceAll("\\s+", " ").strip();
+	}
+
+	public static boolean isSubstantiveMessage(String raw) {
+		var cleaned = stripSystemPlaceholders(raw);
+		if (!StringUtils.hasText(cleaned)) {
 			return false;
 		}
-		var trimmed = raw.strip();
-		if (trimmed.startsWith("/")) {
+		if (cleaned.startsWith("/")) {
 			return false;
 		}
-		for (int i = 0; i < trimmed.length(); ) {
-			int cp = trimmed.codePointAt(i);
+		for (int i = 0; i < cleaned.length(); ) {
+			int cp = cleaned.codePointAt(i);
 			if (Character.isLetter(cp)) {
 				return true;
 			}
@@ -69,13 +83,13 @@ public final class ConversationLanguageDetector {
 
 	public static String extractLatestSubstantiveText(String quotedText, List<String> inboundMessagesOldestToNewest) {
 		if (isSubstantiveMessage(quotedText)) {
-			return quotedText.strip();
+			return stripSystemPlaceholders(quotedText);
 		}
 		if (inboundMessagesOldestToNewest != null) {
 			for (int i = inboundMessagesOldestToNewest.size() - 1; i >= 0; i--) {
 				var candidate = inboundMessagesOldestToNewest.get(i);
 				if (isSubstantiveMessage(candidate)) {
-					return candidate.strip();
+					return stripSystemPlaceholders(candidate);
 				}
 			}
 		}
@@ -159,7 +173,7 @@ public final class ConversationLanguageDetector {
 
 	private static String buildDetectionSample(String quotedText, List<String> inboundMessagesOldestToNewest) {
 		if (isSubstantiveMessage(quotedText)) {
-			return quotedText.strip();
+			return stripSystemPlaceholders(quotedText);
 		}
 		if (inboundMessagesOldestToNewest == null || inboundMessagesOldestToNewest.isEmpty()) {
 			return "";
@@ -168,11 +182,11 @@ public final class ConversationLanguageDetector {
 		for (int i = inboundMessagesOldestToNewest.size() - 1; i >= 0 && recent.size() < 3; i--) {
 			var candidate = inboundMessagesOldestToNewest.get(i);
 			if (isSubstantiveMessage(candidate)) {
-				var trimmed = candidate.strip();
-				recent.add(trimmed);
+				var cleaned = stripSystemPlaceholders(candidate);
+				recent.add(cleaned);
 				// 如果最新一条实质性消息已包含明确语种信息且长度足够，直接以最新一条为准（支持客户中途切换语种）
-				if (recent.size() == 1 && trimmed.length() >= 12) {
-					return trimmed;
+				if (recent.size() == 1 && cleaned.length() >= 12) {
+					return cleaned;
 				}
 			}
 		}

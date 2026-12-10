@@ -93,4 +93,28 @@ class ConversationLanguageDetectorTests {
 				"AUTO", null, List.of("/start"), null, "EN"))
 				.isEqualTo("EN");
 	}
+
+	@Test
+	void ignoresSystemChineseStickerAndMediaPlaceholdersAfterEnglishInquiry() {
+		var inbound = List.of(
+				"Send the quotation and the full certificate package by [date]. 500 units is a single project order.",
+				"🗿 [贴纸表情]",
+				"🖼️ [收到一张图片]",
+				"[收到文件: spec.pdf]");
+
+		assertThat(ConversationLanguageDetector.resolveTargetLanguage("AUTO", null, inbound, "zh-hans", "EN"))
+				.isEqualTo("EN");
+		assertThat(ConversationLanguageDetector.extractLatestSubstantiveText(null, inbound))
+				.startsWith("Send the quotation and the full certificate package");
+	}
+
+	@Test
+	void detectsLanguageFromRealCaptionAfterMediaPlaceholder() {
+		assertThat(ConversationLanguageDetector.resolveTargetLanguage(
+				"AUTO", null, List.of("[图片] Please send FOB Ningbo quote for 500 pcs"), "zh-hans", "EN"))
+				.isEqualTo("EN");
+		assertThat(ConversationLanguageDetector.resolveTargetLanguage(
+				"AUTO", null, List.of("[图片] 麻烦发一下这个型号的阶梯报价和交期"), "en", "EN"))
+				.isEqualTo("ZH");
+	}
 }
