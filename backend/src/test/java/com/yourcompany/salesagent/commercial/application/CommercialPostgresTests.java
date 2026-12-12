@@ -44,7 +44,7 @@ class CommercialPostgresTests {
                 try(var sql=connection.createStatement()) {
                     var schema="commercial_test_"+UUID.randomUUID().toString().replace("-","");
                     sql.execute("CREATE SCHEMA "+schema); sql.execute("SET search_path TO "+schema);
-                    for(var migration:new String[]{"V1__initial_schema.sql","V11__uploaded_files.sql","V15__opportunity_management.sql","V17__proactive_follow_ups.sql","V18__email_reply_loop.sql","V19__quote_to_cash.sql"}) {
+                    for(var migration:new String[]{"V1__initial_schema.sql","V11__uploaded_files.sql","V15__opportunity_management.sql","V17__proactive_follow_ups.sql","V18__email_reply_loop.sql","V19__quote_to_cash.sql","V35__product_coding_rules_and_units.sql"}) {
                         try(var input=getClass().getResourceAsStream("/db/migration/"+migration)) { sql.execute(new String(input.readAllBytes(),StandardCharsets.UTF_8)); }
                     }
                 }

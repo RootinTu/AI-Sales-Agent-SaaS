@@ -1,6 +1,17 @@
-import type { Contract, ContractDetail, PaymentPlan, PriceBook, Product, Quote, QuoteDetail, QuoteLine, QuoteVersion } from '../api/commercial-api'
+import type { CatalogSettings, Contract, ContractDetail, PaymentPlan, PriceBook, Product, Quote, QuoteDetail, QuoteLine, QuoteVersion } from '../api/commercial-api'
 
 const now = new Date().toISOString()
+export const demoCatalogSettings: CatalogSettings = {
+  codeRule: { enabled: false, prefix: 'PRD', dateFormat: 'YYYYMM', separator: '-', sequenceLength: 4, nextSequence: 1, allowManualOverride: true, preview: 'PRD-202612-0001', updatedAt: now },
+  units: [
+    { id: 'demo-unit-1', code: 'ITEM', name: '项', symbol: '', sortOrder: 10, isDefault: true, active: true, updatedAt: now },
+    { id: 'demo-unit-2', code: 'PCS', name: '个', symbol: 'pcs', sortOrder: 20, isDefault: false, active: true, updatedAt: now },
+    { id: 'demo-unit-3', code: 'UNIT', name: '台', symbol: 'unit', sortOrder: 30, isDefault: false, active: true, updatedAt: now },
+    { id: 'demo-unit-4', code: 'SET', name: '套', symbol: 'set', sortOrder: 40, isDefault: false, active: true, updatedAt: now },
+    { id: 'demo-unit-5', code: 'YEAR', name: '年', symbol: 'yr', sortOrder: 100, isDefault: false, active: true, updatedAt: now },
+    { id: 'demo-unit-6', code: 'SEAT_YEAR', name: '人/年', symbol: '', sortOrder: 110, isDefault: false, active: true, updatedAt: now },
+  ],
+}
 export const demoProducts: Product[] = [
   { id: 'demo-product-1', sku: 'CRM-PRO', name: '销售协同专业版', unit: '人/年', listPrice: 3600, taxRate: 6, active: true, description: '客户管理、商机与销售协同', version: 0, updatedAt: now },
   { id: 'demo-product-2', sku: 'SETUP', name: '实施与数据迁移服务', unit: '项', listPrice: 18000, taxRate: 6, active: true, description: '部署、数据迁移和团队培训', version: 0, updatedAt: now },
@@ -36,6 +47,7 @@ export function commercialGuestData(route: string, params: URLSearchParams): unk
   const page = <T,>(items: T[]) => { const index = Number(params.get('page')) || 0, size = Number(params.get('size')) || 20; return { content: items.slice(index * size, (index + 1) * size), page: index, size, totalElements: items.length, totalPages: Math.ceil(items.length / size), first: index === 0, last: (index + 1) * size >= items.length } }
   const keyword = (params.get('query') ?? '').toLowerCase(), status = params.get('status') ?? ''
   if (route.endsWith('/metrics')) return { draftQuotes: 1, awaitingCustomer: 1, signedAmount: 57664, receivable: 28832, overdueAmount: 28832 }
+  if (route.endsWith('/catalog-settings')) return demoCatalogSettings
   if (route.endsWith('/products')) return page(demoProducts.filter(p => `${p.sku}${p.name}`.toLowerCase().includes(keyword) && (!params.has('active') || p.active === (params.get('active') === 'true'))))
   if (route.endsWith('/price-books')) return demoBooks
   if (route.includes('/price-books/')) return { book: demoBooks[0], entries: [{ productId: 'demo-product-1', productName: demoProducts[0].name, sku: 'CRM-PRO', unitPrice: 3200 }, { productId: 'demo-product-2', productName: demoProducts[1].name, sku: 'SETUP', unitPrice: 16000 }] }

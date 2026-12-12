@@ -7,6 +7,17 @@ import com.yourcompany.salesagent.commercial.infrastructure.*;
 
 public final class CommercialResponses {
     private CommercialResponses() {}
+    public record ProductCodeRuleView(
+        boolean enabled,
+        String prefix,
+        String dateFormat,
+        String separator,
+        int sequenceLength,
+        long nextSequence,
+        boolean allowManualOverride,
+        String preview,
+        java.time.Instant updatedAt) {}
+    public record CatalogSettings(ProductCodeRuleView codeRule, List<ProductUnitRow> units) {}
     public record PriceBookDetail(PriceBookRow book, List<PriceEntryRow> entries) {}
     public record QuotePreview(List<QuoteLineRow> lines, BigDecimal subtotal, BigDecimal tax, BigDecimal total) {}
     public record QuoteDetail(QuoteRow quote, List<QuoteVersionRow> versions, QuoteVersionRow snapshot,

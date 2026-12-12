@@ -32,6 +32,16 @@ public class CommercialController {
     public ProductRow product(Authentication auth,@Valid @RequestBody CatalogRequests.Product input) { return catalog.saveProduct(actor(auth),null,input); }
     @PutMapping("/products/{id}")
     public ProductRow product(Authentication auth,@PathVariable UUID id,@Valid @RequestBody CatalogRequests.Product input) { return catalog.saveProduct(actor(auth),id,input); }
+    @GetMapping("/catalog-settings")
+    public CommercialResponses.CatalogSettings catalogSettings(Authentication auth) { return catalog.catalogSettings(actor(auth)); }
+    @PutMapping("/catalog-settings/code-rule")
+    public CommercialResponses.ProductCodeRuleView saveCodeRule(Authentication auth,@Valid @RequestBody CatalogRequests.ProductCodeRule input) { return catalog.saveCodeRule(actor(auth),input); }
+    @PostMapping("/catalog-settings/units") @ResponseStatus(HttpStatus.CREATED)
+    public ProductUnitRow createUnit(Authentication auth,@Valid @RequestBody CatalogRequests.ProductUnit input) { return catalog.saveUnit(actor(auth),null,input); }
+    @PutMapping("/catalog-settings/units/{id}")
+    public ProductUnitRow updateUnit(Authentication auth,@PathVariable UUID id,@Valid @RequestBody CatalogRequests.ProductUnit input) { return catalog.saveUnit(actor(auth),id,input); }
+    @DeleteMapping("/catalog-settings/units/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteUnit(Authentication auth,@PathVariable UUID id) { catalog.deleteUnit(actor(auth),id); }
     @GetMapping("/price-books") public List<PriceBookRow> books(Authentication auth) { return catalog.books(actor(auth)); }
     @GetMapping("/price-books/{id}") public CommercialResponses.PriceBookDetail book(Authentication auth,@PathVariable UUID id) { return catalog.book(actor(auth),id); }
     @PostMapping("/price-books") @ResponseStatus(HttpStatus.CREATED)

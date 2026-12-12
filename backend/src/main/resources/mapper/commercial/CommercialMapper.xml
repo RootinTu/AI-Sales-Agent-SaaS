@@ -8,6 +8,7 @@
         ORDER BY updated_at DESC,id
     </select>
     <select id="product" resultType="com.yourcompany.salesagent.commercial.infrastructure.ProductRow">SELECT * FROM sales_product WHERE organization_id=#{org} AND id=#{id}</select>
+    <select id="productSkuExists" resultType="int">SELECT COUNT(*) FROM sales_product WHERE organization_id=#{org} AND UPPER(sku)=UPPER(#{sku})</select>
     <insert id="insertProduct">
         INSERT INTO sales_product(id,organization_id,sku,name,unit,list_price,tax_rate,active,description,updated_at)
         VALUES(#{id},#{org},UPPER(#{input.sku}),#{input.name},#{input.unit},#{input.listPrice},#{input.taxRate},#{input.active},#{input.description},#{now})
@@ -16,6 +17,91 @@
         UPDATE sales_product SET sku=UPPER(#{input.sku}),name=#{input.name},unit=#{input.unit},list_price=#{input.listPrice},tax_rate=#{input.taxRate},active=#{input.active},description=#{input.description},updated_at=#{now},version=version+1
         WHERE organization_id=#{org} AND id=#{id} AND version=#{input.version}
     </update>
+    <select id="findCodeRule" resultType="com.yourcompany.salesagent.commercial.infrastructure.ProductCodeRuleRow">
+        SELECT organization_id,enabled,prefix,date_format,separator,sequence_length,next_sequence,allow_manual_override,updated_at
+        FROM sales_product_code_rule WHERE organization_id=#{org}
+    </select>
+    <insert id="initCodeRuleIfAbsent">
+        INSERT INTO sales_product_code_rule(organization_id,updated_at) VALUES(#{org},#{now})
+        ON CONFLICT (organization_id) DO NOTHING
+    </insert>
+    <select id="lockCodeRule" resultType="com.yourcompany.salesagent.commercial.infrastructure.ProductCodeRuleRow">
+        SELECT organization_id,enabled,prefix,date_format,separator,sequence_length,next_sequence,allow_manual_override,updated_at
+        FROM sales_product_code_rule WHERE organization_id=#{org} FOR UPDATE
+    </select>
+    <insert id="upsertCodeRule">
+        INSERT INTO sales_product_code_rule(organization_id,enabled,prefix,date_format,separator,sequence_length,next_sequence,allow_manual_override,updated_at)
+        VALUES(#{org},#{input.enabled},UPPER(#{input.prefix}),#{input.dateFormat},#{input.separator},#{input.sequenceLength},#{input.nextSequence},#{input.allowManualOverride},#{now})
+        ON CONFLICT (organization_id) DO UPDATE SET
+            enabled=EXCLUDED.enabled,
+            prefix=EXCLUDED.prefix,
+            date_format=EXCLUDED.date_format,
+            separator=EXCLUDED.separator,
+            sequence_length=EXCLUDED.sequence_length,
+            next_sequence=EXCLUDED.next_sequence,
+            allow_manual_override=EXCLUDED.allow_manual_override,
+            updated_at=EXCLUDED.updated_at
+    </insert>
+    <update id="advanceCodeRuleSequence">
+        UPDATE sales_product_code_rule SET next_sequence=#{nextSequence},updated_at=#{now}
+        WHERE organization_id=#{org}
+    </update>
+    <select id="units" resultType="com.yourcompany.salesagent.commercial.infrastructure.ProductUnitRow">
+        SELECT id,organization_id,code,name,symbol,sort_order,is_default,active,updated_at
+        FROM sales_product_unit WHERE organization_id=#{org}
+        ORDER BY sort_order ASC,name ASC
+    </select>
+    <select id="unit" resultType="com.yourcompany.salesagent.commercial.infrastructure.ProductUnitRow">
+        SELECT id,organization_id,code,name,symbol,sort_order,is_default,active,updated_at
+        FROM sales_product_unit WHERE organization_id=#{org} AND id=#{id}
+    </select>
+    <select id="unitByName" resultType="com.yourcompany.salesagent.commercial.infrastructure.ProductUnitRow">
+        SELECT id,organization_id,code,name,symbol,sort_order,is_default,active,updated_at
+        FROM sales_product_unit WHERE organization_id=#{org} AND name=#{name} LIMIT 1
+    </select>
+    <select id="countActiveUnitsExcluding" resultType="int">
+        SELECT COUNT(*) FROM sales_product_unit
+        WHERE organization_id=#{org} AND active=true
+        <if test="excludeId != null">AND id &lt;&gt; #{excludeId}</if>
+    </select>
+    <select id="countProductsByUnit" resultType="int">
+        SELECT COUNT(*) FROM sales_product WHERE organization_id=#{org} AND unit=#{unit}
+    </select>
+    <update id="clearDefaultUnits">
+        UPDATE sales_product_unit SET is_default=false,updated_at=#{now}
+        WHERE organization_id=#{org} AND is_default=true
+    </update>
+    <insert id="insertUnit">
+        INSERT INTO sales_product_unit(id,organization_id,code,name,symbol,sort_order,is_default,active,updated_at)
+        VALUES(#{id},#{org},UPPER(#{input.code}),#{input.name},#{input.symbol},#{input.sortOrder},#{input.isDefault},#{input.active},#{now})
+    </insert>
+    <update id="updateUnit">
+        UPDATE sales_product_unit
+        SET code=UPPER(#{input.code}),name=#{input.name},symbol=#{input.symbol},sort_order=#{input.sortOrder},is_default=#{input.isDefault},active=#{input.active},updated_at=#{now}
+        WHERE organization_id=#{org} AND id=#{id}
+    </update>
+    <update id="setUnitDefault">
+        UPDATE sales_product_unit SET is_default=true,updated_at=#{now}
+        WHERE organization_id=#{org} AND id=#{id}
+    </update>
+    <delete id="deleteUnit">
+        DELETE FROM sales_product_unit WHERE organization_id=#{org} AND id=#{id}
+    </delete>
+    <insert id="seedDefaultUnits">
+        INSERT INTO sales_product_unit(id,organization_id,code,name,symbol,sort_order,is_default,active,updated_at)
+        VALUES
+            (gen_random_uuid(),#{org},'ITEM','项','',10,true,true,#{now}),
+            (gen_random_uuid(),#{org},'PCS','个','pcs',20,false,true,#{now}),
+            (gen_random_uuid(),#{org},'UNIT','台','unit',30,false,true,#{now}),
+            (gen_random_uuid(),#{org},'SET','套','set',40,false,true,#{now}),
+            (gen_random_uuid(),#{org},'PIECE','件','pc',50,false,true,#{now}),
+            (gen_random_uuid(),#{org},'BOX','箱','box',60,false,true,#{now}),
+            (gen_random_uuid(),#{org},'KG','千克','kg',70,false,true,#{now}),
+            (gen_random_uuid(),#{org},'METER','米','m',80,false,true,#{now}),
+            (gen_random_uuid(),#{org},'MAN_DAY','人天','d',90,false,true,#{now}),
+            (gen_random_uuid(),#{org},'YEAR','年','yr',100,false,true,#{now})
+        ON CONFLICT DO NOTHING
+    </insert>
     <select id="books" resultType="com.yourcompany.salesagent.commercial.infrastructure.PriceBookRow">SELECT * FROM sales_price_book WHERE organization_id=#{org} ORDER BY updated_at DESC,id LIMIT 1000</select>
     <select id="book" resultType="com.yourcompany.salesagent.commercial.infrastructure.PriceBookRow">SELECT * FROM sales_price_book WHERE organization_id=#{org} AND id=#{id}</select>
     <select id="lockBook" resultType="com.yourcompany.salesagent.commercial.infrastructure.PriceBookRow">SELECT * FROM sales_price_book WHERE organization_id=#{org} AND id=#{id} FOR UPDATE</select>

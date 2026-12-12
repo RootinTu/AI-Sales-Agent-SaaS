@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import * as api from '../api/commercial-api'
 import { getCustomerFiles, uploadCustomerFile } from '../api/files-api'
 import { getOpportunities, getOpportunity } from '../api/opportunities-api'
-import { demoBooks, demoContract, demoContracts, demoProducts, demoQuote, demoQuotes } from '../data/commercial-demo'
+import { demoBooks, demoCatalogSettings, demoContract, demoContracts, demoProducts, demoQuote, demoQuotes } from '../data/commercial-demo'
 import { ProductCatalogPage } from './ProductCatalogPage'
 import { QuotesPage } from './QuotesPage'
 import { ContractsPage } from './ContractsPage'
@@ -16,7 +16,7 @@ import { ContractEditor } from '../components/commercial/ContractEditor'
 
 const auth = vi.hoisted(() => ({ role: 'OWNER', memberId: 'guest' }))
 vi.mock('../auth/use-auth', () => ({ useAuth: () => auth }))
-vi.mock('../api/commercial-api', () => ({ getProducts: vi.fn(), saveProduct: vi.fn(), getPriceBooks: vi.fn(), getPriceBook: vi.fn(), savePriceBook: vi.fn(), getCommercialMetrics: vi.fn(), getQuotes: vi.fn(), getQuote: vi.fn(), previewQuote: vi.fn(), saveQuote: vi.fn(), decideQuote: vi.fn(), sendQuote: vi.fn(), getContracts: vi.fn(), getContract: vi.fn(), saveContract: vi.fn(), signContract: vi.fn(), cancelContract: vi.fn(), receivePayment: vi.fn(), getReceivables: vi.fn(), downloadCommercial: vi.fn() }))
+vi.mock('../api/commercial-api', () => ({ getProducts: vi.fn(), saveProduct: vi.fn(), getCatalogSettings: vi.fn(), saveProductCodeRule: vi.fn(), saveProductUnit: vi.fn(), deleteProductUnit: vi.fn(), getPriceBooks: vi.fn(), getPriceBook: vi.fn(), savePriceBook: vi.fn(), getCommercialMetrics: vi.fn(), getQuotes: vi.fn(), getQuote: vi.fn(), previewQuote: vi.fn(), saveQuote: vi.fn(), decideQuote: vi.fn(), sendQuote: vi.fn(), getContracts: vi.fn(), getContract: vi.fn(), saveContract: vi.fn(), signContract: vi.fn(), cancelContract: vi.fn(), receivePayment: vi.fn(), getReceivables: vi.fn(), downloadCommercial: vi.fn() }))
 vi.mock('../api/files-api', () => ({ getCustomerFiles: vi.fn(), uploadCustomerFile: vi.fn() }))
 vi.mock('../api/opportunities-api', () => ({ getOpportunities: vi.fn(), getOpportunity: vi.fn() }))
 function page<T,>(content: T[]): api.CommercialPage<T> { return { content, page: 0, size: 20, totalElements: content.length, totalPages: content.length ? 1 : 0, first: true, last: true } }
@@ -28,6 +28,7 @@ afterEach(cleanup)
 beforeEach(() => {
   vi.resetAllMocks(); auth.role = 'OWNER'
   vi.mocked(api.getProducts).mockResolvedValue(page(demoProducts)); vi.mocked(api.getPriceBooks).mockResolvedValue(demoBooks)
+  vi.mocked(api.getCatalogSettings).mockResolvedValue(demoCatalogSettings)
   vi.mocked(api.getPriceBook).mockResolvedValue({ book: demoBooks[0], entries: [{ productId: demoProducts[0].id, productName: demoProducts[0].name, unitPrice: 3200 }] })
   vi.mocked(api.getQuotes).mockResolvedValue(page(demoQuotes)); vi.mocked(api.getQuote).mockImplementation(async (id, revision) => demoQuote(id, revision)!)
   vi.mocked(api.getCommercialMetrics).mockResolvedValue({ draftQuotes: 1, awaitingCustomer: 1, signedAmount: 57664, receivable: 28832, overdueAmount: 28832 })
@@ -50,6 +51,42 @@ it('edits a product with its optimistic version and decimal price', async () => 
   await user.clear(screen.getByLabelText('标准单价（元，未税）')); await user.type(screen.getByLabelText('标准单价（元，未税）'), '3999.99')
   await user.click(screen.getByRole('button', { name: '保存产品' }))
   await waitFor(() => expect(api.saveProduct).toHaveBeenCalledWith(expect.objectContaining({ listPrice: '3999.99', version: 0 }), demoProducts[0].id))
+})
+it('manages product coding rules and units and applies auto-code on product creation', async () => {
+  vi.mocked(api.saveProductCodeRule).mockResolvedValue({ ...demoCatalogSettings.codeRule, enabled: true, prefix: 'INV', allowManualOverride: false, preview: 'INV-202612-0001' })
+  vi.mocked(api.saveProductUnit).mockResolvedValue({ id: 'u-new', code: 'KW', name: '千瓦', symbol: 'kW', sortOrder: 120, isDefault: false, active: true, updatedAt: '' })
+  const user = userEvent.setup(); mount(<ProductCatalogPage />)
+  await user.click(screen.getByRole('tab', { name: '编码规则与单位' }))
+  expect(await screen.findByText('产品编码规则')).toBeInTheDocument()
+  await user.click(screen.getByLabelText('启用新建产品自动编码'))
+  const prefixInput = screen.getByLabelText('编码前缀')
+  await user.clear(prefixInput); await user.type(prefixInput, 'inv')
+  await user.click(screen.getByRole('button', { name: '保存编码规则' }))
+  await waitFor(() => expect(api.saveProductCodeRule).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, prefix: 'INV' })))
+
+  await user.click(screen.getAllByRole('button', { name: '新增计量单位' })[0])
+  await user.type(screen.getByLabelText('单位名称'), '千瓦')
+  await user.type(screen.getByLabelText('单位编码'), 'kw')
+  await user.type(screen.getByLabelText('符号 / 简称（可选）'), 'kW')
+  await user.click(screen.getByRole('button', { name: '保存单位' }))
+  await waitFor(() => expect(api.saveProductUnit).toHaveBeenCalledWith(expect.objectContaining({ name: '千瓦', code: 'KW', symbol: 'kW' }), undefined))
+})
+it('creates a product with auto-generated sku and managed unit selector', async () => {
+  vi.mocked(api.getCatalogSettings).mockResolvedValue({
+    ...demoCatalogSettings,
+    codeRule: { ...demoCatalogSettings.codeRule, enabled: true, allowManualOverride: false, preview: 'PRD-202612-0001' },
+  })
+  vi.mocked(api.saveProduct).mockResolvedValue(demoProducts[0])
+  const user = userEvent.setup(); mount(<ProductCatalogPage />)
+  await screen.findByText(demoProducts[0].name)
+  await user.click(screen.getByRole('button', { name: '新建产品' }))
+  expect(screen.getByLabelText('产品编码')).toBeDisabled()
+  await user.type(screen.getByLabelText('产品名称'), '10kW 混合逆变器')
+  await user.click(screen.getByRole('combobox', { name: '计价单位' }))
+  await user.click(screen.getByRole('option', { name: '台（unit）' }))
+  await user.type(screen.getByLabelText('标准单价（元，未税）'), '8200')
+  await user.click(screen.getByRole('button', { name: '保存产品' }))
+  await waitFor(() => expect(api.saveProduct).toHaveBeenCalledWith(expect.objectContaining({ sku: '', name: '10kW 混合逆变器', unit: '台', listPrice: '8200' }), undefined))
 })
 it('shows failures without falling back to simulated records for signed-in users', async () => {
   vi.mocked(api.getQuotes).mockRejectedValue(new Error('数据库暂不可用')); mount(<QuotesPage />)

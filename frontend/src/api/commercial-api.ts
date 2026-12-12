@@ -2,6 +2,12 @@ import { apiClient, getJson, requestJson } from './axios-client'
 
 export type Money = number | string
 export interface CommercialPage<T> { content: T[]; page: number; size: number; totalElements: number; totalPages: number; first: boolean; last: boolean }
+export type ProductCodeDateFormat = 'NONE' | 'YYYY' | 'YYYYMM' | 'YYYYMMDD'
+export interface ProductCodeRule { enabled: boolean; prefix: string; dateFormat: ProductCodeDateFormat; separator: '' | '-' | '_' | '.'; sequenceLength: number; nextSequence: number; allowManualOverride: boolean; preview: string; updatedAt: string | null }
+export type ProductCodeRuleInput = Omit<ProductCodeRule, 'preview' | 'updatedAt'>
+export interface ProductUnit { id: string; code: string; name: string; symbol: string; sortOrder: number; isDefault: boolean; active: boolean; updatedAt: string }
+export type ProductUnitInput = Omit<ProductUnit, 'id' | 'updatedAt'>
+export interface CatalogSettings { codeRule: ProductCodeRule; units: ProductUnit[] }
 export interface Product { id: string; sku: string; name: string; unit: string; listPrice: Money; taxRate: Money; active: boolean; description: string; version: number; updatedAt: string }
 export type ProductInput = Omit<Product, 'id' | 'updatedAt' | 'version'> & { version?: number }
 export interface PriceBook { id: string; name: string; validFrom: string; validUntil: string; active: boolean; version: number; updatedAt: string }
@@ -26,6 +32,10 @@ const base = '/api/v1/commercial'
 function params(query: string, page: number, extra: Record<string, string> = {}) { return new URLSearchParams({ query, page: String(page), size: '20', ...extra }) }
 export function getProducts(query = '', page = 0, active?: boolean, size = 20) { return getJson<CommercialPage<Product>>(`${base}/products?${new URLSearchParams({ query, page: String(page), size: String(size), ...(active == null ? {} : { active: String(active) }) })}`) }
 export function saveProduct(input: ProductInput, id?: string) { return requestJson<Product>(`${base}/products${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', data: input }) }
+export function getCatalogSettings() { return getJson<CatalogSettings>(`${base}/catalog-settings`) }
+export function saveProductCodeRule(input: ProductCodeRuleInput) { return requestJson<ProductCodeRule>(`${base}/catalog-settings/code-rule`, { method: 'PUT', data: input }) }
+export function saveProductUnit(input: ProductUnitInput, id?: string) { return requestJson<ProductUnit>(`${base}/catalog-settings/units${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', data: input }) }
+export function deleteProductUnit(id: string) { return requestJson<void>(`${base}/catalog-settings/units/${id}`, { method: 'DELETE' }) }
 export function getPriceBooks() { return getJson<PriceBook[]>(`${base}/price-books`) }
 export function getPriceBook(id: string) { return getJson<PriceBookDetail>(`${base}/price-books/${id}`) }
 export function savePriceBook(input: PriceBookInput, id?: string) { return requestJson<PriceBookDetail>(`${base}/price-books${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', data: input }) }
