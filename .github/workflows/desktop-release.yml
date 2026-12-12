@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.13"
+        default: "desktop-v2.0.14"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.13。
+            AI Sales Agent 2.0.14。
 
-            - 知识库文档上传、文本入库、标题/分类变更重解析及重新解析全面升级为有界线程池异步向量化（`KnowledgeAsyncConfiguration` / `knowledgeExecutor`）：接口秒级返回 `PROCESSING`，不再因大 PDF 解析或慢 Embedding 阻塞超时，前端自动提示并复用 3 秒轮询跟踪至就绪。
-            - 新增智能客服单机 SSE 实时消息推送（`GET /api/v1/customer-service/events` + `CustomerServiceEventHub`，按 `userId` 跨团队广播并带 25 秒心跳与连接数上限保护）：Telegram 与飞书新消息入库/发送即时推送前端刷新，长连接正常时兜底轮询自动降频至 60 秒（减少 75% 无效查询），断线自动指数退避重连并回退 15 秒兜底。
+            - 新增平台超级管理员运营后台（`/app/platform`，支持 `PLATFORM_SUPER_ADMIN_EMAILS` 环境变量与数据库 `is_platform_admin` 标记）：提供全平台租户概览、近 30 天 AI 消耗监控、人工一键开通/续期/降级/停用租户套餐与席位上限管理。
+            - 新增套餐激活码（卡密）生成与核销闭环（Flyway `V34`）：支持平台超管批量生成与作废 `SVIP-XXXX-XXXX-XXXX` 激活码；团队管理员在「团队管理」页面即可自助核销激活/续期（行锁防并发双花，同套餐续期自动累加天数），同步封堵非平台超管自建 `SVIP` 漏洞并实现到期/停用自动降级。
+            - 新增公网入口防爆破与高频 AI 限流过滤器（`ApiRateLimitFilter`，覆盖登录、令牌刷新、Telegram/飞书 Webhook、激活码核销与 AI 接口，超限返回 HTTP `429`）及 PostgreSQL 每日自动 AES-256 加密备份、校验恢复与飞书告警脚本（`ops/backup/`）。
 
-            完整发布说明见仓库 docs/releases/2.0.13.md。
+            完整发布说明见仓库 docs/releases/2.0.14.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
