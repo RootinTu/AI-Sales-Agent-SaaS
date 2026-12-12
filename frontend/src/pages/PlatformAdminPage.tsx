@@ -582,6 +582,7 @@ function EditTenantModal({
         onClick={(event) => event.stopPropagation()}
       >
         <header>
+          <span className="drawer-title-icon"><Buildings size={20} /></span>
           <div>
             <h2>调整租户：{tenant.name}</h2>
             <p>当前到期时间：{formatDateTime(tenant.planExpiresAt)}</p>
