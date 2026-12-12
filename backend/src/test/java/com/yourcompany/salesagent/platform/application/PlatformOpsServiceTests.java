@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,9 +22,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.platform.api.GenerateLicenseCodesRequest;
+import com.yourcompany.salesagent.platform.api.PlatformPlanRequest;
 import com.yourcompany.salesagent.platform.api.UpdateTenantSubscriptionRequest;
 import com.yourcompany.salesagent.platform.infrastructure.LicenseCodeRow;
 import com.yourcompany.salesagent.platform.infrastructure.PlatformMapper;
+import com.yourcompany.salesagent.platform.infrastructure.PlatformPlanRow;
 
 class PlatformOpsServiceTests {
 
@@ -144,5 +147,50 @@ class PlatformOpsServiceTests {
 		assertThatThrownBy(() -> service.redeemLicenseCode(owner, "SVIP-USED-CODE-0001"))
 				.isInstanceOf(ResponseStatusException.class)
 				.hasMessageContaining("已被使用");
+	}
+
+	@Test
+	void platformAdminManagesCustomPlansAndGuardsBuiltInPlans() {
+		var superAdmin = principal("boss@platform.test", "OWNER");
+		var req = new PlatformPlanRequest(
+				"enterprise", "企业定制版", "独享部署与专属客服",
+				new BigDecimal("9999"), new BigDecimal("99800"),
+				365, 200, 50000000L, true, true, 40, true);
+		when(mapper.selectPlanByCode("ENTERPRISE")).thenReturn(null);
+
+		var created = service.createPlan(superAdmin, req);
+		assertThat(created.code()).isEqualTo("ENTERPRISE");
+		assertThat(created.agentModeEnabled()).isTrue();
+		assertThat(created.customerServiceEnabled()).isTrue();
+		verify(mapper).insertPlan(any(PlatformPlanRow.class));
+
+		var starter = new PlatformPlanRow();
+		starter.setCode("STARTER");
+		starter.setName("标准版");
+		starter.setBuiltIn(true);
+		starter.setActive(true);
+		when(mapper.selectPlanByCode("STARTER")).thenReturn(starter);
+
+		assertThatThrownBy(() -> service.updatePlan(superAdmin, "STARTER",
+				new PlatformPlanRequest("STARTER", "标准版", "", BigDecimal.ZERO, BigDecimal.ZERO, 365, 10, 0L, false, false, 10, false)))
+				.isInstanceOf(ResponseStatusException.class)
+				.hasMessageContaining("STARTER 不可停用");
+
+		assertThatThrownBy(() -> service.deletePlan(superAdmin, "STARTER"))
+				.isInstanceOf(ResponseStatusException.class)
+				.hasMessageContaining("内置套餐不可删除");
+	}
+
+	@Test
+	void resolvesDynamicPlanEntitlementsFromPlanTable() {
+		var custom = new PlatformPlanRow();
+		custom.setCode("PRO");
+		custom.setAgentModeEnabled(true);
+		custom.setCustomerServiceEnabled(false);
+		when(mapper.selectPlanByCode("PRO")).thenReturn(custom);
+
+		var entitlements = accessService.resolvePlanEntitlements("PRO");
+		assertThat(entitlements.agentModeEnabled()).isTrue();
+		assertThat(entitlements.customerServiceEnabled()).isFalse();
 	}
 }

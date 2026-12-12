@@ -19,6 +19,12 @@ import { Link } from 'react-router'
 import { type AiModelStatus } from '../../api/ai-settings-api'
 import { type UploadedFile } from '../../api/files-api'
 import { approveApproval, getApproval, rejectApproval, type Approval } from '../../api/approvals-api'
+import {
+  approveAgentWriteAction,
+  getAgentWriteAction,
+  rejectAgentWriteAction,
+  type AgentPendingWriteAction,
+} from '../../api/mcp-chat-api'
 import { getMembers, getTeamTokenBudget, updateMemberTokenQuota, updateTeamTokenBudget, type AdminMember, type TeamTokenBudget } from '../../api/admin-api'
 import { ApiError } from '../../api/axios-client'
 import { useIsGuest } from '../../auth/use-auth'
@@ -667,6 +673,7 @@ function MessageAttachmentList({ attachments }: { attachments: UploadedFile[] })
 function AssistantOutput({ message }: { message: ChatMessage }) {
   const traces = message.traces ?? []
   const approvalIds = dataApprovalIds(message.data)
+  const pendingWriteActions = dataPendingWriteActions(message.data)
   const isAgentMode = message.data?.assistantMode === 'AGENT'
   const progressSteps = (message.progressSteps && message.progressSteps.length > 0)
     ? message.progressSteps
@@ -736,8 +743,185 @@ function AssistantOutput({ message }: { message: ChatMessage }) {
       {approvalIds.map((approvalId) => (
         <InlineApproval key={approvalId} approvalId={approvalId} />
       ))}
+
+      {pendingWriteActions.map((action) => (
+        <InlineWriteAction key={action.id} initialAction={action} />
+      ))}
     </div>
   )
+}
+
+const autoPromptedWriteActionIds = new Set<string>()
+
+function shouldAutoOpenWriteAction(action: AgentPendingWriteAction, isGuest: boolean) {
+  if (action.status !== 'PENDING' || isGuest || autoPromptedWriteActionIds.has(action.id)) return false
+  const createdMs = action.createdAt ? Date.parse(action.createdAt) : Number.NaN
+  const isFresh = Number.isNaN(createdMs) || Date.now() - createdMs < 5 * 60 * 1000
+  if (isFresh) {
+    autoPromptedWriteActionIds.add(action.id)
+    return true
+  }
+  return false
+}
+
+function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWriteAction }) {
+  const isGuest = useIsGuest()
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: ['agent-write-action', initialAction.id],
+    queryFn: () => (typeof getAgentWriteAction === 'function' ? getAgentWriteAction(initialAction.id) : Promise.resolve(initialAction)),
+    initialData: initialAction,
+    enabled: !isGuest && typeof getAgentWriteAction === 'function',
+  })
+  const action = query.data ?? initialAction
+  const pending = action.status === 'PENDING'
+  const [modalOpen, setModalOpen] = useState(() => shouldAutoOpenWriteAction(initialAction, isGuest))
+
+  const approveMutation = useMutation({
+    mutationFn: () => approveAgentWriteAction(action.id),
+    onSuccess: (updated) => finishDecision(updated),
+  })
+  const rejectMutation = useMutation({
+    mutationFn: () => rejectAgentWriteAction(action.id),
+    onSuccess: (updated) => finishDecision(updated),
+  })
+
+  function finishDecision(updated: AgentPendingWriteAction) {
+    queryClient.setQueryData(['agent-write-action', action.id], updated)
+    setModalOpen(false)
+    void queryClient.invalidateQueries({ queryKey: ['customers'] })
+    void queryClient.invalidateQueries({ queryKey: ['opportunities'] })
+    void queryClient.invalidateQueries({ queryKey: ['follow-ups'] })
+    void queryClient.invalidateQueries({ queryKey: ['approvals'] })
+    void queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
+    void queryClient.invalidateQueries({ queryKey: ['leads'] })
+  }
+
+  const busy = approveMutation.isPending || rejectMutation.isPending
+  const mutationError = approveMutation.error ?? rejectMutation.error
+  const previewEntries = Object.entries(action.preview ?? {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+
+  return (
+    <>
+      <section className={`mcp-inline-approval ${pending ? 'is-pending' : 'is-resolved'}`} aria-label="写入操作人工审核">
+        <header>
+          <span>
+            <ShieldCheck size={17} />
+            {pending ? '写入操作待人工审核' : writeActionStatusLabel(action.status)}
+          </span>
+          <em className={`risk-label ${action.riskLevel === 'HIGH' ? 'risk-high' : 'risk-medium'}`}>
+            写入需确认
+          </em>
+        </header>
+        <strong>{action.title}</strong>
+        <p>{action.summary}</p>
+        {previewEntries.length > 0 ? (
+          <dl>
+            {previewEntries.map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd>{String(value)}</dd></div>
+            ))}
+          </dl>
+        ) : null}
+        {pending ? (
+          <div className="mcp-inline-approval-actions">
+            <button type="button" className="button button-secondary" disabled={isGuest || busy} onClick={() => setModalOpen(true)}>
+              弹窗核对详情
+            </button>
+            <button type="button" className="button button-secondary" disabled={isGuest || busy} onClick={() => rejectMutation.mutate()}>
+              <X size={15} />拒绝写入
+            </button>
+            <button type="button" className="button button-primary" disabled={isGuest || busy} onClick={() => approveMutation.mutate()}>
+              {approveMutation.isPending ? <CircleNotch size={15} className="mcp-spin" /> : <Check size={15} />}
+              确认并写入系统
+            </button>
+          </div>
+        ) : (
+          <p className={`mcp-inline-approval-result is-${action.status === 'APPROVED' ? 'success' : 'error'}`}>
+            {action.resultSummary || (action.status === 'APPROVED' ? '已人工批准并写入系统。' : '已拒绝，未修改系统数据。')}
+          </p>
+        )}
+        {mutationError ? <p className="mcp-inline-approval-error" role="alert">{mutationError.message}</p> : null}
+      </section>
+
+      {modalOpen && pending ? (
+        <div className="admin-modal-backdrop" role="presentation" onClick={() => !busy && setModalOpen(false)}>
+          <section
+            className="admin-modal agent-write-review-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="自主 Agent 写入操作人工审核"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header>
+              <span className="drawer-title-icon"><ShieldCheck size={20} /></span>
+              <div>
+                <h2>写入操作人工审核</h2>
+                <p>自主 Agent 默认仅可自动读取系统数据，以下写入需您确认后才生效。</p>
+              </div>
+              <button type="button" className="icon-button" aria-label="关闭审核弹窗" disabled={busy} onClick={() => setModalOpen(false)}>
+                <X size={18} />
+              </button>
+            </header>
+            <div className="agent-write-review-body">
+              <div className="agent-write-review-summary">
+                <strong>{action.title}</strong>
+                <p>{action.summary}</p>
+              </div>
+              {previewEntries.length > 0 ? (
+                <dl className="agent-write-preview-grid">
+                  {previewEntries.map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{String(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+              {mutationError ? <p className="admin-form-error" role="alert">{mutationError.message}</p> : null}
+            </div>
+            <footer className="agent-write-review-footer">
+              <button type="button" className="button button-secondary" disabled={busy} onClick={() => rejectMutation.mutate()}>
+                <X size={15} />拒绝写入
+              </button>
+              <button type="button" className="button button-primary" disabled={busy} onClick={() => approveMutation.mutate()}>
+                {approveMutation.isPending ? <CircleNotch size={15} className="mcp-spin" /> : <Check size={15} />}
+                确认并写入系统
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+function dataPendingWriteActions(data?: Record<string, unknown>): AgentPendingWriteAction[] {
+  if (!data || !Array.isArray(data.pendingWriteActions)) return []
+  return data.pendingWriteActions.flatMap((item) => {
+    if (!item || typeof item !== 'object') return []
+    const record = item as Record<string, unknown>
+    if (typeof record.id !== 'string' || typeof record.title !== 'string') return []
+    return [{
+      id: record.id,
+      toolName: typeof record.toolName === 'string' ? record.toolName : '',
+      title: record.title,
+      summary: typeof record.summary === 'string' ? record.summary : '',
+      riskLevel: typeof record.riskLevel === 'string' ? record.riskLevel : 'MEDIUM',
+      preview: record.preview && typeof record.preview === 'object' ? (record.preview as Record<string, unknown>) : {},
+      status: (record.status === 'APPROVED' || record.status === 'REJECTED' || record.status === 'FAILED' ? record.status : 'PENDING'),
+      resultSummary: typeof record.resultSummary === 'string' ? record.resultSummary : null,
+      createdAt: typeof record.createdAt === 'string' ? record.createdAt : null,
+      decidedAt: typeof record.decidedAt === 'string' ? record.decidedAt : null,
+      expiresAt: typeof record.expiresAt === 'string' ? record.expiresAt : null,
+    }]
+  })
+}
+
+function writeActionStatusLabel(status: AgentPendingWriteAction['status']) {
+  if (status === 'APPROVED') return '已人工批准并写入'
+  if (status === 'REJECTED') return '已人工拒绝写入'
+  if (status === 'FAILED') return '写入执行失败'
+  return '写入操作待人工审核'
 }
 
 function ThinkingSkeleton({ title }: { title: string }) {

@@ -53,8 +53,42 @@ export interface LicenseCodeItem {
   createdAt: string
 }
 
+export interface PlatformPlan {
+  code: string
+  name: string
+  description: string
+  monthlyPrice: number | string
+  yearlyPrice: number | string
+  defaultDurationDays: number
+  defaultMaxMembers: number
+  defaultAiTokenBudget: number
+  agentModeEnabled: boolean
+  customerServiceEnabled: boolean
+  sortOrder: number
+  builtIn: boolean
+  active: boolean
+  tenantCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PlatformPlanInput {
+  code?: string
+  name: string
+  description: string
+  monthlyPrice: number
+  yearlyPrice: number
+  defaultDurationDays: number
+  defaultMaxMembers: number
+  defaultAiTokenBudget: number
+  agentModeEnabled: boolean
+  customerServiceEnabled: boolean
+  sortOrder: number
+  active: boolean
+}
+
 export interface UpdateTenantSubscriptionInput {
-  planCode?: 'STARTER' | 'PRO' | 'SVIP'
+  planCode?: string
   extendDays?: number
   planExpiresAt?: string | null
   permanent?: boolean
@@ -63,7 +97,7 @@ export interface UpdateTenantSubscriptionInput {
 }
 
 export interface GenerateLicenseCodesInput {
-  planCode: 'STARTER' | 'PRO' | 'SVIP'
+  planCode: string
   durationDays: number
   maxMembers?: number
   count?: number
@@ -73,6 +107,30 @@ export interface GenerateLicenseCodesInput {
 
 export function getPlatformOverview() {
   return getJson<PlatformOverview>('/api/v1/platform/overview')
+}
+
+export function getPlatformPlans() {
+  return getJson<PlatformPlan[]>('/api/v1/platform/plans')
+}
+
+export function createPlatformPlan(input: PlatformPlanInput) {
+  return requestJson<PlatformPlan>('/api/v1/platform/plans', {
+    method: 'POST',
+    data: input,
+  })
+}
+
+export function updatePlatformPlan(code: string, input: PlatformPlanInput) {
+  return requestJson<PlatformPlan>(`/api/v1/platform/plans/${encodeURIComponent(code)}`, {
+    method: 'PUT',
+    data: input,
+  })
+}
+
+export function deletePlatformPlan(code: string) {
+  return requestJson<void>(`/api/v1/platform/plans/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+  })
 }
 
 export function getPlatformTenants(params: {

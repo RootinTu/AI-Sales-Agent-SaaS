@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import com.yourcompany.salesagent.assistant.application.AssistantChatService;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.assistant.api.AgentPendingWriteActionResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantCapabilitiesResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantConversationResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantMessageResponse;
@@ -94,6 +95,27 @@ public class AssistantChatController {
 			@RequestParam(defaultValue = "0") @Min(0) int page,
 			@RequestParam(defaultValue = "100") @Min(1) @Max(200) int size) {
 		return PageResponse.from(chatService.findMessages(principal(authentication), conversationId, page, size));
+	}
+
+	@GetMapping("/write-actions/{actionId}")
+	public AgentPendingWriteActionResponse getWriteAction(
+			Authentication authentication,
+			@PathVariable UUID actionId) {
+		return chatService.getPendingWriteAction(principal(authentication), actionId);
+	}
+
+	@PostMapping("/write-actions/{actionId}/approve")
+	public AgentPendingWriteActionResponse approveWriteAction(
+			Authentication authentication,
+			@PathVariable UUID actionId) {
+		return chatService.approvePendingWriteAction(principal(authentication), actionId);
+	}
+
+	@PostMapping("/write-actions/{actionId}/reject")
+	public AgentPendingWriteActionResponse rejectWriteAction(
+			Authentication authentication,
+			@PathVariable UUID actionId) {
+		return chatService.rejectPendingWriteAction(principal(authentication), actionId);
 	}
 
 	private static boolean isDesktopRequest(String clientHeader, AssistantChatRequest request) {

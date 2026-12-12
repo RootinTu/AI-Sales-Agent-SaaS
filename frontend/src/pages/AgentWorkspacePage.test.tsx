@@ -5,7 +5,16 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getAgentRuns, getAgentRunSteps } from '../api/agent-runs-api'
 import { calibrateAgentAfp, getAiModelStatus, syncAgentModels } from '../api/ai-settings-api'
-import { getMcpCapabilities, getMcpConversations, getMcpMessages, isDesktopClient, streamMcpChatMessage } from '../api/mcp-chat-api'
+import {
+  approveAgentWriteAction,
+  getAgentWriteAction,
+  getMcpCapabilities,
+  getMcpConversations,
+  getMcpMessages,
+  isDesktopClient,
+  rejectAgentWriteAction,
+  streamMcpChatMessage,
+} from '../api/mcp-chat-api'
 import { AgentWorkspacePage } from './AgentWorkspacePage'
 
 vi.mock('../auth/use-auth', () => ({
@@ -20,6 +29,9 @@ vi.mock('../api/mcp-chat-api', () => ({
   deleteMcpConversation: vi.fn(),
   getMcpMessages: vi.fn(),
   streamMcpChatMessage: vi.fn(),
+  getAgentWriteAction: vi.fn(),
+  approveAgentWriteAction: vi.fn(),
+  rejectAgentWriteAction: vi.fn(),
 }))
 
 vi.mock('../api/ai-settings-api', () => ({
@@ -219,7 +231,7 @@ describe('AgentWorkspacePage', () => {
     await user.click(screen.getByRole('button', { name: '工具与知识范围' }))
     expect(screen.getByText('knowledge.query')).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: '填入示例指令到对话' })[0])
-    expect(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/)).toHaveValue('帮我检索云岚科技的最新档案、互动记录和有效报价单。')
+    expect(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/)).toHaveValue('查一下当前系统有哪些产品和逾期回款，顺便看看商业汇总指标。')
 
     await user.click(screen.getByRole('button', { name: '切回 CRM' }))
     expect(await screen.findByText('返回全部业务成功')).toBeInTheDocument()
@@ -518,5 +530,68 @@ describe('AgentWorkspacePage', () => {
     expect(screen.getByText('默认向量')).toBeInTheDocument()
     expect(screen.getByText('doubao-seedream-5.0-lite')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /doubao-seedream-5\.0-lite/ })).not.toBeInTheDocument()
+  })
+
+  it('当自主 Agent 提议写入操作时自动弹出人工审核弹窗并在确认后调用批准接口', async () => {
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'SVIP',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'AGENT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['全模块只读', '写入人工审核'],
+    })
+    const pendingAction = {
+      id: 'write-act-1',
+      toolName: 'opportunity.create',
+      title: '创建商机：10kW 逆变器采购',
+      summary: '拟为客户「云岚科技」创建商机，等待人工审核确认。',
+      riskLevel: 'MEDIUM',
+      preview: { 操作类型: '创建销售商机', 关联客户: '云岚科技', '预计金额（元）': '82000' },
+      status: 'PENDING' as const,
+      resultSummary: null,
+      createdAt: new Date().toISOString(),
+    }
+    vi.mocked(getAgentWriteAction).mockResolvedValue(pendingAction)
+    vi.mocked(approveAgentWriteAction).mockResolvedValue({
+      ...pendingAction,
+      status: 'APPROVED',
+      resultSummary: '已为客户「云岚科技」创建商机「10kW 逆变器采购」（金额 82000）',
+    })
+    vi.mocked(rejectAgentWriteAction).mockResolvedValue({
+      ...pendingAction,
+      status: 'REJECTED',
+      resultSummary: '用户已人工拒绝写入',
+    })
+    vi.mocked(streamMcpChatMessage).mockResolvedValue({
+      conversationId: 'conv-write-1',
+      messageId: 'msg-write-1',
+      role: 'assistant',
+      content: '已为您准备好写入操作「创建商机：10kW 逆变器采购」，等待人工审核确认。',
+      reasoningSummary: '已拦截写入操作并生成人工审核确认单。',
+      toolTraces: [{ name: 'opportunity.create', status: 'SUCCEEDED', summary: '已生成人工审核确认单' }],
+      data: { assistantMode: 'AGENT', pendingWriteActions: [pendingAction] },
+      createdAt: new Date().toISOString(),
+    })
+
+    const user = userEvent.setup()
+    mountAgentWorkspace()
+
+    expect(await screen.findByText('企业 SVIP')).toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/), '帮云岚科技新建 82000 元商机')
+    await user.click(screen.getByRole('button', { name: /发送指令/ }))
+
+    const dialog = await screen.findByRole('dialog', { name: '自主 Agent 写入操作人工审核' })
+    expect(dialog).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('创建商机：10kW 逆变器采购')
+    expect(dialog).toHaveTextContent('82000')
+
+    const confirmButtons = screen.getAllByRole('button', { name: '确认并写入系统' })
+    await user.click(confirmButtons[confirmButtons.length - 1])
+
+    await waitFor(() => expect(approveAgentWriteAction).toHaveBeenCalledWith('write-act-1'))
+    expect(await screen.findByText('已人工批准并写入')).toBeInTheDocument()
   })
 })

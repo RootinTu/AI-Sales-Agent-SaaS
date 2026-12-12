@@ -14,10 +14,15 @@
     <select id="selectOverview" resultType="com.yourcompany.salesagent.platform.infrastructure.PlatformMapper$PlatformOverviewRow">
         SELECT
             (SELECT count(*) FROM organization) AS total_tenants,
-            (SELECT count(*) FROM organization
-             WHERE status = 'ACTIVE'
-               AND plan_code = 'SVIP'
-               AND (plan_expires_at IS NULL OR plan_expires_at &gt; #{now})) AS active_svip_tenants,
+            (SELECT count(*) FROM organization o
+             LEFT JOIN platform_subscription_plan p ON p.code = o.plan_code
+             WHERE o.status = 'ACTIVE'
+               AND (o.plan_expires_at IS NULL OR o.plan_expires_at &gt; #{now})
+               AND (
+                   COALESCE(p.agent_mode_enabled, false) = true
+                   OR COALESCE(p.customer_service_enabled, false) = true
+                   OR o.plan_code = 'SVIP'
+               )) AS active_svip_tenants,
             (SELECT count(*) FROM organization WHERE status &lt;&gt; 'ACTIVE') AS suspended_tenants,
             (SELECT count(*) FROM organization
              WHERE status = 'ACTIVE'
@@ -192,5 +197,96 @@
         WHERE id = #{id}
           AND status = 'ACTIVE'
     </update>
+
+    <select id="selectPlans" resultType="com.yourcompany.salesagent.platform.infrastructure.PlatformPlanRow">
+        SELECT p.code,
+               p.name,
+               p.description,
+               p.monthly_price,
+               p.yearly_price,
+               p.default_duration_days,
+               p.default_max_members,
+               p.default_ai_token_budget,
+               p.agent_mode_enabled,
+               p.customer_service_enabled,
+               p.sort_order,
+               p.built_in,
+               p.active,
+               COALESCE(tc.tenant_count, 0) AS tenant_count,
+               p.created_at,
+               p.updated_at
+        FROM platform_subscription_plan p
+        LEFT JOIN (
+            SELECT plan_code, count(*) AS tenant_count
+            FROM organization
+            GROUP BY plan_code
+        ) tc ON tc.plan_code = p.code
+        ORDER BY p.sort_order ASC, p.created_at ASC
+    </select>
+
+    <select id="selectPlanByCode" resultType="com.yourcompany.salesagent.platform.infrastructure.PlatformPlanRow">
+        SELECT p.code,
+               p.name,
+               p.description,
+               p.monthly_price,
+               p.yearly_price,
+               p.default_duration_days,
+               p.default_max_members,
+               p.default_ai_token_budget,
+               p.agent_mode_enabled,
+               p.customer_service_enabled,
+               p.sort_order,
+               p.built_in,
+               p.active,
+               (SELECT count(*) FROM organization o WHERE o.plan_code = p.code) AS tenant_count,
+               p.created_at,
+               p.updated_at
+        FROM platform_subscription_plan p
+        WHERE p.code = #{code}
+        LIMIT 1
+    </select>
+
+    <select id="countTenantsByPlan" resultType="int">
+        SELECT count(*) FROM organization WHERE plan_code = #{code}
+    </select>
+
+    <select id="countLicenseCodesByPlan" resultType="int">
+        SELECT count(*) FROM license_redemption_code WHERE plan_code = #{code}
+    </select>
+
+    <insert id="insertPlan">
+        INSERT INTO platform_subscription_plan (
+            code, name, description, monthly_price, yearly_price,
+            default_duration_days, default_max_members, default_ai_token_budget,
+            agent_mode_enabled, customer_service_enabled, sort_order, built_in, active,
+            created_at, updated_at
+        ) VALUES (
+            #{code}, #{name}, #{description}, #{monthlyPrice}, #{yearlyPrice},
+            #{defaultDurationDays}, #{defaultMaxMembers}, #{defaultAiTokenBudget},
+            #{agentModeEnabled}, #{customerServiceEnabled}, #{sortOrder}, #{builtIn}, #{active},
+            #{createdAt}, #{updatedAt}
+        )
+    </insert>
+
+    <update id="updatePlan">
+        UPDATE platform_subscription_plan
+        SET name = #{name},
+            description = #{description},
+            monthly_price = #{monthlyPrice},
+            yearly_price = #{yearlyPrice},
+            default_duration_days = #{defaultDurationDays},
+            default_max_members = #{defaultMaxMembers},
+            default_ai_token_budget = #{defaultAiTokenBudget},
+            agent_mode_enabled = #{agentModeEnabled},
+            customer_service_enabled = #{customerServiceEnabled},
+            sort_order = #{sortOrder},
+            active = #{active},
+            updated_at = #{updatedAt}
+        WHERE code = #{code}
+    </update>
+
+    <delete id="deletePlan">
+        DELETE FROM platform_subscription_plan WHERE code = #{code} AND built_in = false
+    </delete>
 
 </mapper>

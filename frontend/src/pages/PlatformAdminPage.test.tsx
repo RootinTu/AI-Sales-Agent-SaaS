@@ -88,6 +88,62 @@ describe('PlatformAdminPage', () => {
       first: true,
       last: true,
     })
+    vi.spyOn(platformApi, 'getPlatformPlans').mockResolvedValue([
+      {
+        code: 'STARTER',
+        name: '标准版',
+        description: '基础 CRM 能力',
+        monthlyPrice: 0,
+        yearlyPrice: 0,
+        defaultDurationDays: 365,
+        defaultMaxMembers: 10,
+        defaultAiTokenBudget: 0,
+        agentModeEnabled: false,
+        customerServiceEnabled: false,
+        sortOrder: 10,
+        builtIn: true,
+        active: true,
+        tenantCount: 7,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+      {
+        code: 'SVIP',
+        name: '企业 SVIP',
+        description: '全功能 AI Agent 与智能客服',
+        monthlyPrice: 4999,
+        yearlyPrice: 49800,
+        defaultDurationDays: 365,
+        defaultMaxMembers: 50,
+        defaultAiTokenBudget: 0,
+        agentModeEnabled: true,
+        customerServiceEnabled: true,
+        sortOrder: 30,
+        builtIn: true,
+        active: true,
+        tenantCount: 5,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ])
+    const createPlanSpy = vi.spyOn(platformApi, 'createPlatformPlan').mockResolvedValue({
+      code: 'ENTERPRISE',
+      name: '企业定制版',
+      description: '专属定制方案',
+      monthlyPrice: 9999,
+      yearlyPrice: 99800,
+      defaultDurationDays: 365,
+      defaultMaxMembers: 200,
+      defaultAiTokenBudget: 0,
+      agentModeEnabled: true,
+      customerServiceEnabled: true,
+      sortOrder: 40,
+      builtIn: false,
+      active: true,
+      tenantCount: 0,
+      createdAt: '2026-12-12T06:00:00Z',
+      updatedAt: '2026-12-12T06:00:00Z',
+    })
     const generateSpy = vi.spyOn(platformApi, 'generatePlatformLicenseCodes').mockResolvedValue([
       {
         id: 'code-1',
@@ -121,6 +177,16 @@ describe('PlatformAdminPage', () => {
 
     expect(await screen.findByText('星辰新能源')).toBeInTheDocument()
     expect(screen.getByText('12')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: '套餐管理' }))
+    expect(await screen.findByText('平台套餐目录')).toBeInTheDocument()
+    expect(screen.getByText('企业 SVIP')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /新增套餐/ }))
+    await user.type(screen.getByLabelText('套餐标识（英文大写）'), 'enterprise')
+    await user.type(screen.getByLabelText('套餐名称'), '企业定制版')
+    await user.click(screen.getByRole('button', { name: '保存套餐' }))
+    expect(createPlanSpy).toHaveBeenCalledWith(expect.objectContaining({ code: 'ENTERPRISE', name: '企业定制版' }))
 
     await user.click(screen.getByRole('tab', { name: /套餐激活码/ }))
     await user.click(screen.getByRole('button', { name: /立即生成激活码/ }))

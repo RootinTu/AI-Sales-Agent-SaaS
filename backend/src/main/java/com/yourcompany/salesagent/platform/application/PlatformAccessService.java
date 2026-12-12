@@ -55,4 +55,26 @@ public class PlatformAccessService {
 			throw new AccessDeniedException("仅平台超级管理员可执行此运营操作");
 		}
 	}
+
+	public PlanEntitlements resolvePlanEntitlements(String planCode) {
+		var normalized = StringUtils.hasText(planCode) ? planCode.strip().toUpperCase(Locale.ROOT) : "STARTER";
+		try {
+			var row = platformMapper.selectPlanByCode(normalized);
+			if (row != null) {
+				return new PlanEntitlements(row.isAgentModeEnabled(), row.isCustomerServiceEnabled());
+			}
+		}
+		catch (RuntimeException ignored) {
+			// 兼容测试或未初始化套餐表场景，回退至内置规则
+		}
+		return defaultEntitlements(normalized);
+	}
+
+	public static PlanEntitlements defaultEntitlements(String planCode) {
+		boolean svip = "SVIP".equalsIgnoreCase(planCode);
+		return new PlanEntitlements(svip, svip);
+	}
+
+	public record PlanEntitlements(boolean agentModeEnabled, boolean customerServiceEnabled) {
+	}
 }

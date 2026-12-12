@@ -36,6 +36,27 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="PendingWriteActionMap" type="com.yourcompany.salesagent.assistant.infrastructure.AgentPendingWriteActionRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="organization_id" javaType="java.util.UUID" />
+            <arg column="member_id" javaType="java.util.UUID" />
+            <arg column="user_id" javaType="java.util.UUID" />
+            <arg column="conversation_id" javaType="java.util.UUID" />
+            <arg column="tool_name" javaType="java.lang.String" />
+            <arg column="title" javaType="java.lang.String" />
+            <arg column="summary" javaType="java.lang.String" />
+            <arg column="risk_level" javaType="java.lang.String" />
+            <arg column="arguments_json" javaType="java.util.Map" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler" />
+            <arg column="preview_json" javaType="java.util.Map" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler" />
+            <arg column="status" javaType="java.lang.String" />
+            <arg column="result_summary" javaType="java.lang.String" />
+            <arg column="created_at" javaType="java.time.Instant" />
+            <arg column="decided_at" javaType="java.time.Instant" />
+            <arg column="expires_at" javaType="java.time.Instant" />
+        </constructor>
+    </resultMap>
+
     <select id="selectConversation" resultMap="ConversationMap">
         SELECT id,
                organization_id,
@@ -201,5 +222,61 @@
         WHERE id = #{organizationId}
         LIMIT 1
     </select>
+
+    <insert id="insertPendingWriteAction">
+        INSERT INTO agent_pending_write_action (
+            id, organization_id, member_id, user_id, conversation_id,
+            tool_name, title, summary, risk_level,
+            arguments_json, preview_json, status, created_at, expires_at
+        ) VALUES (
+            #{id},
+            #{organizationId},
+            #{memberId},
+            #{userId},
+            #{conversationId, jdbcType=OTHER},
+            #{toolName},
+            #{title},
+            #{summary},
+            #{riskLevel},
+            CAST(#{arguments, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            CAST(#{preview, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            'PENDING',
+            #{createdAt},
+            #{expiresAt}
+        )
+    </insert>
+
+    <select id="selectPendingWriteAction" resultMap="PendingWriteActionMap">
+        SELECT id,
+               organization_id,
+               member_id,
+               user_id,
+               conversation_id,
+               tool_name,
+               title,
+               summary,
+               risk_level,
+               arguments_json,
+               preview_json,
+               status,
+               result_summary,
+               created_at,
+               decided_at,
+               expires_at
+        FROM agent_pending_write_action
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+        LIMIT 1
+    </select>
+
+    <update id="decidePendingWriteAction">
+        UPDATE agent_pending_write_action
+        SET status = #{status},
+            result_summary = #{resultSummary},
+            decided_at = #{decidedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+          AND status = 'PENDING'
+    </update>
 
 </mapper>

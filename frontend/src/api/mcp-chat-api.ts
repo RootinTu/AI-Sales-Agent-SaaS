@@ -14,6 +14,20 @@ export interface AssistantToolTrace {
   summary: string
 }
 
+export interface AgentPendingWriteAction {
+  id: string
+  toolName: string
+  title: string
+  summary: string
+  riskLevel: string
+  preview: Record<string, unknown>
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'FAILED'
+  resultSummary?: string | null
+  createdAt?: string | null
+  decidedAt?: string | null
+  expiresAt?: string | null
+}
+
 export interface AssistantCapabilities {
   planCode: string
   svip: boolean
@@ -118,6 +132,22 @@ export function deleteMcpConversation(conversationId: string) {
 
 export function getMcpMessages(conversationId: string) {
   return getJson<AssistantMessagePage>(`/api/v1/mcp/conversations/${conversationId}/messages?page=0&size=100`)
+}
+
+export function getAgentWriteAction(actionId: string) {
+  return getJson<AgentPendingWriteAction>(`/api/v1/mcp/write-actions/${actionId}`)
+}
+
+export function approveAgentWriteAction(actionId: string) {
+  return requestJson<AgentPendingWriteAction>(`/api/v1/mcp/write-actions/${actionId}/approve`, {
+    method: 'POST',
+  })
+}
+
+export function rejectAgentWriteAction(actionId: string) {
+  return requestJson<AgentPendingWriteAction>(`/api/v1/mcp/write-actions/${actionId}/reject`, {
+    method: 'POST',
+  })
 }
 
 export function sendMcpChatMessage(input: SendMcpChatMessageInput) {

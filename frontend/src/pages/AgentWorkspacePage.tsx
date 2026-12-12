@@ -67,6 +67,12 @@ const agentToolGuides: AssistantToolGuide[] = [
     result: '多步读取商机与报价单状态，梳理推进优先级',
   },
   {
+    tool: 'product.list',
+    label: '查询系统产品与价格表',
+    say: '帮我查一下当前系统产品目录里有哪些产品以及对应标准单价和税率，整理成清晰清单。',
+    result: '直接读取系统实时产品目录与价格表，不盲目只查知识库',
+  },
+  {
     tool: 'agent.react.memory',
     label: '连续多轮追问',
     say: '帮我检索近期互动过的客户，列出最需要今天联系的 3 家并说明原因。',
@@ -76,27 +82,31 @@ const agentToolGuides: AssistantToolGuide[] = [
 
 const agentToolGroups = [
   {
-    title: 'CRM 只读检索（自主读取）',
-    scope: '跨模块采集客户档案、沟通背景与商机报价现状',
-    items: ['customer.search', 'customer.detail', 'interaction.list', 'opportunity.list', 'quote.list', 'mail.list'],
-    samplePrompt: '帮我检索云岚科技的最新档案、互动记录和有效报价单。',
+    title: 'CRM 与商业实时数据只读（默认自动读取）',
+    scope: '优先查询系统内已录入的产品目录、价格表、客户、线索、商机、报价、合同、回款与指标',
+    items: [
+      'product.list', 'price_book.list', 'customer.search', 'customer.detail', 'lead.list',
+      'interaction.list', 'opportunity.list', 'quote.list', 'contract.list', 'receivable.list',
+      'commercial.metrics', 'mail.list', 'follow_up.list', 'approval.list',
+    ],
+    samplePrompt: '查一下当前系统有哪些产品和逾期回款，顺便看看商业汇总指标。',
   },
   {
-    title: 'Agentic RAG 知识库问答',
-    scope: '检索企业产品定价、签约合规、实施交付政策并返回可核对引用',
+    title: 'Agentic RAG 知识库文档检索（自动读取）',
+    scope: '检索企业静态文档资料（销售政策、折扣审批规则、技术手册与合同范本）并返回可核对引用',
     items: ['knowledge.query'],
     samplePrompt: '查一下知识库里的私有化报价与审批折扣规则，总结重点。',
   },
   {
-    title: '低/中风险业务动作（自主执行）',
-    scope: '按用户目标直接新建客户、导入沟通、创建商机与跟进任务',
-    items: ['customer.create', 'interaction.chat_import', 'opportunity.create', 'follow_up.create', 'follow_up.list', 'agent.sales_follow_up.run'],
-    samplePrompt: '帮我梳理近期互动过的客户并给优先客户建立跟进任务。',
+    title: 'CRM 业务写入动作（强制弹窗人工审核）',
+    scope: '所有新建客户、创建商机、创建跟进任务、导入沟通等写操作均拦截并弹窗请您确认后才写入',
+    items: ['customer.create', 'opportunity.create', 'follow_up.create', 'interaction.chat_import', 'agent.sales_follow_up.run'],
+    samplePrompt: '先查一下云岚科技的商机情况，再帮我准备一条明天回访的跟进任务（弹窗审核后写入）。',
   },
   {
-    title: '高风险外发与人工门控（强制审批）',
+    title: '高风险外发与审批流（人工批准）',
     scope: '邮件正文由大模型结合上下文起草，并生成审批单交由人工确认',
-    items: ['email.draft.intelligent', 'approval.list', 'approval.approve', 'approval.reject'],
+    items: ['email.draft.intelligent', 'email.send.prepare', 'approval.approve'],
     samplePrompt: '先查一下云岚科技最近沟通和报价，再起草一封待审批跟进邮件。',
   },
 ]
@@ -104,7 +114,7 @@ const agentToolGroups = [
 const agentWelcomeMessage: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
-  content: '已进入独立的自主销售 Agent 工作空间。在这里下达跨模块业务目标，我会自动结合多轮上下文记忆、执行最多 5 步 ReAct 规划与纠错，并将生成的跟进任务与待审批动作自动回写业务工作台。',
+  content: '已进入独立的自主销售 Agent 工作空间。我会优先实时读取系统内已录入的产品目录、价格表、客户、线索、商机、报价、合同与回款数据，并结合企业知识库执行最多 5 步 ReAct 推理；默认仅允许自动读取，所有写入操作都会弹窗交由您人工审核批准后才生效。',
   reasoningSummary: '等待用户下达自主任务目标。',
   createdAt: new Date().toISOString(),
 }
@@ -1301,8 +1311,8 @@ function AgentToolsPanel({ previewOnly, onUsePrompt, onBackToChat }: {
     <div className="agent-subview-container">
       <header className="agent-subview-header">
         <div>
-          <h1>工具能力与知识范围（17 项）</h1>
-          <p>UI 与业务侧栏彻底解耦，Agent 底层通过安全受控的工具接口读取客户/商机/报价与知识库，高风险动作均需审批确认。</p>
+          <h1>工具能力与知识范围（23 项）</h1>
+          <p>UI 与业务侧栏彻底解耦，Agent 优先读取系统实时业务数据（产品/价格表/客户/线索/商机/报价/合同/回款）与知识库；默认仅自动只读，所有写入动作均弹窗交由人工审核确认。</p>
         </div>
         <button type="button" className="button button-secondary" onClick={onBackToChat}>
           回到自主对话

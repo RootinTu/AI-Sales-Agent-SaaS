@@ -69,4 +69,30 @@ public interface AssistantConversationMapper {
 			@Param("limit") int limit);
 
 	String selectOrganizationPlanCode(@Param("organizationId") UUID organizationId);
+
+	int insertPendingWriteAction(
+			@Param("id") UUID id,
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
+			@Param("userId") UUID userId,
+			@Param("conversationId") UUID conversationId,
+			@Param("toolName") String toolName,
+			@Param("title") String title,
+			@Param("summary") String summary,
+			@Param("riskLevel") String riskLevel,
+			@Param("arguments") Map<String, Object> arguments,
+			@Param("preview") Map<String, Object> preview,
+			@Param("createdAt") Instant createdAt,
+			@Param("expiresAt") Instant expiresAt);
+
+	AgentPendingWriteActionRow selectPendingWriteAction(
+			@Param("organizationId") UUID organizationId,
+			@Param("id") UUID id);
+
+	int decidePendingWriteAction(
+			@Param("organizationId") UUID organizationId,
+			@Param("id") UUID id,
+			@Param("status") String status,
+			@Param("resultSummary") String resultSummary,
+			@Param("decidedAt") Instant decidedAt);
 }

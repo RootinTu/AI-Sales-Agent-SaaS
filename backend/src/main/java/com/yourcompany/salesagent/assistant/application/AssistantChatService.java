@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -45,17 +47,24 @@ import com.yourcompany.salesagent.agent.api.AgentRunResponse;
 import com.yourcompany.salesagent.agent.application.SalesFollowUpAgentService;
 import com.yourcompany.salesagent.approval.api.ApprovalDecisionRequest;
 import com.yourcompany.salesagent.approval.application.ApprovalService;
+import com.yourcompany.salesagent.assistant.api.AgentPendingWriteActionResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantCapabilitiesResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantChatRequest;
 import com.yourcompany.salesagent.assistant.api.AssistantChatResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantChatResponse.AssistantToolTrace;
 import com.yourcompany.salesagent.assistant.api.AssistantConversationResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantMessageResponse;
+import com.yourcompany.salesagent.assistant.infrastructure.AgentPendingWriteActionRow;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationRow;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantMessageRow;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.commercial.application.CatalogService;
+import com.yourcompany.salesagent.commercial.application.ContractService;
 import com.yourcompany.salesagent.commercial.application.QuoteService;
+import com.yourcompany.salesagent.lead.application.LeadService;
+import com.yourcompany.salesagent.lead.domain.LeadStatus;
+import com.yourcompany.salesagent.platform.application.PlatformAccessService;
 import com.yourcompany.salesagent.customer.api.CustomerResponse;
 import com.yourcompany.salesagent.customer.api.CustomerUpsertRequest;
 import com.yourcompany.salesagent.customer.application.CustomerService;
@@ -98,24 +107,35 @@ public class AssistantChatService {
 			assistantTool("follow_up.list", "查看跟进任务", "LOW", List.of()),
 			assistantTool("knowledge.query", "查询企业知识库，回答产品、定价、销售方法和流程制度问题，并引用资料。参数键：question", "LOW", List.of("question")));
 
-	private static final List<Map<String, Object>> AGENT_TOOLS = List.of(
-			assistantTool("customer.search", "按关键词搜索客户列表，获取匹配客户名称、行业、阶段和联系人。参数键：keyword", "LOW", List.of("keyword")),
-			assistantTool("customer.detail", "查询客户全景档案（基本信息、联系人、阶段评分、商机数、开放跟进任务数）。参数键：customerName", "LOW", List.of("customerName")),
-			assistantTool("interaction.list", "读取客户最近 10 条聊天、电话、会议或邮件互动记录。参数键：customerName", "LOW", List.of("customerName")),
-			assistantTool("opportunity.list", "查询商机列表（阶段、金额、概率、预计成交日期、下一步）。参数键：customerName（可省略以查全部）", "LOW", List.of()),
-			assistantTool("opportunity.create", "为已有客户创建新商机。参数键：customerName、name、amount、expectedCloseDate（YYYY-MM-DD 可选）、nextStep（可选）", "MEDIUM", List.of("customerName", "name", "amount")),
-			assistantTool("quote.list", "查询客户历史报价单、金额、状态和有效期。参数键：customerName（可省略以查全部）", "LOW", List.of()),
+	private static final Duration WRITE_ACTION_TTL = Duration.ofHours(24);
+	private static final List<Map<String, Object>> AGENT_READ_TOOLS = List.of(
+			assistantTool("product.list", "查询当前系统「产品目录」中的真实产品列表（SKU、产品名称、计价单位、未税标准单价、税率、状态、说明）。询问有哪些产品或查单价时优先使用。参数键：keyword（可选）、activeOnly（可选布尔值，默认 true）", "LOW", List.of()),
+			assistantTool("price_book.list", "查询当前系统「价格表」列表（名称、生效/结束日期、状态）及可选协议价明细。参数键：includeEntries（可选布尔值，默认 false）", "LOW", List.of()),
+			assistantTool("customer.search", "查询当前系统客户列表（可省略 keyword 查最新全部客户，或按名称/行业关键词搜索），获取客户名称、行业、阶段和联系人。参数键：keyword（可选）", "LOW", List.of()),
+			assistantTool("customer.detail", "查询指定客户全景档案（基本信息、联系人、阶段评分、商机与近期沟通）。参数键：customerName", "LOW", List.of("customerName")),
+			assistantTool("lead.list", "查询当前系统「销售线索」列表及汇总指标（公司、联系人、状态、来源、评分、下一步）。参数键：keyword（可选）、status（可选：NEW|WORKING|QUALIFIED|DISQUALIFIED|CONVERTED）", "LOW", List.of()),
+			assistantTool("interaction.list", "读取指定客户最近 10 条聊天、电话、会议或邮件互动记录。参数键：customerName", "LOW", List.of("customerName")),
+			assistantTool("opportunity.list", "查询当前系统商机列表（阶段、金额、概率、预计成交日期、下一步）。参数键：customerName（可省略以查全部）", "LOW", List.of()),
+			assistantTool("quote.list", "查询当前系统报价单列表（编号、客户、标题、状态、含税总额、有效期）。参数键：customerName（可省略以查全部）", "LOW", List.of()),
+			assistantTool("contract.list", "查询当前系统合同列表（合同号、客户、总额、已回款、状态、起止日期）。参数键：keyword（可选）、status（可选：DRAFT|SIGNED|COMPLETED|CANCELLED）", "LOW", List.of()),
+			assistantTool("receivable.list", "查询当前系统应收回款计划（合同、客户、期次、金额、已回款、到期日、状态）。参数键：overdueOnly（可选布尔值，默认 false）", "LOW", List.of()),
+			assistantTool("commercial.metrics", "查询当前团队商业汇总指标（草稿报价数、待客户确认数、已签约总额、应收总额、逾期金额）。参数键：无", "LOW", List.of()),
 			assistantTool("mail.list", "查询往来邮件记录与未处理来信。参数键：customerName（可省略）", "LOW", List.of()),
 			assistantTool("follow_up.list", "查看开放中的客户跟进任务", "LOW", List.of()),
-			assistantTool("follow_up.create", "为客户直接创建跟进任务。参数键：customerName、title、reason（可选）、actionType（CALL|EMAIL|MEETING|OTHER，可选）、dueDays（整数天，可选）", "LOW", List.of("customerName", "title")),
-			assistantTool("knowledge.query", "查询企业知识库（产品手册、定价折扣、销售方法论、审批制度）。参数键：question", "LOW", List.of("question")),
-			assistantTool("customer.create", "新增客户和主要联系人。参数键：name、industry、employeeRange、website、contactName、contactEmail、contactPhone", "LOW", List.of("name")),
-			assistantTool("interaction.chat_import", "给客户导入聊天记录并运行跟进 Agent。参数键：customerName、chatContent、createCustomer", "LOW", List.of("customerName", "chatContent")),
-			assistantTool("agent.sales_follow_up.run", "对客户运行批量跟进分析 Agent。参数键：customerName（可省略）", "LOW", List.of()),
-			assistantTool("email.draft.intelligent", "结合已查阅的客户痛点、商机报价和知识库政策，起草个性化高转化待审批邮件（支持附带本次上传附件，等待人工批准后发送）。参数键：customerName、subject、body、reason（可选）", "HIGH", List.of("customerName", "subject", "body")),
-			assistantTool("email.send.prepare", "仅在用户要求直接发送附件方案/合同模板邮件时使用。参数键：customerName、documentType", "HIGH", List.of("customerName", "documentType")),
 			assistantTool("approval.list", "查看当前组织的待审批建议", "LOW", List.of()),
-			assistantTool("approval.approve", "批准指定审批并执行已批准动作。参数键：approvalId", "HIGH", List.of("approvalId")));
+			assistantTool("knowledge.query", "查询企业知识库静态文档（产品技术手册、阶梯折扣政策、销售方法论、审批制度）。仅查文档资料或作为系统实时数据的补充时使用。参数键：question", "LOW", List.of("question")));
+
+	private static final List<Map<String, Object>> AGENT_WRITE_TOOLS = List.of(
+			assistantTool("customer.create", "【写入操作·需用户弹窗人工审核】提议新增客户和主要联系人。参数键：name、industry、employeeRange、website、contactName、contactEmail、contactPhone", "HIGH", List.of("name")),
+			assistantTool("opportunity.create", "【写入操作·需用户弹窗人工审核】提议为已有客户创建新商机。参数键：customerName、name、amount、expectedCloseDate（YYYY-MM-DD 可选）、nextStep（可选）", "HIGH", List.of("customerName", "name", "amount")),
+			assistantTool("follow_up.create", "【写入操作·需用户弹窗人工审核】提议为客户创建跟进任务。参数键：customerName、title、reason（可选）、actionType（CALL|EMAIL|MEETING|OTHER，可选）、dueDays（整数天，可选）", "HIGH", List.of("customerName", "title")),
+			assistantTool("interaction.chat_import", "【写入操作·需用户弹窗人工审核】提议给客户导入聊天记录并运行跟进 Agent。参数键：customerName、chatContent、createCustomer", "HIGH", List.of("customerName", "chatContent")),
+			assistantTool("agent.sales_follow_up.run", "【写入操作·需用户弹窗人工审核】提议对客户运行批量跟进分析 Agent。参数键：customerName（可省略）", "HIGH", List.of()),
+			assistantTool("email.draft.intelligent", "【高风险外发·生成审批单】结合已查阅的客户痛点、商机报价和知识库政策，起草个性化高转化待审批邮件（支持附带本次上传附件，等待人工批准后发送）。参数键：customerName、subject、body、reason（可选）", "HIGH", List.of("customerName", "subject", "body")),
+			assistantTool("email.send.prepare", "【高风险外发·生成审批单】仅在用户要求直接发送附件方案/合同模板邮件时使用。参数键：customerName、documentType", "HIGH", List.of("customerName", "documentType")),
+			assistantTool("approval.approve", "【高风险审批】批准指定审批并执行已批准动作。参数键：approvalId", "HIGH", List.of("approvalId")));
+
+	private static final List<Map<String, Object>> AGENT_TOOLS = combineTools(AGENT_READ_TOOLS, AGENT_WRITE_TOOLS);
 
 	private final AssistantConversationMapper conversationMapper;
 	private final CustomerService customerService;
@@ -134,6 +154,30 @@ public class AssistantChatService {
 	private final OpportunityService opportunityService;
 	private final QuoteService quoteService;
 	private final MailConversationService mailConversationService;
+	private PlatformAccessService platformAccessService;
+	private CatalogService catalogService;
+	private ContractService contractService;
+	private LeadService leadService;
+
+	@Autowired(required = false)
+	void setPlatformAccessService(PlatformAccessService platformAccessService) {
+		this.platformAccessService = platformAccessService;
+	}
+
+	@Autowired(required = false)
+	void setCatalogService(CatalogService catalogService) {
+		this.catalogService = catalogService;
+	}
+
+	@Autowired(required = false)
+	void setContractService(ContractService contractService) {
+		this.contractService = contractService;
+	}
+
+	@Autowired(required = false)
+	void setLeadService(LeadService leadService) {
+		this.leadService = leadService;
+	}
 
 	public AssistantChatService(
 			AssistantConversationMapper conversationMapper,
@@ -212,23 +256,28 @@ public class AssistantChatService {
 	public AssistantCapabilitiesResponse capabilities(AuthPrincipal principal, boolean desktopClient) {
 		var rawPlan = conversationMapper.selectOrganizationPlanCode(principal.organizationId());
 		var planCode = StringUtils.hasText(rawPlan) ? rawPlan.strip().toUpperCase(java.util.Locale.ROOT) : "STARTER";
-		var svip = "SVIP".equals(planCode);
+		var entitlements = platformAccessService != null
+				? platformAccessService.resolvePlanEntitlements(planCode)
+				: PlatformAccessService.defaultEntitlements(planCode);
+		var agentAvailable = entitlements.agentModeEnabled();
+		var customerServiceAvailable = entitlements.customerServiceEnabled();
+		var svip = agentAvailable || customerServiceAvailable || "SVIP".equals(planCode);
 		return new AssistantCapabilitiesResponse(
 				planCode,
 				svip,
 				desktopClient,
-				svip,
+				agentAvailable,
 				"LIGHT",
-				svip ? List.of("LIGHT", "AGENT") : List.of("LIGHT"),
-				svip ? null : "当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用",
+				agentAvailable ? List.of("LIGHT", "AGENT") : List.of("LIGHT"),
+				agentAvailable ? null : "当前团队暂未开通 Agent 模式权限，升级企业 SVIP 套餐后即可使用",
 				List.of(
 						"多轮对话短期上下文记忆",
 						"ReAct 多步自主推理与错误自省",
 						"客户/互动/商机/报价/邮件全景检索",
 						"Agentic 知识库检索与合规引用",
 						"基于上下文智能撰写个性化待审批邮件"),
-				svip,
-				svip ? null : "当前团队暂未开通智能客服权限，升级企业 SVIP 套餐后即可使用 Telegram 与飞书客服");
+				customerServiceAvailable,
+				customerServiceAvailable ? null : "当前团队暂未开通智能客服权限，升级企业 SVIP 套餐后即可使用 Telegram 与飞书客服");
 	}
 
 	/** 在请求线程校验会话并提交用户消息，不让长时间模型请求占住数据库事务。 */
@@ -647,6 +696,8 @@ public class AssistantChatService {
 		var accumulatedData = new LinkedHashMap<String, Object>();
 		var knowledgeSources = new ArrayList<KnowledgeAnswerResponse.Source>();
 		var collectedApprovals = new ArrayList<Map<String, Object>>();
+		var collectedWriteActions = new ArrayList<Map<String, Object>>();
+		var availableTools = agentToolsFor(principal);
 		AgentStepPlan lastPlan = null;
 		String finalContent = "";
 
@@ -655,7 +706,7 @@ public class AssistantChatService {
 			AgentStepPlan plan;
 			try {
 				plan = modelClient.planAgentStep(
-						configuration, message, "AGENT", context, AGENT_TOOLS, history, observations);
+						configuration, message, "AGENT", context, availableTools, history, observations);
 			}
 			catch (PythonAiException exception) {
 				LOGGER.warn("FastAPI autonomous agent planning request failed at step {}", step, exception);
@@ -712,6 +763,7 @@ public class AssistantChatService {
 				if (!outcome.extraData().isEmpty()) {
 					accumulatedData.putAll(outcome.extraData());
 					appendApprovals(collectedApprovals, outcome.extraData());
+					appendPendingWriteActions(collectedWriteActions, outcome.extraData());
 					appendKnowledgeSources(knowledgeSources, outcome.extraData());
 				}
 				if (outcome.terminalAfterSuccess()) {
@@ -743,6 +795,9 @@ public class AssistantChatService {
 		if (!collectedApprovals.isEmpty()) {
 			accumulatedData.put("approvals", collectedApprovals);
 		}
+		if (!collectedWriteActions.isEmpty()) {
+			accumulatedData.put("pendingWriteActions", collectedWriteActions);
+		}
 		if (!knowledgeSources.isEmpty()) {
 			accumulatedData.put("knowledgeSources", knowledgeSources);
 		}
@@ -762,25 +817,39 @@ public class AssistantChatService {
 			AttachmentContext attachments,
 			List<AssistantToolTrace> traces) {
 		return switch (toolName) {
+			case "product.list" -> toolListProducts(principal, arguments);
+			case "price_book.list" -> toolListPriceBooks(principal, arguments);
 			case "customer.search" -> toolSearchCustomers(principal, stringArgument(arguments, "keyword"));
 			case "customer.detail" -> toolCustomerDetail(principal, stringArgument(arguments, "customerName"));
+			case "lead.list" -> toolListLeads(principal, arguments);
 			case "interaction.list" -> toolListInteractions(principal, stringArgument(arguments, "customerName"));
 			case "opportunity.list" -> toolListOpportunities(principal, stringArgument(arguments, "customerName"));
-			case "opportunity.create" -> toolCreateOpportunity(principal, arguments);
 			case "quote.list" -> toolListQuotes(principal, stringArgument(arguments, "customerName"));
+			case "contract.list" -> toolListContracts(principal, arguments);
+			case "receivable.list" -> toolListReceivables(principal, arguments);
+			case "commercial.metrics" -> toolCommercialMetrics(principal);
 			case "mail.list" -> toolListMail(principal, stringArgument(arguments, "customerName"));
 			case "follow_up.list" -> fromChatResponse(listFollowUps(principal, new ArrayList<>()), false);
-			case "follow_up.create" -> toolCreateFollowUp(principal, arguments);
-			case "knowledge.query" -> toolQueryKnowledge(principal, stringArgument(arguments, "question"), originalMessage);
-			case "customer.create" -> fromChatResponse(createCustomer(principal, customerDraft(arguments), new ArrayList<>()), false);
-			case "interaction.chat_import" -> fromChatResponse(
-					importChatAndRunAgent(principal, conversationId, importCommand(arguments), new ArrayList<>(), attachments), true);
-			case "agent.sales_follow_up.run" -> fromChatResponse(
-					runAgent(principal, conversationId, stringArgument(arguments, "customerName"), new ArrayList<>(), attachments), true);
-			case "email.draft.intelligent" -> toolDraftIntelligentEmail(principal, conversationId, arguments, attachments);
-			case "email.send.prepare" -> toolPrepareDocumentEmail(principal, conversationId, documentSendCommand(arguments), attachments);
 			case "approval.list" -> fromChatResponse(listPendingApprovals(principal, new ArrayList<>()), false);
-			case "approval.approve" -> toolApprovePlanned(principal, originalMessage, stringArgument(arguments, "approvalId"));
+			case "knowledge.query" -> toolQueryKnowledge(principal, stringArgument(arguments, "question"), originalMessage);
+			// 以下写入操作在自主 Agent 模式下均拦截进入弹窗人工审核，严禁绕过用户确认直接修改系统数据
+			case "customer.create" -> proposeCreateCustomer(principal, conversationId, arguments);
+			case "opportunity.create" -> proposeCreateOpportunity(principal, conversationId, arguments);
+			case "follow_up.create" -> proposeCreateFollowUp(principal, conversationId, arguments);
+			case "interaction.chat_import" -> proposeImportChat(principal, conversationId, arguments, attachments);
+			case "agent.sales_follow_up.run" -> proposeRunFollowUpAgent(principal, conversationId, arguments, attachments);
+			case "email.draft.intelligent" -> {
+				requireAgentWriter(principal);
+				yield toolDraftIntelligentEmail(principal, conversationId, arguments, attachments);
+			}
+			case "email.send.prepare" -> {
+				requireAgentWriter(principal);
+				yield toolPrepareDocumentEmail(principal, conversationId, documentSendCommand(arguments), attachments);
+			}
+			case "approval.approve" -> {
+				requireAgentWriter(principal);
+				yield toolApprovePlanned(principal, originalMessage, stringArgument(arguments, "approvalId"));
+			}
 			default -> throw new AssistantWorkflowException("自主 Agent 引用了未授权工具：" + toolName);
 		};
 	}
@@ -1049,22 +1118,28 @@ public class AssistantChatService {
 		var prefix = "AGENT".equals(mode) && step > 0 ? "第 " + step + " 步执行：" : "";
 		return switch (toolName) {
 			case "knowledge.query" -> prefix + "正在执行向量语义与关键词混合检索，查找企业知识库资料…";
-			case "customer.search" -> prefix + "正在按关键词搜索客户档案…";
+			case "product.list" -> prefix + "正在读取当前系统产品目录（SKU、单位、标准价与税率）…";
+			case "price_book.list" -> prefix + "正在读取当前系统价格表与协议价…";
+			case "lead.list" -> prefix + "正在读取当前系统销售线索与汇总统计…";
+			case "contract.list" -> prefix + "正在读取当前系统销售合同与回款进度…";
+			case "receivable.list" -> prefix + "正在读取当前系统应收回款计划…";
+			case "commercial.metrics" -> prefix + "正在汇总当前团队商业签约与回款指标…";
+			case "customer.search" -> prefix + "正在检索当前系统客户列表…";
 			case "customer.detail" -> prefix + "正在读取客户全景档案、联系人与商机摘要…";
-			case "customer.create" -> prefix + "正在校验字段并创建客户档案…";
+			case "customer.create" -> prefix + "正在校验新建客户参数并生成人工审核确认单…";
 			case "interaction.list" -> prefix + "正在查阅客户近期沟通记录…";
-			case "interaction.chat_import" -> prefix + "正在保存客户聊天记录到互动时间线…";
+			case "interaction.chat_import" -> prefix + "正在整理聊天导入方案并生成人工审核确认单…";
 			case "opportunity.list" -> prefix + "正在检索关联商机阶段与金额…";
-			case "opportunity.create" -> prefix + "正在创建新的销售商机…";
-			case "quote.list" -> prefix + "正在查阅客户历史报价单…";
+			case "opportunity.create" -> prefix + "正在校验商机参数并生成人工审核确认单…";
+			case "quote.list" -> prefix + "正在查阅系统历史报价单…";
 			case "mail.list" -> prefix + "正在检索客户往来邮件记录…";
 			case "follow_up.list" -> prefix + "正在读取开放中的跟进任务…";
-			case "follow_up.create" -> prefix + "正在创建客户跟进任务…";
+			case "follow_up.create" -> prefix + "正在整理跟进任务方案并生成人工审核确认单…";
 			case "approval.list" -> prefix + "正在读取当前待审批事项…";
 			case "approval.approve" -> prefix + "正在校验审批状态并执行批准动作…";
 			case "email.send.prepare" -> prefix + "正在校验附件并生成待审批方案邮件…";
 			case "email.draft.intelligent" -> prefix + "正在结合客户痛点与政策起草定制待审批邮件…";
-			case "agent.sales_follow_up.run" -> prefix + "正在运行客户跟进分析 Agent 并生成跟进建议…";
+			case "agent.sales_follow_up.run" -> prefix + "正在准备批量跟进分析方案并生成人工审核确认单…";
 			default -> prefix + "正在执行业务工具 " + toolName + "…";
 		};
 	}
@@ -1552,7 +1627,7 @@ public class AssistantChatService {
 
 	private AgentToolOutcome toolSearchCustomers(AuthPrincipal principal, String keyword) {
 		var query = StringUtils.hasText(keyword) ? keyword.strip() : "";
-		var page = customerService.findCustomers(principal, query, null, null, 0, 10);
+		var page = customerService.findCustomers(principal, query, null, null, 0, 20);
 		var rows = page == null || page.getRecords() == null ? List.<CustomerResponse>of() : page.getRecords();
 		var items = rows.stream()
 				.map(c -> compactMap(
@@ -1567,9 +1642,484 @@ public class AssistantChatService {
 				.toList();
 		return new AgentToolOutcome(
 				"找到 " + items.size() + " 位匹配客户",
-				Map.of("count", items.size(), "customers", items),
+				Map.of("count", items.size(), "total", page == null ? items.size() : page.getTotal(), "customers", items),
 				items.size() == 1 ? Map.of("customerId", rows.get(0).id(), "customerName", rows.get(0).name()) : Map.of(),
 				false);
+	}
+
+	private AgentToolOutcome toolListProducts(AuthPrincipal principal, Map<String, Object> arguments) {
+		if (catalogService == null) {
+			return new AgentToolOutcome("产品目录服务未启用", Map.of("products", List.of()), Map.of(), false);
+		}
+		var keyword = stringArgument(arguments, "keyword");
+		var query = StringUtils.hasText(keyword) ? keyword : "";
+		Boolean activeFilter = arguments != null && arguments.containsKey("activeOnly")
+				? (booleanArgument(arguments, "activeOnly") ? Boolean.TRUE : null)
+				: Boolean.TRUE;
+		var page = catalogService.products(principal, query, activeFilter, 0, 50);
+		var rows = page == null || page.getRecords() == null
+				? List.<com.yourcompany.salesagent.commercial.infrastructure.ProductRow>of()
+				: page.getRecords();
+		var items = rows.stream()
+				.map(p -> compactMap(
+						"id", p.getId(),
+						"sku", p.getSku(),
+						"name", p.getName(),
+						"unit", p.getUnit(),
+						"listPrice", p.getListPrice(),
+						"taxRate", p.getTaxRate(),
+						"active", p.isActive(),
+						"description", truncateText(p.getDescription(), 200)))
+				.toList();
+		long total = page == null ? items.size() : page.getTotal();
+		return new AgentToolOutcome(
+				"查询系统产品目录完成，共 " + total + " 个产品（当前展示 " + items.size() + " 个）",
+				Map.of("count", items.size(), "total", total, "products", items),
+				Map.of(),
+				false);
+	}
+
+	private AgentToolOutcome toolListPriceBooks(AuthPrincipal principal, Map<String, Object> arguments) {
+		if (catalogService == null) {
+			return new AgentToolOutcome("价格表服务未启用", Map.of("priceBooks", List.of()), Map.of(), false);
+		}
+		boolean includeEntries = booleanArgument(arguments, "includeEntries");
+		var books = catalogService.books(principal);
+		var rows = books == null ? List.<com.yourcompany.salesagent.commercial.infrastructure.PriceBookRow>of() : books;
+		var items = rows.stream()
+				.limit(20)
+				.map(b -> {
+					var entryMap = compactMap(
+							"id", b.getId(),
+							"name", b.getName(),
+							"validFrom", b.getValidFrom(),
+							"validUntil", b.getValidUntil(),
+							"active", b.isActive());
+					if (includeEntries) {
+						var detail = catalogService.book(principal, b.getId());
+						var entries = detail == null || detail.entries() == null ? List.of() : detail.entries().stream()
+								.limit(30)
+								.map(e -> compactMap("sku", e.getSku(), "productName", e.getProductName(), "unitPrice", e.getUnitPrice()))
+								.toList();
+						entryMap.put("entries", entries);
+					}
+					return entryMap;
+				})
+				.toList();
+		return new AgentToolOutcome(
+				"查询系统价格表完成，共 " + items.size() + " 张价格表",
+				Map.of("count", items.size(), "priceBooks", items),
+				Map.of(),
+				false);
+	}
+
+	private AgentToolOutcome toolListLeads(AuthPrincipal principal, Map<String, Object> arguments) {
+		if (leadService == null) {
+			return new AgentToolOutcome("销售线索服务未启用", Map.of("leads", List.of()), Map.of(), false);
+		}
+		var keyword = stringArgument(arguments, "keyword");
+		var rawStatus = stringArgument(arguments, "status");
+		LeadStatus status = null;
+		if (StringUtils.hasText(rawStatus)) {
+			try {
+				status = LeadStatus.valueOf(rawStatus.toUpperCase(java.util.Locale.ROOT));
+			}
+			catch (IllegalArgumentException ignored) {
+				status = null;
+			}
+		}
+		var page = leadService.findLeads(principal, keyword == null ? "" : keyword, status, 0, 20);
+		var metrics = leadService.metrics(principal);
+		var items = page == null || page.getRecords() == null
+				? List.<Map<String, Object>>of()
+				: page.getRecords().stream()
+						.map(l -> compactMap(
+								"id", l.id(),
+								"company", l.company(),
+								"industry", l.industry(),
+								"contactName", l.contactName(),
+								"contactEmail", l.contactEmail(),
+								"status", l.status() == null ? null : l.status().name(),
+								"source", l.source() == null ? null : l.source().name(),
+								"ownerName", l.ownerName(),
+								"score", l.score(),
+								"nextAction", l.nextAction()))
+						.toList();
+		long total = page == null ? items.size() : page.getTotal();
+		var out = new LinkedHashMap<String, Object>();
+		out.put("count", items.size());
+		out.put("total", total);
+		if (metrics != null) {
+			out.put("metrics", compactMap(
+					"pending", metrics.pending(),
+					"qualified", metrics.qualified(),
+					"unassigned", metrics.unassigned(),
+					"averageScore", metrics.averageScore()));
+		}
+		out.put("leads", items);
+		return new AgentToolOutcome("查询系统销售线索完成，共 " + total + " 条", out, Map.of(), false);
+	}
+
+	private AgentToolOutcome toolListContracts(AuthPrincipal principal, Map<String, Object> arguments) {
+		if (contractService == null) {
+			return new AgentToolOutcome("合同服务未启用", Map.of("contracts", List.of()), Map.of(), false);
+		}
+		var keyword = stringArgument(arguments, "keyword");
+		var rawStatus = stringArgument(arguments, "status");
+		var status = rawStatus != null && List.of("DRAFT", "SIGNED", "COMPLETED", "CANCELLED").contains(rawStatus.toUpperCase(java.util.Locale.ROOT))
+				? rawStatus.toUpperCase(java.util.Locale.ROOT)
+				: "";
+		var page = contractService.list(principal, keyword == null ? "" : keyword, status, 0, 20);
+		var items = page == null || page.getRecords() == null
+				? List.<Map<String, Object>>of()
+				: page.getRecords().stream()
+						.map(c -> compactMap(
+								"id", c.getId(),
+								"number", c.getNumber(),
+								"name", c.getName(),
+								"customerName", c.getCustomerName(),
+								"status", c.getStatus(),
+								"total", c.getTotal(),
+								"paid", c.getPaid(),
+								"startsOn", c.getStartsOn(),
+								"endsOn", c.getEndsOn()))
+						.toList();
+		long total = page == null ? items.size() : page.getTotal();
+		return new AgentToolOutcome(
+				"查询系统合同完成，共 " + total + " 份合同",
+				Map.of("count", items.size(), "total", total, "contracts", items),
+				Map.of(),
+				false);
+	}
+
+	private AgentToolOutcome toolListReceivables(AuthPrincipal principal, Map<String, Object> arguments) {
+		if (contractService == null) {
+			return new AgentToolOutcome("应收回款服务未启用", Map.of("receivables", List.of()), Map.of(), false);
+		}
+		boolean overdueOnly = booleanArgument(arguments, "overdueOnly");
+		var page = contractService.receivables(principal, overdueOnly, 0, 20);
+		var items = page == null || page.getRecords() == null
+				? List.<Map<String, Object>>of()
+				: page.getRecords().stream()
+						.map(r -> compactMap(
+								"id", r.getId(),
+								"contractNumber", r.getContractNumber(),
+								"customerName", r.getCustomerName(),
+								"name", r.getName(),
+								"amount", r.getAmount(),
+								"paid", r.getPaid(),
+								"dueOn", r.getDueOn(),
+								"status", r.getStatus()))
+						.toList();
+		long total = page == null ? items.size() : page.getTotal();
+		return new AgentToolOutcome(
+				"查询系统" + (overdueOnly ? "逾期" : "应收") + "回款计划完成，共 " + total + " 期",
+				Map.of("count", items.size(), "total", total, "overdueOnly", overdueOnly, "receivables", items),
+				Map.of(),
+				false);
+	}
+
+	private AgentToolOutcome toolCommercialMetrics(AuthPrincipal principal) {
+		if (contractService == null) {
+			return new AgentToolOutcome("商业统计服务未启用", Map.of(), Map.of(), false);
+		}
+		var m = contractService.metrics(principal);
+		var data = m == null ? Map.<String, Object>of() : compactMap(
+				"draftQuotes", m.getDraftQuotes(),
+				"awaitingCustomer", m.getAwaitingCustomer(),
+				"signedAmount", m.getSignedAmount(),
+				"receivable", m.getReceivable(),
+				"overdueAmount", m.getOverdueAmount());
+		return new AgentToolOutcome("已读取当前团队商业指标汇总", data, Map.of(), false);
+	}
+
+	@Transactional(readOnly = true)
+	public AgentPendingWriteActionResponse getPendingWriteAction(AuthPrincipal principal, UUID actionId) {
+		var row = requireAccessibleWriteAction(principal, actionId);
+		return AgentPendingWriteActionResponse.from(row);
+	}
+
+	@Transactional
+	public AgentPendingWriteActionResponse approvePendingWriteAction(AuthPrincipal principal, UUID actionId) {
+		requireAgentWriter(principal);
+		var row = requireAccessibleWriteAction(principal, actionId);
+		if (!"PENDING".equals(row.status())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "该写入操作已处理，当前状态：" + row.status());
+		}
+		var now = clock.instant();
+		if (row.expiresAt() != null && !row.expiresAt().isAfter(now)) {
+			conversationMapper.decidePendingWriteAction(principal.organizationId(), actionId, "FAILED", "该待确认写入操作已过期，请重新向 Agent 发起", now);
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该待确认写入操作已过期，请重新向 Agent 发起");
+		}
+		try {
+			var resultSummary = executeApprovedWriteAction(principal, row);
+			if (conversationMapper.decidePendingWriteAction(principal.organizationId(), actionId, "APPROVED", resultSummary, now) != 1) {
+				throw new ResponseStatusException(HttpStatus.CONFLICT, "该写入操作已被其他请求处理");
+			}
+			var updated = conversationMapper.selectPendingWriteAction(principal.organizationId(), actionId);
+			return AgentPendingWriteActionResponse.from(updated != null ? updated : row);
+		}
+		catch (ResponseStatusException exception) {
+			throw exception;
+		}
+		catch (RuntimeException exception) {
+			var reason = StringUtils.hasText(exception.getMessage()) ? exception.getMessage() : "写入执行失败";
+			conversationMapper.decidePendingWriteAction(principal.organizationId(), actionId, "FAILED", reason, now);
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, reason, exception);
+		}
+	}
+
+	@Transactional
+	public AgentPendingWriteActionResponse rejectPendingWriteAction(AuthPrincipal principal, UUID actionId) {
+		var row = requireAccessibleWriteAction(principal, actionId);
+		if (!"PENDING".equals(row.status())) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "该写入操作已处理，当前状态：" + row.status());
+		}
+		var now = clock.instant();
+		if (conversationMapper.decidePendingWriteAction(principal.organizationId(), actionId, "REJECTED", "用户已人工拒绝写入，未修改系统数据", now) != 1) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "该写入操作已被其他请求处理");
+		}
+		var updated = conversationMapper.selectPendingWriteAction(principal.organizationId(), actionId);
+		return AgentPendingWriteActionResponse.from(updated != null ? updated : row);
+	}
+
+	private AgentPendingWriteActionRow requireAccessibleWriteAction(AuthPrincipal principal, UUID actionId) {
+		var row = conversationMapper.selectPendingWriteAction(principal.organizationId(), actionId);
+		if (row == null) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的待确认写入操作");
+		}
+		boolean isAdmin = "OWNER".equalsIgnoreCase(principal.role()) || "ADMIN".equalsIgnoreCase(principal.role());
+		if (!isAdmin && !Objects.equals(principal.userId(), row.userId()) && !Objects.equals(principal.memberId(), row.memberId())) {
+			throw new AccessDeniedException("仅发起人或团队管理员可审核该写入操作");
+		}
+		return row;
+	}
+
+	private String executeApprovedWriteAction(AuthPrincipal principal, AgentPendingWriteActionRow row) {
+		var args = row.arguments() == null ? Map.<String, Object>of() : row.arguments();
+		return switch (row.toolName()) {
+			case "customer.create" -> createCustomer(principal, customerDraft(args), new ArrayList<>()).content();
+			case "opportunity.create" -> toolCreateOpportunity(principal, args).summary();
+			case "follow_up.create" -> toolCreateFollowUp(principal, args).summary();
+			case "interaction.chat_import" -> importChatAndRunAgent(principal, row.conversationId(), importCommand(args), new ArrayList<>(), AttachmentContext.empty()).content();
+			case "agent.sales_follow_up.run" -> runAgent(principal, row.conversationId(), stringArgument(args, "customerName"), new ArrayList<>(), AttachmentContext.empty()).content();
+			default -> throw new AssistantWorkflowException("不支持的写入操作类型：" + row.toolName());
+		};
+	}
+
+	private AgentToolOutcome proposeCreateCustomer(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		var draft = customerDraft(arguments);
+		if (!StringUtils.hasText(draft.name())) {
+			throw new AssistantWorkflowException("新增客户需要提供客户名称（name）");
+		}
+		var preview = compactMap(
+				"操作类型", "新建客户档案",
+				"客户名称", draft.name(),
+				"行业", draft.industry(),
+				"规模", draft.employeeRange(),
+				"官网", draft.website(),
+				"联系人", draft.contactName(),
+				"联系邮箱", draft.contactEmail(),
+				"联系电话", draft.contactPhone());
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"customer.create",
+				"新建客户：" + draft.name(),
+				"拟在系统中新增客户「" + draft.name() + "」，请核对客户与联系人信息后决定是否写入。",
+				"MEDIUM",
+				arguments,
+				preview);
+	}
+
+	private AgentToolOutcome proposeCreateOpportunity(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		if (opportunityService == null) {
+			throw new AssistantWorkflowException("商机创建服务暂不可用");
+		}
+		var customerName = stringArgument(arguments, "customerName");
+		var name = stringArgument(arguments, "name");
+		var amountText = stringArgument(arguments, "amount");
+		if (!StringUtils.hasText(customerName) || !StringUtils.hasText(name) || !StringUtils.hasText(amountText)) {
+			throw new AssistantWorkflowException("创建商机需要提供 customerName、name 和 amount");
+		}
+		var customer = resolveCustomer(principal, customerName);
+		BigDecimal amount;
+		try {
+			amount = new BigDecimal(amountText.replaceAll("[,，\\s]", ""));
+		}
+		catch (NumberFormatException exception) {
+			throw new AssistantWorkflowException("商机金额格式不正确：" + amountText);
+		}
+		var preview = compactMap(
+				"操作类型", "创建销售商机",
+				"关联客户", customer.name(),
+				"商机名称", name,
+				"预计金额（元）", amount.toPlainString(),
+				"预计成交日", stringArgument(arguments, "expectedCloseDate"),
+				"下一步推进", stringArgument(arguments, "nextStep"));
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"opportunity.create",
+				"创建商机：" + name,
+				"拟为客户「" + customer.name() + "」创建商机「" + name + "」（金额 " + amount.toPlainString() + "），等待人工审核确认。",
+				"MEDIUM",
+				arguments,
+				preview);
+	}
+
+	private AgentToolOutcome proposeCreateFollowUp(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		var customerName = stringArgument(arguments, "customerName");
+		var title = stringArgument(arguments, "title");
+		if (!StringUtils.hasText(customerName) || !StringUtils.hasText(title)) {
+			throw new AssistantWorkflowException("创建跟进任务需要提供 customerName 和 title");
+		}
+		var customer = resolveCustomer(principal, customerName);
+		var preview = compactMap(
+				"操作类型", "创建客户跟进任务",
+				"关联客户", customer.name(),
+				"任务标题", title,
+				"跟进方式", StringUtils.hasText(stringArgument(arguments, "actionType")) ? stringArgument(arguments, "actionType") : "CALL",
+				"计划天数后", StringUtils.hasText(stringArgument(arguments, "dueDays")) ? stringArgument(arguments, "dueDays") + " 天" : "1 天",
+				"跟进说明", stringArgument(arguments, "reason"));
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"follow_up.create",
+				"创建跟进任务：" + title,
+				"拟为客户「" + customer.name() + "」创建跟进任务「" + title + "」，等待人工审核确认。",
+				"MEDIUM",
+				arguments,
+				preview);
+	}
+
+	private AgentToolOutcome proposeImportChat(
+			AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments, AttachmentContext attachments) {
+		requireAgentWriter(principal);
+		var cmd = importCommand(arguments);
+		if (!StringUtils.hasText(cmd.customerName()) || !StringUtils.hasText(cmd.content())) {
+			throw new AssistantWorkflowException("导入聊天记录需要提供 customerName 和 chatContent");
+		}
+		var preview = compactMap(
+				"操作类型", "导入客户聊天记录并分析",
+				"客户名称", cmd.customerName(),
+				"不存在时自动建档", cmd.createCustomer() ? "是" : "否",
+				"聊天内容摘要", truncateText(cmd.content(), 240));
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"interaction.chat_import",
+				"导入聊天记录：" + cmd.customerName(),
+				"拟向客户「" + cmd.customerName() + "」导入聊天记录并触发跟进分析，等待人工审核确认。",
+				"MEDIUM",
+				arguments,
+				preview);
+	}
+
+	private AgentToolOutcome proposeRunFollowUpAgent(
+			AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments, AttachmentContext attachments) {
+		requireAgentWriter(principal);
+		var customerName = stringArgument(arguments, "customerName");
+		var scopeLabel = StringUtils.hasText(customerName) ? "客户「" + customerName + "」" : "近期活跃客户";
+		var preview = compactMap(
+				"操作类型", "运行跟进分析 Agent",
+				"目标范围", scopeLabel);
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"agent.sales_follow_up.run",
+				"运行跟进分析：" + scopeLabel,
+				"拟对" + scopeLabel + "执行跟进分析并写入建议记录，等待人工审核确认。",
+				"MEDIUM",
+				arguments,
+				preview);
+	}
+
+	private AgentToolOutcome createPendingWriteOutcome(
+			AuthPrincipal principal,
+			UUID conversationId,
+			String toolName,
+			String title,
+			String summary,
+			String riskLevel,
+			Map<String, Object> arguments,
+			Map<String, Object> preview) {
+		var id = UUID.randomUUID();
+		var now = clock.instant();
+		var expiresAt = now.plus(WRITE_ACTION_TTL);
+		var safeArgs = arguments == null ? Map.<String, Object>of() : new LinkedHashMap<>(arguments);
+		var safePreview = preview == null ? Map.<String, Object>of() : new LinkedHashMap<>(preview);
+		conversationMapper.insertPendingWriteAction(
+				id,
+				principal.organizationId(),
+				principal.memberId(),
+				principal.userId(),
+				conversationId,
+				toolName,
+				title,
+				summary,
+				riskLevel,
+				safeArgs,
+				safePreview,
+				now,
+				expiresAt);
+		var actionView = compactMap(
+				"id", id,
+				"toolName", toolName,
+				"title", title,
+				"summary", summary,
+				"riskLevel", riskLevel,
+				"preview", safePreview,
+				"status", "PENDING",
+				"createdAt", now,
+				"expiresAt", expiresAt);
+		var message = "已为您准备好写入操作「" + title + "」，但尚未修改系统数据。\n\n请在弹出的审核窗口（或下方确认卡片）中核对字段并点击「确认并写入系统」后执行。";
+		return new AgentToolOutcome(
+				message,
+				Map.of("pendingConfirmation", true, "writeAction", actionView),
+				Map.of("pendingWriteActions", List.of(actionView)),
+				true);
+	}
+
+	private static boolean canWrite(AuthPrincipal principal) {
+		if (principal == null || !StringUtils.hasText(principal.role())) {
+			return false;
+		}
+		var role = principal.role().strip().toUpperCase(java.util.Locale.ROOT);
+		return !"VIEWER".equals(role) && !"GUEST".equals(role);
+	}
+
+	private static void requireAgentWriter(AuthPrincipal principal) {
+		if (!canWrite(principal)) {
+			throw new AccessDeniedException("当前账号仅具备只读权限，无法执行写入操作");
+		}
+	}
+
+	private static List<Map<String, Object>> agentToolsFor(AuthPrincipal principal) {
+		return canWrite(principal) ? AGENT_TOOLS : AGENT_READ_TOOLS;
+	}
+
+	private static List<Map<String, Object>> combineTools(
+			List<Map<String, Object>> first, List<Map<String, Object>> second) {
+		var combined = new ArrayList<Map<String, Object>>(first.size() + second.size());
+		combined.addAll(first);
+		combined.addAll(second);
+		return List.copyOf(combined);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void appendPendingWriteActions(List<Map<String, Object>> target, Map<String, Object> extraData) {
+		var items = extraData.get("pendingWriteActions");
+		if (items instanceof List<?> list) {
+			for (var item : list) {
+				if (item instanceof Map<?, ?> map) {
+					target.add((Map<String, Object>) map);
+				}
+			}
+		}
 	}
 
 	private AgentToolOutcome toolCustomerDetail(AuthPrincipal principal, String customerName) {
@@ -1881,14 +2431,15 @@ public class AssistantChatService {
 		return reply("""
 				当前处于【自主 Agent 模式】（桌面客户端与企业 SVIP 专享）。相比轻辅助模式，我具备以下能力：
 
-				1. 多轮上下文记忆：你可以直接说“查一下他的历史报价”“接着给他们写一封跟进邮件”，无需反复写完整指令。
-				2. 多步自主推理：收到复合目标后，我会自动先查客户档案、聊天记录、商机与报价，再结合企业知识库执行动作。
-				3. 跨模块 CRM 操作：支持创建商机、创建跟进任务、智能撰写结合痛点的个性化跟进邮件（提交高风险审批等待你确认）。
+				1. 全模块系统实时只读：可直接查询系统内的产品目录、价格表、客户、销售线索、商机、报价单、合同、应收回款、商业指标、沟通记录与企业知识库。
+				2. 安全写入人工弹窗审核：默认仅自动执行只读查询；所有写入操作（新建客户、创建商机、创建跟进任务、导入聊天、起草外发邮件等）均会生成待审核方案并弹窗请您确认后才正式写入系统。
+				3. 多轮上下文记忆：支持连续追问与最多 5 步 ReAct 跨模块推理。
 
 				示例指令：
-				- 先查一下云岚科技最近的聊天记录和报价，结合我们的折扣政策，帮我起草一封有针对性的跟进邮件。
-				- 搜索包含“智造”的客户，看看他们目前的商机进度和待办。
-				""", "返回自主 Agent 模式支持的跨模块推理与记忆能力说明。", traces, Map.of("intent", "HELP", "assistantMode", "AGENT"));
+				- 查一下当前系统里有哪些产品和价格表，汇总给新销售看。
+				- 帮我看看当前有哪些逾期应收和进行中的商机，优先该跟进哪家客户？
+				- 先查云岚科技最近的沟通记录与报价，再帮我建一条下周跟进任务（弹窗确认后写入）。
+				""", "返回自主 Agent 模式支持的跨模块只读与人工审核写入能力说明。", traces, Map.of("intent", "HELP", "assistantMode", "AGENT"));
 	}
 
 	private void requireModeAuthorized(AuthPrincipal principal, String mode, boolean desktopClient) {

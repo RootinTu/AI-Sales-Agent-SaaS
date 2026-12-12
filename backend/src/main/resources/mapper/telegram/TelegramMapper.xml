@@ -6,12 +6,15 @@
 
     <select id="selectOrganizationPlanCode" resultType="java.lang.String">
         SELECT CASE
-            WHEN status &lt;&gt; 'ACTIVE' THEN 'STARTER'
-            WHEN plan_expires_at IS NOT NULL AND plan_expires_at &lt;= now() THEN 'STARTER'
-            ELSE plan_code
+            WHEN o.status &lt;&gt; 'ACTIVE' THEN 'STARTER'
+            WHEN o.plan_expires_at IS NOT NULL AND o.plan_expires_at &lt;= now() THEN 'STARTER'
+            WHEN p.customer_service_enabled IS TRUE THEN 'SVIP'
+            WHEN p.code IS NOT NULL AND p.customer_service_enabled IS FALSE THEN 'STARTER'
+            ELSE o.plan_code
         END
-        FROM organization
-        WHERE id = #{organizationId}
+        FROM organization o
+        LEFT JOIN platform_subscription_plan p ON p.code = o.plan_code
+        WHERE o.id = #{organizationId}
         LIMIT 1
     </select>
 

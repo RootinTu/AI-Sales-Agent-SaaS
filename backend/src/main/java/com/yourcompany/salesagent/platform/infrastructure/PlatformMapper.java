@@ -1,6 +1,7 @@
 package com.yourcompany.salesagent.platform.infrastructure;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.apache.ibatis.annotations.Mapper;
@@ -54,6 +55,20 @@ public interface PlatformMapper {
 			@Param("organizationId") UUID organizationId,
 			@Param("userId") UUID userId,
 			@Param("now") Instant now);
+
+	List<PlatformPlanRow> selectPlans();
+
+	PlatformPlanRow selectPlanByCode(@Param("code") String code);
+
+	int countTenantsByPlan(@Param("code") String code);
+
+	int countLicenseCodesByPlan(@Param("code") String code);
+
+	int insertPlan(PlatformPlanRow row);
+
+	int updatePlan(PlatformPlanRow row);
+
+	int deletePlan(@Param("code") String code);
 
 	record PlatformOverviewRow(
 			long totalTenants,
