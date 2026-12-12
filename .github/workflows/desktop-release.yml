@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.19"
+        default: "desktop-v2.0.20"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,11 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.19。
+            AI Sales Agent 2.0.20。
 
-            - 优化自主 Agent「工具能力与知识范围（23 项）」界面展示：将全部英文工具标识改为中文能力名称（悬停仍可查看原始工具标识），并将分组标题中文化，提升业务人员可读性。
+            - 自主 Agent 工具集扩展至 33 项（16 项只读 + 17 项受控写入/外发），新增 `catalog_settings.get`、`product.batch_create`（支持批量新增产品并衔接自动编码与单位校验）、`product.update`、`price_book.create`、`lead.create`、`lead.convert`、`customer.update`、`opportunity.update_stage`、`quote.create`（提议阶段后端精确算税预览）、`follow_up.complete`。
+            - 按角色分级开放工具：只读角色仅开放只读工具，普通销售开放标准 CRM 写入（全部强制弹窗人工审核），产品与价格表写入仅限经理/管理员并强制弹窗人工审核。
+            - 写入审核弹窗与聊天内确认卡片新增批量明细表格预览，并在批准写入后自动刷新商业与业务列表缓存；工具能力与知识范围同步更新为 33 项全中文展示。
 
-            完整发布说明见仓库 docs/releases/2.0.19.md。
+            完整发布说明见仓库 docs/releases/2.0.20.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
