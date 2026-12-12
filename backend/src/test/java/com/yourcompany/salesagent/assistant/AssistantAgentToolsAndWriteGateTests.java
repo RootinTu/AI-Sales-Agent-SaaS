@@ -48,6 +48,7 @@ import com.yourcompany.salesagent.assistant.infrastructure.AgentPendingWriteActi
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationRow;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.commercial.api.CommercialResponses;
 import com.yourcompany.salesagent.commercial.application.CatalogService;
 import com.yourcompany.salesagent.commercial.application.ContractService;
 import com.yourcompany.salesagent.commercial.application.QuoteService;
@@ -285,5 +286,81 @@ class AssistantAgentToolsAndWriteGateTests {
 
 		assertThatThrownBy(() -> service.approvePendingWriteAction(viewer, UUID.randomUUID()))
 				.isInstanceOf(AccessDeniedException.class);
+	}
+
+	@Test
+	void batchCreateProductsProposesPendingTableAndOnlySavesAfterApproval() {
+		var manager = principal("OWNER");
+		when(mapper.selectOrganizationPlanCode(manager.organizationId())).thenReturn("SVIP");
+		when(catalogService.catalogSettings(manager)).thenReturn(new CommercialResponses.CatalogSettings(
+				new CommercialResponses.ProductCodeRuleView(true, "CXY", "YYYYMMDD", "-", 8, 6L, true, "CXY-20261212-00000006", NOW),
+				List.of()));
+
+		var items = List.of(
+				Map.<String, Object>of("name", "AI 模型 Token 流量加油包", "unit", "套", "listPrice", "1800", "taxRate", "6", "description", "1000万 Tokens"),
+				Map.<String, Object>of("name", "企业知识库高级容量包", "unit", "年", "listPrice", "3600", "taxRate", "6", "description", "+10GB"));
+
+		when(modelClient.planAgentStep(any(), anyString(), eq("AGENT"), anyMap(), anyList(), anyList(), anyList()))
+				.thenReturn(new AiOrchestrationClient.AgentStepPlan(
+						"BUSINESS_ACTION", "批量提交 2 项新产品待人工审核", "", "product.batch_create",
+						Map.of("items", items), 0.96, true, List.of(), null, null, null));
+
+		var request = new AssistantChatRequest(null, "帮我新增这两个产品", List.of(), "DESKTOP", "AGENT", null, "LOCAL", List.of());
+		var response = service.chat(manager, request, true);
+
+		verify(catalogService, never()).saveProduct(any(), any(), any());
+		var idCaptor = ArgumentCaptor.forClass(UUID.class);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> argsCaptor = ArgumentCaptor.forClass(Map.class);
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> previewCaptor = ArgumentCaptor.forClass(Map.class);
+		verify(mapper).insertPendingWriteAction(
+				idCaptor.capture(), eq(manager.organizationId()), eq(manager.memberId()), eq(manager.userId()),
+				any(), eq("product.batch_create"), eq("批量新增产品（共 2 项）"), anyString(), eq("HIGH"),
+				argsCaptor.capture(), previewCaptor.capture(), eq(NOW), any());
+		assertThat(previewCaptor.getValue()).containsKey("明细清单");
+		assertThat(response.data()).containsKey("pendingWriteActions");
+
+		var actionId = idCaptor.getValue();
+		var pendingRow = new AgentPendingWriteActionRow(
+				actionId, manager.organizationId(), manager.memberId(), manager.userId(), null,
+				"product.batch_create", "批量新增产品（共 2 项）", "拟写入 2 项", "HIGH",
+				argsCaptor.getValue(), previewCaptor.getValue(), "PENDING", null, NOW, null, NOW.plusSeconds(3600));
+		var approvedRow = new AgentPendingWriteActionRow(
+				actionId, manager.organizationId(), manager.memberId(), manager.userId(), null,
+				"product.batch_create", "批量新增产品（共 2 项）", "拟写入 2 项", "HIGH",
+				argsCaptor.getValue(), previewCaptor.getValue(), "APPROVED", "已成功写入 2 项产品", NOW, NOW, NOW.plusSeconds(3600));
+		when(mapper.selectPendingWriteAction(manager.organizationId(), actionId)).thenReturn(pendingRow, approvedRow);
+		when(mapper.decidePendingWriteAction(eq(manager.organizationId()), eq(actionId), eq("APPROVED"), anyString(), eq(NOW))).thenReturn(1);
+		when(catalogService.saveProduct(eq(manager), eq(null), any())).thenAnswer(inv -> {
+			var input = inv.getArgument(2, com.yourcompany.salesagent.commercial.api.CatalogRequests.Product.class);
+			var row = new ProductRow();
+			row.setId(UUID.randomUUID());
+			row.setSku("CXY-20261212-00000006");
+			row.setName(input.name());
+			return row;
+		});
+
+		var approved = service.approvePendingWriteAction(manager, actionId);
+		assertThat(approved.status()).isEqualTo("APPROVED");
+		verify(catalogService, org.mockito.Mockito.times(2)).saveProduct(eq(manager), eq(null), any());
+	}
+
+	@Test
+	void salesRoleReceivesStandardWriteToolsButNotManagerCatalogWriteTools() {
+		var sales = principal("SALES");
+		when(mapper.selectOrganizationPlanCode(sales.organizationId())).thenReturn("SVIP");
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<Map<String, Object>>> toolsCaptor = ArgumentCaptor.forClass(List.class);
+		when(modelClient.planAgentStep(any(), anyString(), eq("AGENT"), anyMap(), toolsCaptor.capture(), anyList(), anyList()))
+				.thenReturn(new AiOrchestrationClient.AgentStepPlan(
+						"ANSWER", "完成", "已查看。", null, Map.of(), 0.9, false, List.of(), null, null, null));
+
+		service.chat(sales, new AssistantChatRequest(null, "查一下产品", List.of(), "DESKTOP", "AGENT", null, "LOCAL", List.of()), true);
+
+		var toolNames = toolsCaptor.getValue().stream().map(t -> String.valueOf(t.get("name"))).toList();
+		assertThat(toolNames).contains("product.list", "catalog_settings.get", "lead.create", "lead.convert", "customer.update", "opportunity.update_stage", "quote.create", "follow_up.complete");
+		assertThat(toolNames).doesNotContain("product.batch_create", "product.update", "price_book.create");
 	}
 }

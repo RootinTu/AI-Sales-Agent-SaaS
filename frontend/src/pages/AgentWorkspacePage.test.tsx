@@ -549,7 +549,11 @@ describe('AgentWorkspacePage', () => {
       title: '创建商机：10kW 逆变器采购',
       summary: '拟为客户「云岚科技」创建商机，等待人工审核确认。',
       riskLevel: 'MEDIUM',
-      preview: { 操作类型: '创建销售商机', 关联客户: '云岚科技', '预计金额（元）': '82000' },
+      preview: {
+        操作类型: '批量新增产品目录',
+        新增数量: '1 项',
+        明细清单: [{ 产品名称: '10kW 逆变器采购', 计价单位: '台', 未税单价: '¥82000' }],
+      },
       status: 'PENDING' as const,
       resultSummary: null,
       createdAt: new Date().toISOString(),
@@ -586,7 +590,8 @@ describe('AgentWorkspacePage', () => {
     const dialog = await screen.findByRole('dialog', { name: '自主 Agent 写入操作人工审核' })
     expect(dialog).toBeInTheDocument()
     expect(dialog).toHaveTextContent('创建商机：10kW 逆变器采购')
-    expect(dialog).toHaveTextContent('82000')
+    expect(dialog).toHaveTextContent('明细清单（共 1 条）')
+    expect(dialog).toHaveTextContent('¥82000')
 
     const confirmButtons = screen.getAllByRole('button', { name: '确认并写入系统' })
     await user.click(confirmButtons[confirmButtons.length - 1])

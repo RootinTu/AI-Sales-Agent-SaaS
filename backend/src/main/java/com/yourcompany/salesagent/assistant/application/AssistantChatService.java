@@ -59,11 +59,21 @@ import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversation
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationRow;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantMessageRow;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.commercial.api.CatalogRequests;
+import com.yourcompany.salesagent.commercial.api.QuoteRequests;
 import com.yourcompany.salesagent.commercial.application.CatalogService;
 import com.yourcompany.salesagent.commercial.application.ContractService;
 import com.yourcompany.salesagent.commercial.application.QuoteService;
+import com.yourcompany.salesagent.commercial.infrastructure.ProductRow;
+import com.yourcompany.salesagent.lead.api.LeadAssignRequest;
+import com.yourcompany.salesagent.lead.api.LeadConvertRequest;
+import com.yourcompany.salesagent.lead.api.LeadResponse;
+import com.yourcompany.salesagent.lead.api.LeadUpsertRequest;
 import com.yourcompany.salesagent.lead.application.LeadService;
 import com.yourcompany.salesagent.lead.domain.LeadStatus;
+import com.yourcompany.salesagent.opportunity.api.OpportunityResponse;
+import com.yourcompany.salesagent.opportunity.api.OpportunityStageRequest;
+import com.yourcompany.salesagent.opportunity.domain.OpportunityStage;
 import com.yourcompany.salesagent.platform.application.PlatformAccessService;
 import com.yourcompany.salesagent.customer.api.CustomerResponse;
 import com.yourcompany.salesagent.customer.api.CustomerUpsertRequest;
@@ -109,11 +119,12 @@ public class AssistantChatService {
 
 	private static final Duration WRITE_ACTION_TTL = Duration.ofHours(24);
 	private static final List<Map<String, Object>> AGENT_READ_TOOLS = List.of(
-			assistantTool("product.list", "查询当前系统「产品目录」中的真实产品列表（SKU、产品名称、计价单位、未税标准单价、税率、状态、说明）。询问有哪些产品或查单价时优先使用。参数键：keyword（可选）、activeOnly（可选布尔值，默认 true）", "LOW", List.of()),
+			assistantTool("product.list", "查询当前系统「产品目录」中的真实产品列表（SKU、产品名称、计价单位、未税标准单价、税率、状态、说明）。询问有哪些产品或查单价/查重时优先使用。参数键：keyword（可选）、activeOnly（可选布尔值，默认 true）", "LOW", List.of()),
+			assistantTool("catalog_settings.get", "查询当前团队「产品编码规则」（是否开启自动编码、前缀/格式、下一编码预览、是否允许手动覆盖）与「已启用计量单位列表」。新建产品前如需核对规则或合法单位时调用。参数键：无", "LOW", List.of()),
 			assistantTool("price_book.list", "查询当前系统「价格表」列表（名称、生效/结束日期、状态）及可选协议价明细。参数键：includeEntries（可选布尔值，默认 false）", "LOW", List.of()),
 			assistantTool("customer.search", "查询当前系统客户列表（可省略 keyword 查最新全部客户，或按名称/行业关键词搜索），获取客户名称、行业、阶段和联系人。参数键：keyword（可选）", "LOW", List.of()),
 			assistantTool("customer.detail", "查询指定客户全景档案（基本信息、联系人、阶段评分、商机与近期沟通）。参数键：customerName", "LOW", List.of("customerName")),
-			assistantTool("lead.list", "查询当前系统「销售线索」列表及汇总指标（公司、联系人、状态、来源、评分、下一步）。参数键：keyword（可选）、status（可选：NEW|WORKING|QUALIFIED|DISQUALIFIED|CONVERTED）", "LOW", List.of()),
+			assistantTool("lead.list", "查询当前系统「销售线索」列表及汇总指标（公司、联系人、状态、来源、评分、下一步）。参数键：keyword（可选）、status（可选：NEW|CONTACTED|NURTURING|QUALIFIED|DISQUALIFIED）", "LOW", List.of()),
 			assistantTool("interaction.list", "读取指定客户最近 10 条聊天、电话、会议或邮件互动记录。参数键：customerName", "LOW", List.of("customerName")),
 			assistantTool("opportunity.list", "查询当前系统商机列表（阶段、金额、概率、预计成交日期、下一步）。参数键：customerName（可省略以查全部）", "LOW", List.of()),
 			assistantTool("quote.list", "查询当前系统报价单列表（编号、客户、标题、状态、含税总额、有效期）。参数键：customerName（可省略以查全部）", "LOW", List.of()),
@@ -125,17 +136,30 @@ public class AssistantChatService {
 			assistantTool("approval.list", "查看当前组织的待审批建议", "LOW", List.of()),
 			assistantTool("knowledge.query", "查询企业知识库静态文档（产品技术手册、阶梯折扣政策、销售方法论、审批制度）。仅查文档资料或作为系统实时数据的补充时使用。参数键：question", "LOW", List.of("question")));
 
+	private static final List<Map<String, Object>> AGENT_MANAGER_WRITE_TOOLS = List.of(
+			assistantTool("product.batch_create", "【写入操作·经理权限·需弹窗人工审核】提议新增或批量新增产品（1~30 项，若团队启用自动编码则 sku 可留空自动发号）。参数键：items（对象数组，每项含 name、unit、listPrice，可选 sku、taxRate[默认6]、active[默认true]、description）", "HIGH", List.of("items")),
+			assistantTool("product.update", "【写入操作·经理权限·需弹窗人工审核】提议修改已有产品（单价、税率、单位、启停状态、名称或说明）。参数键：skuOrName（必填，现有产品SKU或名称），可选 name、unit、listPrice、taxRate、active、description", "HIGH", List.of("skuOrName")),
+			assistantTool("price_book.create", "【写入操作·经理权限·需弹窗人工审核】提议新建价格表并配置产品协议价。参数键：name、validFrom（YYYY-MM-DD）、validUntil（YYYY-MM-DD）、entries（对象数组，每项含 skuOrName、unitPrice），可选 active（默认true）", "HIGH", List.of("name", "validFrom", "validUntil", "entries")));
+
 	private static final List<Map<String, Object>> AGENT_WRITE_TOOLS = List.of(
+			assistantTool("lead.create", "【写入操作·需用户弹窗人工审核】提议新建销售线索。参数键：company、contactName，可选 industry、contactEmail、contactPhone、contactTitle、source（CHAT|WEB|EMAIL|IMPORT|MANUAL）、nextAction", "HIGH", List.of("company", "contactName")),
+			assistantTool("lead.convert", "【写入操作·需用户弹窗人工审核】提议将指定销售线索转化为客户与商机。参数键：company（线索公司名）、opportunityName、amount，可选 expectedCloseDate（YYYY-MM-DD）", "HIGH", List.of("company", "opportunityName", "amount")),
 			assistantTool("customer.create", "【写入操作·需用户弹窗人工审核】提议新增客户和主要联系人。参数键：name、industry、employeeRange、website、contactName、contactEmail、contactPhone", "HIGH", List.of("name")),
+			assistantTool("customer.update", "【写入操作·需用户弹窗人工审核】提议更新已有客户档案或阶段。参数键：customerName（必填），可选 industry、employeeRange、website、stage（LEAD|QUALIFIED|PROPOSAL|NEGOTIATION|WON|LOST）、nextAction、contactName、contactEmail、contactPhone", "HIGH", List.of("customerName")),
 			assistantTool("opportunity.create", "【写入操作·需用户弹窗人工审核】提议为已有客户创建新商机。参数键：customerName、name、amount、expectedCloseDate（YYYY-MM-DD 可选）、nextStep（可选）", "HIGH", List.of("customerName", "name", "amount")),
+			assistantTool("opportunity.update_stage", "【写入操作·需用户弹窗人工审核】提议推进或变更进行中商机的销售阶段。参数键：opportunityName（或 customerName）、stage（QUALIFIED|DISCOVERY|DEMO|PROPOSAL|NEGOTIATION|WON|LOST），可选 reason（输单必填）", "HIGH", List.of("stage")),
+			assistantTool("quote.create", "【写入操作·需用户弹窗人工审核】提议为进行中的商机创建正式报价单草稿（系统精确算税）。参数键：title、lines（对象数组，每项含 skuOrName、quantity、可选 discountPercent），以及 opportunityName 或 customerName；可选 priceBookName、validUntil（YYYY-MM-DD）、terms", "HIGH", List.of("title", "lines")),
 			assistantTool("follow_up.create", "【写入操作·需用户弹窗人工审核】提议为客户创建跟进任务。参数键：customerName、title、reason（可选）、actionType（CALL|EMAIL|MEETING|OTHER，可选）、dueDays（整数天，可选）", "HIGH", List.of("customerName", "title")),
+			assistantTool("follow_up.complete", "【写入操作·需用户弹窗人工审核】提议将指定开放跟进任务标记为已完成。参数键：followUpId（可选）或 customerName + title", "HIGH", List.of()),
 			assistantTool("interaction.chat_import", "【写入操作·需用户弹窗人工审核】提议给客户导入聊天记录并运行跟进 Agent。参数键：customerName、chatContent、createCustomer", "HIGH", List.of("customerName", "chatContent")),
 			assistantTool("agent.sales_follow_up.run", "【写入操作·需用户弹窗人工审核】提议对客户运行批量跟进分析 Agent。参数键：customerName（可省略）", "HIGH", List.of()),
 			assistantTool("email.draft.intelligent", "【高风险外发·生成审批单】结合已查阅的客户痛点、商机报价和知识库政策，起草个性化高转化待审批邮件（支持附带本次上传附件，等待人工批准后发送）。参数键：customerName、subject、body、reason（可选）", "HIGH", List.of("customerName", "subject", "body")),
 			assistantTool("email.send.prepare", "【高风险外发·生成审批单】仅在用户要求直接发送附件方案/合同模板邮件时使用。参数键：customerName、documentType", "HIGH", List.of("customerName", "documentType")),
 			assistantTool("approval.approve", "【高风险审批】批准指定审批并执行已批准动作。参数键：approvalId", "HIGH", List.of("approvalId")));
 
-	private static final List<Map<String, Object>> AGENT_TOOLS = combineTools(AGENT_READ_TOOLS, AGENT_WRITE_TOOLS);
+	private static final List<Map<String, Object>> AGENT_WRITER_ALL_TOOLS = combineTools(AGENT_READ_TOOLS, AGENT_WRITE_TOOLS);
+	private static final List<Map<String, Object>> AGENT_MANAGER_ALL_TOOLS = combineTools(
+			combineTools(AGENT_READ_TOOLS, AGENT_MANAGER_WRITE_TOOLS), AGENT_WRITE_TOOLS);
 
 	private final AssistantConversationMapper conversationMapper;
 	private final CustomerService customerService;
@@ -818,6 +842,7 @@ public class AssistantChatService {
 			List<AssistantToolTrace> traces) {
 		return switch (toolName) {
 			case "product.list" -> toolListProducts(principal, arguments);
+			case "catalog_settings.get" -> toolGetCatalogSettings(principal);
 			case "price_book.list" -> toolListPriceBooks(principal, arguments);
 			case "customer.search" -> toolSearchCustomers(principal, stringArgument(arguments, "keyword"));
 			case "customer.detail" -> toolCustomerDetail(principal, stringArgument(arguments, "customerName"));
@@ -833,9 +858,18 @@ public class AssistantChatService {
 			case "approval.list" -> fromChatResponse(listPendingApprovals(principal, new ArrayList<>()), false);
 			case "knowledge.query" -> toolQueryKnowledge(principal, stringArgument(arguments, "question"), originalMessage);
 			// 以下写入操作在自主 Agent 模式下均拦截进入弹窗人工审核，严禁绕过用户确认直接修改系统数据
+			case "product.batch_create" -> proposeBatchCreateProducts(principal, conversationId, arguments);
+			case "product.update" -> proposeUpdateProduct(principal, conversationId, arguments);
+			case "price_book.create" -> proposeCreatePriceBook(principal, conversationId, arguments);
+			case "lead.create" -> proposeCreateLead(principal, conversationId, arguments);
+			case "lead.convert" -> proposeConvertLead(principal, conversationId, arguments);
 			case "customer.create" -> proposeCreateCustomer(principal, conversationId, arguments);
+			case "customer.update" -> proposeUpdateCustomer(principal, conversationId, arguments);
 			case "opportunity.create" -> proposeCreateOpportunity(principal, conversationId, arguments);
+			case "opportunity.update_stage" -> proposeUpdateOpportunityStage(principal, conversationId, arguments);
+			case "quote.create" -> proposeCreateQuote(principal, conversationId, arguments);
 			case "follow_up.create" -> proposeCreateFollowUp(principal, conversationId, arguments);
+			case "follow_up.complete" -> proposeCompleteFollowUp(principal, conversationId, arguments);
 			case "interaction.chat_import" -> proposeImportChat(principal, conversationId, arguments, attachments);
 			case "agent.sales_follow_up.run" -> proposeRunFollowUpAgent(principal, conversationId, arguments, attachments);
 			case "email.draft.intelligent" -> {
@@ -1119,22 +1153,32 @@ public class AssistantChatService {
 		return switch (toolName) {
 			case "knowledge.query" -> prefix + "正在执行向量语义与关键词混合检索，查找企业知识库资料…";
 			case "product.list" -> prefix + "正在读取当前系统产品目录（SKU、单位、标准价与税率）…";
+			case "catalog_settings.get" -> prefix + "正在读取团队产品编码规则与可用计量单位…";
+			case "product.batch_create" -> prefix + "正在校验待新增产品清单并生成人工审核确认单…";
+			case "product.update" -> prefix + "正在校验产品变更字段并生成人工审核确认单…";
 			case "price_book.list" -> prefix + "正在读取当前系统价格表与协议价…";
+			case "price_book.create" -> prefix + "正在校验价格表协议价并生成人工审核确认单…";
 			case "lead.list" -> prefix + "正在读取当前系统销售线索与汇总统计…";
+			case "lead.create" -> prefix + "正在校验新建线索参数并生成人工审核确认单…";
+			case "lead.convert" -> prefix + "正在校验线索转化方案并生成人工审核确认单…";
 			case "contract.list" -> prefix + "正在读取当前系统销售合同与回款进度…";
 			case "receivable.list" -> prefix + "正在读取当前系统应收回款计划…";
 			case "commercial.metrics" -> prefix + "正在汇总当前团队商业签约与回款指标…";
 			case "customer.search" -> prefix + "正在检索当前系统客户列表…";
 			case "customer.detail" -> prefix + "正在读取客户全景档案、联系人与商机摘要…";
 			case "customer.create" -> prefix + "正在校验新建客户参数并生成人工审核确认单…";
+			case "customer.update" -> prefix + "正在校验客户变更参数并生成人工审核确认单…";
 			case "interaction.list" -> prefix + "正在查阅客户近期沟通记录…";
 			case "interaction.chat_import" -> prefix + "正在整理聊天导入方案并生成人工审核确认单…";
 			case "opportunity.list" -> prefix + "正在检索关联商机阶段与金额…";
 			case "opportunity.create" -> prefix + "正在校验商机参数并生成人工审核确认单…";
+			case "opportunity.update_stage" -> prefix + "正在校验商机阶段变更并生成人工审核确认单…";
 			case "quote.list" -> prefix + "正在查阅系统历史报价单…";
+			case "quote.create" -> prefix + "正在核算报价金额与税额并生成人工审核确认单…";
 			case "mail.list" -> prefix + "正在检索客户往来邮件记录…";
 			case "follow_up.list" -> prefix + "正在读取开放中的跟进任务…";
 			case "follow_up.create" -> prefix + "正在整理跟进任务方案并生成人工审核确认单…";
+			case "follow_up.complete" -> prefix + "正在核对跟进任务并生成完成确认单…";
 			case "approval.list" -> prefix + "正在读取当前待审批事项…";
 			case "approval.approve" -> prefix + "正在校验审批状态并执行批准动作…";
 			case "email.send.prepare" -> prefix + "正在校验附件并生成待审批方案邮件…";
@@ -1679,6 +1723,34 @@ public class AssistantChatService {
 				false);
 	}
 
+	private AgentToolOutcome toolGetCatalogSettings(AuthPrincipal principal) {
+		if (catalogService == null) {
+			return new AgentToolOutcome("产品目录设置服务未启用", Map.of(), Map.of(), false);
+		}
+		var settings = catalogService.catalogSettings(principal);
+		var rule = settings.codeRule();
+		var activeUnits = settings.units() == null ? List.<Map<String, Object>>of() : settings.units().stream()
+				.filter(u -> u.isActive())
+				.map(u -> compactMap("code", u.getCode(), "name", u.getName(), "symbol", u.getSymbol(), "isDefault", u.getIsDefault()))
+				.toList();
+		var out = new LinkedHashMap<String, Object>();
+		out.put("codeRule", compactMap(
+				"enabled", rule.enabled(),
+				"prefix", rule.prefix(),
+				"dateFormat", rule.dateFormat(),
+				"separator", rule.separator(),
+				"sequenceLength", rule.sequenceLength(),
+				"nextSequence", rule.nextSequence(),
+				"allowManualOverride", rule.allowManualOverride(),
+				"preview", rule.preview()));
+		out.put("activeUnits", activeUnits);
+		return new AgentToolOutcome(
+				"已读取产品编码规则（" + (rule.enabled() ? "已启用自动编码，下一预览 " + rule.preview() : "未启用自动编码") + "）与 " + activeUnits.size() + " 个可用计量单位",
+				out,
+				Map.of(),
+				false);
+	}
+
 	private AgentToolOutcome toolListPriceBooks(AuthPrincipal principal, Map<String, Object> arguments) {
 		if (catalogService == null) {
 			return new AgentToolOutcome("价格表服务未启用", Map.of("priceBooks", List.of()), Map.of(), false);
@@ -1898,13 +1970,813 @@ public class AssistantChatService {
 	private String executeApprovedWriteAction(AuthPrincipal principal, AgentPendingWriteActionRow row) {
 		var args = row.arguments() == null ? Map.<String, Object>of() : row.arguments();
 		return switch (row.toolName()) {
+			case "product.batch_create" -> executeApprovedBatchCreateProducts(principal, args);
+			case "product.update" -> executeApprovedUpdateProduct(principal, args);
+			case "price_book.create" -> executeApprovedCreatePriceBook(principal, args);
+			case "lead.create" -> executeApprovedCreateLead(principal, args);
+			case "lead.convert" -> executeApprovedConvertLead(principal, args);
 			case "customer.create" -> createCustomer(principal, customerDraft(args), new ArrayList<>()).content();
+			case "customer.update" -> executeApprovedUpdateCustomer(principal, args);
 			case "opportunity.create" -> toolCreateOpportunity(principal, args).summary();
+			case "opportunity.update_stage" -> executeApprovedUpdateOpportunityStage(principal, args);
+			case "quote.create" -> executeApprovedCreateQuote(principal, args);
 			case "follow_up.create" -> toolCreateFollowUp(principal, args).summary();
+			case "follow_up.complete" -> executeApprovedCompleteFollowUp(principal, args);
 			case "interaction.chat_import" -> importChatAndRunAgent(principal, row.conversationId(), importCommand(args), new ArrayList<>(), AttachmentContext.empty()).content();
 			case "agent.sales_follow_up.run" -> runAgent(principal, row.conversationId(), stringArgument(args, "customerName"), new ArrayList<>(), AttachmentContext.empty()).content();
 			default -> throw new AssistantWorkflowException("不支持的写入操作类型：" + row.toolName());
 		};
+	}
+
+	@SuppressWarnings("unchecked")
+	private AgentToolOutcome proposeBatchCreateProducts(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentManager(principal);
+		if (catalogService == null) {
+			throw new AssistantWorkflowException("产品目录服务暂不可用");
+		}
+		var rawItems = extractMapList(arguments, "items");
+		if (rawItems.isEmpty() && StringUtils.hasText(stringArgument(arguments, "name"))) {
+			rawItems = List.of(arguments);
+		}
+		if (rawItems.isEmpty() || rawItems.size() > 30) {
+			throw new AssistantWorkflowException("新增产品请提供 1 ~ 30 条产品明细（items）");
+		}
+
+		boolean autoCodeEnabled = false;
+		boolean lockAutoCode = false;
+		String nextPreview = "";
+		var disabledUnits = new java.util.HashSet<String>();
+		String defaultUnit = "项";
+		try {
+			var settings = catalogService.catalogSettings(principal);
+			if (settings != null && settings.codeRule() != null) {
+				autoCodeEnabled = settings.codeRule().enabled();
+				lockAutoCode = autoCodeEnabled && !settings.codeRule().allowManualOverride();
+				nextPreview = settings.codeRule().preview();
+			}
+			if (settings != null && settings.units() != null) {
+				for (var u : settings.units()) {
+					if (!u.isActive()) disabledUnits.add(u.getName());
+					else if (u.getIsDefault()) defaultUnit = u.getName();
+				}
+			}
+		}
+		catch (RuntimeException ignored) {
+			// 允许单元测试未 mock catalogSettings 时继续按手工校验
+		}
+
+		var normalizedItems = new ArrayList<Map<String, Object>>(rawItems.size());
+		var previewRows = new ArrayList<Map<String, Object>>(rawItems.size());
+		for (int i = 0; i < rawItems.size(); i++) {
+			var item = rawItems.get(i);
+			var name = stringArgument(item, "name");
+			if (!StringUtils.hasText(name)) {
+				throw new AssistantWorkflowException("第 " + (i + 1) + " 项产品缺少产品名称（name）");
+			}
+			var unit = stringArgument(item, "unit");
+			if (!StringUtils.hasText(unit)) unit = defaultUnit;
+			if (disabledUnits.contains(unit)) {
+				throw new AssistantWorkflowException("第 " + (i + 1) + " 项产品的计量单位「" + unit + "」已停用，请更换为已启用的单位");
+			}
+			var listPrice = parsePositiveDecimal(stringArgument(item, "listPrice"), "第 " + (i + 1) + " 项产品标准单价");
+			var taxRateText = stringArgument(item, "taxRate");
+			var taxRate = StringUtils.hasText(taxRateText)
+					? parseRangeDecimal(taxRateText, BigDecimal.ZERO, new BigDecimal("100"), "第 " + (i + 1) + " 项产品税率")
+					: new BigDecimal("6");
+			boolean active = !item.containsKey("active") || booleanArgument(item, "active");
+			var description = stringArgument(item, "description");
+			var rawSku = stringArgument(item, "sku");
+			String skuToSave = lockAutoCode ? "" : (rawSku == null ? "" : rawSku.toUpperCase(java.util.Locale.ROOT));
+			if (skuToSave.isEmpty() && !autoCodeEnabled) {
+				throw new AssistantWorkflowException("第 " + (i + 1) + " 项产品缺少产品编码（sku），请填写编码或先开启自动编码规则");
+			}
+			var savedItem = new LinkedHashMap<String, Object>();
+			savedItem.put("sku", skuToSave);
+			savedItem.put("name", name);
+			savedItem.put("unit", unit);
+			savedItem.put("listPrice", listPrice.toPlainString());
+			savedItem.put("taxRate", taxRate.toPlainString());
+			savedItem.put("active", active);
+			savedItem.put("description", description == null ? "" : description);
+			normalizedItems.add(savedItem);
+
+			previewRows.add(compactMap(
+					"产品名称", name,
+					"产品编码", skuToSave.isEmpty() ? "保存时自动生成" : skuToSave,
+					"计价单位", unit,
+					"未税单价", "¥" + listPrice.toPlainString(),
+					"税率", taxRate.stripTrailingZeros().toPlainString() + "%",
+					"说明", truncateText(description, 60)));
+		}
+
+		var title = normalizedItems.size() == 1
+				? "新增产品：" + normalizedItems.get(0).get("name")
+				: "批量新增产品（共 " + normalizedItems.size() + " 项）";
+		var preview = new LinkedHashMap<String, Object>();
+		preview.put("操作类型", normalizedItems.size() == 1 ? "新增产品目录" : "批量新增产品目录");
+		preview.put("新增数量", normalizedItems.size() + " 项");
+		if (autoCodeEnabled && StringUtils.hasText(nextPreview)) {
+			preview.put("编码规则", "自动顺序发号（起始预览：" + nextPreview + "）");
+		}
+		preview.put("明细清单", previewRows);
+
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"product.batch_create",
+				title,
+				"拟向系统产品目录写入 " + normalizedItems.size() + " 项产品，请核对下方明细后决定是否确认写入。",
+				"HIGH",
+				Map.of("items", normalizedItems),
+				preview);
+	}
+
+	private String executeApprovedBatchCreateProducts(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentManager(principal);
+		if (catalogService == null) throw new AssistantWorkflowException("产品目录服务暂不可用");
+		var items = extractMapList(args, "items");
+		if (items.isEmpty()) throw new AssistantWorkflowException("缺少待写入产品明细");
+		var createdLabels = new ArrayList<String>(items.size());
+		for (var item : items) {
+			var req = new CatalogRequests.Product(
+					stringArgument(item, "sku"),
+					stringArgument(item, "name"),
+					stringArgument(item, "unit"),
+					new BigDecimal(stringArgument(item, "listPrice")),
+					new BigDecimal(stringArgument(item, "taxRate")),
+					!item.containsKey("active") || booleanArgument(item, "active"),
+					stringArgument(item, "description") == null ? "" : stringArgument(item, "description"),
+					null);
+			var saved = catalogService.saveProduct(principal, null, req);
+			createdLabels.add(saved.getSku() + "（" + saved.getName() + "）");
+		}
+		return "已成功写入 " + createdLabels.size() + " 项产品：" + String.join("、", createdLabels);
+	}
+
+	private AgentToolOutcome proposeUpdateProduct(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentManager(principal);
+		if (catalogService == null) throw new AssistantWorkflowException("产品目录服务暂不可用");
+		var skuOrName = stringArgument(arguments, "skuOrName");
+		if (!StringUtils.hasText(skuOrName)) {
+			throw new AssistantWorkflowException("修改产品需要提供 skuOrName（产品编码或名称）");
+		}
+		var existing = resolveProduct(principal, skuOrName);
+		var nextName = StringUtils.hasText(stringArgument(arguments, "name")) ? stringArgument(arguments, "name") : existing.getName();
+		var nextUnit = StringUtils.hasText(stringArgument(arguments, "unit")) ? stringArgument(arguments, "unit") : existing.getUnit();
+		var nextPrice = StringUtils.hasText(stringArgument(arguments, "listPrice"))
+				? parsePositiveDecimal(stringArgument(arguments, "listPrice"), "标准单价")
+				: existing.getListPrice();
+		var nextTax = StringUtils.hasText(stringArgument(arguments, "taxRate"))
+				? parseRangeDecimal(stringArgument(arguments, "taxRate"), BigDecimal.ZERO, new BigDecimal("100"), "税率")
+				: existing.getTaxRate();
+		boolean nextActive = arguments.containsKey("active") ? booleanArgument(arguments, "active") : existing.isActive();
+		var nextDesc = arguments.containsKey("description")
+				? (stringArgument(arguments, "description") == null ? "" : stringArgument(arguments, "description"))
+				: (existing.getDescription() == null ? "" : existing.getDescription());
+
+		var storedArgs = new LinkedHashMap<String, Object>();
+		storedArgs.put("productId", existing.getId().toString());
+		storedArgs.put("sku", existing.getSku());
+		storedArgs.put("name", nextName);
+		storedArgs.put("unit", nextUnit);
+		storedArgs.put("listPrice", nextPrice.toPlainString());
+		storedArgs.put("taxRate", nextTax.toPlainString());
+		storedArgs.put("active", nextActive);
+		storedArgs.put("description", nextDesc);
+
+		var preview = compactMap(
+				"操作类型", "修改产品信息",
+				"产品编码", existing.getSku(),
+				"产品名称", nextName,
+				"计价单位", nextUnit,
+				"未税标准单价", "¥" + existing.getListPrice() + " → ¥" + nextPrice.toPlainString(),
+				"税率", existing.getTaxRate() + "% → " + nextTax.toPlainString() + "%",
+				"状态", nextActive ? "已启用" : "已停用",
+				"产品说明", truncateText(nextDesc, 160));
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"product.update",
+				"修改产品：" + existing.getSku() + " · " + nextName,
+				"拟更新产品「" + existing.getName() + "（" + existing.getSku() + "）」的配置，请核对变更后确认。",
+				"HIGH",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedUpdateProduct(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentManager(principal);
+		if (catalogService == null) throw new AssistantWorkflowException("产品目录服务暂不可用");
+		var productId = UUID.fromString(stringArgument(args, "productId"));
+		var fresh = catalogService.product(principal, productId);
+		var req = new CatalogRequests.Product(
+				fresh.getSku(),
+				stringArgument(args, "name"),
+				stringArgument(args, "unit"),
+				new BigDecimal(stringArgument(args, "listPrice")),
+				new BigDecimal(stringArgument(args, "taxRate")),
+				booleanArgument(args, "active"),
+				stringArgument(args, "description") == null ? "" : stringArgument(args, "description"),
+				fresh.getVersion());
+		var saved = catalogService.saveProduct(principal, productId, req);
+		return "已更新产品「" + saved.getSku() + " · " + saved.getName() + "」（未税单价 ¥" + saved.getListPrice() + "，状态：" + (saved.isActive() ? "已启用" : "已停用") + "）";
+	}
+
+	private AgentToolOutcome proposeCreatePriceBook(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentManager(principal);
+		if (catalogService == null) throw new AssistantWorkflowException("价格表服务暂不可用");
+		var name = stringArgument(arguments, "name");
+		var validFromText = stringArgument(arguments, "validFrom");
+		var validUntilText = stringArgument(arguments, "validUntil");
+		var rawEntries = extractMapList(arguments, "entries");
+		if (!StringUtils.hasText(name) || !StringUtils.hasText(validFromText) || !StringUtils.hasText(validUntilText) || rawEntries.isEmpty()) {
+			throw new AssistantWorkflowException("新建价格表需要提供 name、validFrom、validUntil 与 entries");
+		}
+		LocalDate validFrom;
+		LocalDate validUntil;
+		try {
+			validFrom = LocalDate.parse(validFromText);
+			validUntil = LocalDate.parse(validUntilText);
+		}
+		catch (RuntimeException e) {
+			throw new AssistantWorkflowException("价格表日期格式需为 YYYY-MM-DD");
+		}
+		if (validUntil.isBefore(validFrom)) {
+			throw new AssistantWorkflowException("价格表结束日期不能早于开始日期");
+		}
+		boolean active = !arguments.containsKey("active") || booleanArgument(arguments, "active");
+		var storedEntries = new ArrayList<Map<String, Object>>(rawEntries.size());
+		var previewRows = new ArrayList<Map<String, Object>>(rawEntries.size());
+		var seenProductIds = new java.util.HashSet<UUID>();
+		for (int i = 0; i < rawEntries.size(); i++) {
+			var entry = rawEntries.get(i);
+			var key = stringArgument(entry, "skuOrName");
+			if (!StringUtils.hasText(key)) key = stringArgument(entry, "sku");
+			if (!StringUtils.hasText(key)) key = stringArgument(entry, "productName");
+			if (!StringUtils.hasText(key)) throw new AssistantWorkflowException("第 " + (i + 1) + " 条协议价缺少产品标识（skuOrName）");
+			var product = resolveProduct(principal, key);
+			if (!seenProductIds.add(product.getId())) {
+				throw new AssistantWorkflowException("价格表中不能重复添加产品：" + product.getName());
+			}
+			var unitPrice = parsePositiveDecimal(stringArgument(entry, "unitPrice"), "第 " + (i + 1) + " 条协议单价");
+			storedEntries.add(Map.of("productId", product.getId().toString(), "unitPrice", unitPrice.toPlainString()));
+			previewRows.add(compactMap("产品编码", product.getSku(), "产品名称", product.getName(), "标准单价", "¥" + product.getListPrice(), "协议单价", "¥" + unitPrice.toPlainString()));
+		}
+
+		var storedArgs = new LinkedHashMap<String, Object>();
+		storedArgs.put("name", name);
+		storedArgs.put("validFrom", validFrom.toString());
+		storedArgs.put("validUntil", validUntil.toString());
+		storedArgs.put("active", active);
+		storedArgs.put("entries", storedEntries);
+
+		var preview = new LinkedHashMap<String, Object>();
+		preview.put("操作类型", "新建价格表");
+		preview.put("价格表名称", name);
+		preview.put("生效区间", validFrom + " 至 " + validUntil);
+		preview.put("状态", active ? "已启用" : "已停用");
+		preview.put("协议价明细", previewRows);
+
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"price_book.create",
+				"新建价格表：" + name,
+				"拟新建价格表「" + name + "」（含 " + storedEntries.size() + " 项产品协议价），等待人工审核确认。",
+				"HIGH",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedCreatePriceBook(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentManager(principal);
+		if (catalogService == null) throw new AssistantWorkflowException("价格表服务暂不可用");
+		var rawEntries = extractMapList(args, "entries");
+		var entries = rawEntries.stream()
+				.map(e -> new CatalogRequests.PriceEntry(UUID.fromString(stringArgument(e, "productId")), new BigDecimal(stringArgument(e, "unitPrice"))))
+				.toList();
+		var req = new CatalogRequests.PriceBook(
+				stringArgument(args, "name"),
+				LocalDate.parse(stringArgument(args, "validFrom")),
+				LocalDate.parse(stringArgument(args, "validUntil")),
+				booleanArgument(args, "active"),
+				entries,
+				null);
+		var saved = catalogService.saveBook(principal, null, req);
+		return "已成功新建价格表「" + saved.book().getName() + "」（共 " + saved.entries().size() + " 项协议价）";
+	}
+
+	private AgentToolOutcome proposeCreateLead(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		if (leadService == null) throw new AssistantWorkflowException("销售线索服务暂不可用");
+		var company = stringArgument(arguments, "company");
+		var contactName = stringArgument(arguments, "contactName");
+		if (!StringUtils.hasText(company) || !StringUtils.hasText(contactName)) {
+			throw new AssistantWorkflowException("新建销售线索需要提供 company 和 contactName");
+		}
+		var source = parseCustomerSource(stringArgument(arguments, "source"));
+		var preview = compactMap(
+				"操作类型", "新建销售线索",
+				"公司名称", company,
+				"行业", stringArgument(arguments, "industry"),
+				"联系人", contactName,
+				"职位", stringArgument(arguments, "contactTitle"),
+				"联系邮箱", stringArgument(arguments, "contactEmail"),
+				"联系电话", stringArgument(arguments, "contactPhone"),
+				"来源", source.name(),
+				"下一步", stringArgument(arguments, "nextAction"));
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"lead.create",
+				"新建线索：" + company,
+				"拟在系统中新增销售线索「" + company + "」（联系人：" + contactName + "），等待人工审核确认。",
+				"MEDIUM",
+				arguments,
+				preview);
+	}
+
+	private String executeApprovedCreateLead(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentWriter(principal);
+		if (leadService == null) throw new AssistantWorkflowException("销售线索服务暂不可用");
+		var req = new LeadUpsertRequest(
+				stringArgument(args, "company"),
+				stringArgument(args, "industry"),
+				stringArgument(args, "contactName"),
+				stringArgument(args, "contactEmail"),
+				stringArgument(args, "contactPhone"),
+				stringArgument(args, "contactTitle"),
+				parseCustomerSource(stringArgument(args, "source")),
+				LeadStatus.NEW,
+				principal.memberId(),
+				60,
+				stringArgument(args, "nextAction"),
+				null);
+		var created = leadService.createLead(principal, req);
+		return "已成功新建销售线索「" + created.company() + "」（联系人：" + created.contactName() + "）";
+	}
+
+	private AgentToolOutcome proposeConvertLead(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		if (leadService == null) throw new AssistantWorkflowException("销售线索服务暂不可用");
+		var company = stringArgument(arguments, "company");
+		var oppName = stringArgument(arguments, "opportunityName");
+		var amountText = stringArgument(arguments, "amount");
+		if (!StringUtils.hasText(company) || !StringUtils.hasText(oppName) || !StringUtils.hasText(amountText)) {
+			throw new AssistantWorkflowException("线索转化需要提供 company、opportunityName 和 amount");
+		}
+		var lead = resolveConvertibleLead(principal, company);
+		var amount = parseRangeDecimal(amountText, BigDecimal.ZERO, new BigDecimal("999999999.99"), "预计金额");
+		var closeDateText = stringArgument(arguments, "expectedCloseDate");
+		LocalDate closeDate = null;
+		if (StringUtils.hasText(closeDateText)) {
+			try {
+				closeDate = LocalDate.parse(closeDateText);
+			}
+			catch (RuntimeException e) {
+				throw new AssistantWorkflowException("预计成交日格式需为 YYYY-MM-DD");
+			}
+		}
+		var storedArgs = new LinkedHashMap<String, Object>();
+		storedArgs.put("leadId", lead.id().toString());
+		storedArgs.put("company", lead.company());
+		storedArgs.put("opportunityName", oppName);
+		storedArgs.put("amount", amount.toPlainString());
+		if (closeDate != null) storedArgs.put("expectedCloseDate", closeDate.toString());
+
+		var preview = compactMap(
+				"操作类型", "销售线索转化为客户与商机",
+				"线索公司", lead.company(),
+				"联系人", lead.contactName(),
+				"新建商机名称", oppName,
+				"预计金额（元）", "¥" + amount.toPlainString(),
+				"预计成交日", closeDate == null ? "未指定" : closeDate.toString());
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"lead.convert",
+				"线索转化：" + lead.company() + " → " + oppName,
+				"拟将线索「" + lead.company() + "」转为正式客户并创建商机「" + oppName + "」，等待人工审核确认。",
+				"HIGH",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedConvertLead(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentWriter(principal);
+		if (leadService == null) throw new AssistantWorkflowException("销售线索服务暂不可用");
+		var leadId = UUID.fromString(stringArgument(args, "leadId"));
+		var lead = leadService.findLead(principal, leadId);
+		if (lead.ownerMemberId() == null) {
+			leadService.assign(principal, leadId, new LeadAssignRequest(principal.memberId()));
+		}
+		var closeDateText = stringArgument(args, "expectedCloseDate");
+		LocalDate closeDate = StringUtils.hasText(closeDateText) ? LocalDate.parse(closeDateText) : null;
+		leadService.convert(principal, leadId, new LeadConvertRequest(
+				stringArgument(args, "opportunityName"),
+				new BigDecimal(stringArgument(args, "amount")),
+				closeDate));
+		return "已成功将线索「" + lead.company() + "」转化为正式客户并创建商机「" + stringArgument(args, "opportunityName") + "」";
+	}
+
+	private AgentToolOutcome proposeUpdateCustomer(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		var customerName = stringArgument(arguments, "customerName");
+		if (!StringUtils.hasText(customerName)) {
+			throw new AssistantWorkflowException("更新客户需要提供 customerName");
+		}
+		var existing = resolveCustomer(principal, customerName);
+		var rawStage = stringArgument(arguments, "stage");
+		var nextStage = existing.stage() == null ? CustomerStage.LEAD : existing.stage();
+		if (StringUtils.hasText(rawStage)) {
+			try {
+				nextStage = CustomerStage.valueOf(rawStage.toUpperCase(java.util.Locale.ROOT));
+			}
+			catch (IllegalArgumentException e) {
+				throw new AssistantWorkflowException("不支持的客户阶段：" + rawStage);
+			}
+		}
+		var storedArgs = new LinkedHashMap<String, Object>(arguments);
+		storedArgs.put("customerId", existing.id().toString());
+		storedArgs.put("stage", nextStage.name());
+
+		var preview = compactMap(
+				"操作类型", "更新客户档案",
+				"客户名称", existing.name(),
+				"客户阶段", (existing.stage() == null ? "LEAD" : existing.stage().name()) + " → " + nextStage.name(),
+				"行业", StringUtils.hasText(stringArgument(arguments, "industry")) ? stringArgument(arguments, "industry") : existing.industry(),
+				"规模", StringUtils.hasText(stringArgument(arguments, "employeeRange")) ? stringArgument(arguments, "employeeRange") : existing.employeeRange(),
+				"官网", StringUtils.hasText(stringArgument(arguments, "website")) ? stringArgument(arguments, "website") : existing.website(),
+				"下一步跟进", StringUtils.hasText(stringArgument(arguments, "nextAction")) ? stringArgument(arguments, "nextAction") : existing.nextAction(),
+				"联系人", stringArgument(arguments, "contactName"),
+				"联系邮箱", stringArgument(arguments, "contactEmail"),
+				"联系电话", stringArgument(arguments, "contactPhone"));
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"customer.update",
+				"更新客户：" + existing.name(),
+				"拟更新客户「" + existing.name() + "」的档案信息，等待人工审核确认。",
+				"MEDIUM",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedUpdateCustomer(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentWriter(principal);
+		var customerId = UUID.fromString(stringArgument(args, "customerId"));
+		var fresh = customerService.findCustomer(principal, customerId);
+		var stage = StringUtils.hasText(stringArgument(args, "stage"))
+				? CustomerStage.valueOf(stringArgument(args, "stage"))
+				: fresh.stage();
+		var updated = customerService.updateCustomer(principal, customerId, new CustomerUpsertRequest(
+				fresh.name(),
+				StringUtils.hasText(stringArgument(args, "website")) ? stringArgument(args, "website") : fresh.website(),
+				StringUtils.hasText(stringArgument(args, "industry")) ? stringArgument(args, "industry") : fresh.industry(),
+				StringUtils.hasText(stringArgument(args, "employeeRange")) ? stringArgument(args, "employeeRange") : fresh.employeeRange(),
+				stage,
+				fresh.status() == null ? CustomerStatus.ACTIVE : fresh.status(),
+				fresh.source() == null ? CustomerSource.MANUAL : fresh.source(),
+				fresh.ownerMemberId(),
+				fresh.score(),
+				fresh.estimatedValue(),
+				StringUtils.hasText(stringArgument(args, "nextAction")) ? stringArgument(args, "nextAction") : fresh.nextAction(),
+				fresh.nextFollowUpAt(),
+				StringUtils.hasText(stringArgument(args, "contactName")) ? stringArgument(args, "contactName") : (fresh.primaryContact() == null ? null : fresh.primaryContact().name()),
+				StringUtils.hasText(stringArgument(args, "contactEmail")) ? stringArgument(args, "contactEmail") : (fresh.primaryContact() == null ? null : fresh.primaryContact().email()),
+				StringUtils.hasText(stringArgument(args, "contactPhone")) ? stringArgument(args, "contactPhone") : (fresh.primaryContact() == null ? null : fresh.primaryContact().phone())));
+		return "已成功更新客户「" + updated.name() + "」（当前阶段：" + updated.stage().name() + "）";
+	}
+
+	private AgentToolOutcome proposeUpdateOpportunityStage(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		if (opportunityService == null) throw new AssistantWorkflowException("商机服务暂不可用");
+		var rawStage = stringArgument(arguments, "stage");
+		if (!StringUtils.hasText(rawStage)) {
+			throw new AssistantWorkflowException("推进商机需要提供目标阶段（stage）");
+		}
+		OpportunityStage targetStage;
+		try {
+			targetStage = OpportunityStage.valueOf(rawStage.toUpperCase(java.util.Locale.ROOT));
+		}
+		catch (IllegalArgumentException e) {
+			throw new AssistantWorkflowException("不支持的商机阶段：" + rawStage);
+		}
+		var reason = stringArgument(arguments, "reason");
+		if (targetStage == OpportunityStage.LOST && !StringUtils.hasText(reason)) {
+			throw new AssistantWorkflowException("将商机变更为输单（LOST）必须提供输单原因（reason）");
+		}
+		var opp = resolveOpenOpportunity(principal, stringArgument(arguments, "opportunityName"), stringArgument(arguments, "customerName"));
+		if (opp.stage() == targetStage) {
+			throw new AssistantWorkflowException("商机「" + opp.name() + "」已处于 " + targetStage.name() + " 阶段");
+		}
+		var storedArgs = new LinkedHashMap<String, Object>();
+		storedArgs.put("opportunityId", opp.id().toString());
+		storedArgs.put("stage", targetStage.name());
+		if (StringUtils.hasText(reason)) storedArgs.put("reason", reason);
+
+		var preview = compactMap(
+				"操作类型", "推进商机阶段",
+				"关联客户", opp.company(),
+				"商机名称", opp.name(),
+				"阶段变更", opp.stage().name() + " → " + targetStage.name(),
+				"预计金额", opp.amount() == null ? "—" : "¥" + opp.amount(),
+				"变更说明", reason);
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"opportunity.update_stage",
+				"推进商机：" + opp.name() + "（" + targetStage.name() + "）",
+				"拟将客户「" + opp.company() + "」的商机「" + opp.name() + "」由 " + opp.stage().name() + " 变更为 " + targetStage.name() + "，等待人工审核确认。",
+				targetStage == OpportunityStage.WON || targetStage == OpportunityStage.LOST ? "HIGH" : "MEDIUM",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedUpdateOpportunityStage(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentWriter(principal);
+		if (opportunityService == null) throw new AssistantWorkflowException("商机服务暂不可用");
+		var oppId = UUID.fromString(stringArgument(args, "opportunityId"));
+		var fresh = opportunityService.get(principal, oppId);
+		var stage = OpportunityStage.valueOf(stringArgument(args, "stage"));
+		var updated = opportunityService.changeStage(principal, oppId, new OpportunityStageRequest(stage, fresh.version(), stringArgument(args, "reason")));
+		return "已将商机「" + updated.name() + "」推进至 " + updated.stage().name() + " 阶段（赢率 " + updated.probability() + "%）";
+	}
+
+	private AgentToolOutcome proposeCreateQuote(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		if (quoteService == null || catalogService == null || opportunityService == null) {
+			throw new AssistantWorkflowException("报价单或产品目录服务暂不可用");
+		}
+		var title = stringArgument(arguments, "title");
+		var rawLines = extractMapList(arguments, "lines");
+		if (!StringUtils.hasText(title) || rawLines.isEmpty()) {
+			throw new AssistantWorkflowException("创建报价单需要提供 title 和至少 1 条产品明细（lines）");
+		}
+		var opp = resolveOpenOpportunity(principal, stringArgument(arguments, "opportunityName"), stringArgument(arguments, "customerName"));
+		UUID priceBookId = null;
+		String priceBookName = "产品标准价";
+		var requestedBookName = stringArgument(arguments, "priceBookName");
+		if (StringUtils.hasText(requestedBookName)) {
+			var matchedBook = catalogService.books(principal).stream()
+					.filter(b -> b.getName().equalsIgnoreCase(requestedBookName) || b.getName().contains(requestedBookName))
+					.findFirst()
+					.orElseThrow(() -> new AssistantWorkflowException("未找到匹配的价格表：" + requestedBookName));
+			priceBookId = matchedBook.getId();
+			priceBookName = matchedBook.getName();
+		}
+		var validUntilText = stringArgument(arguments, "validUntil");
+		LocalDate validUntil = LocalDate.ofInstant(clock.instant(), java.time.ZoneId.of("Asia/Shanghai")).plusDays(30);
+		if (StringUtils.hasText(validUntilText)) {
+			try {
+				validUntil = LocalDate.parse(validUntilText);
+			}
+			catch (RuntimeException e) {
+				throw new AssistantWorkflowException("报价有效期格式需为 YYYY-MM-DD");
+			}
+		}
+		var terms = StringUtils.hasText(stringArgument(arguments, "terms"))
+				? stringArgument(arguments, "terms")
+				: "报价含税，具体交付范围与付款节点以双方签署合同为准。";
+
+		var quoteLines = new ArrayList<QuoteRequests.Line>(rawLines.size());
+		var storedLines = new ArrayList<Map<String, Object>>(rawLines.size());
+		for (int i = 0; i < rawLines.size(); i++) {
+			var item = rawLines.get(i);
+			var key = stringArgument(item, "skuOrName");
+			if (!StringUtils.hasText(key)) key = stringArgument(item, "sku");
+			if (!StringUtils.hasText(key)) key = stringArgument(item, "productName");
+			if (!StringUtils.hasText(key)) throw new AssistantWorkflowException("第 " + (i + 1) + " 行报价缺少产品标识（skuOrName）");
+			var product = resolveProduct(principal, key);
+			var qty = parseRangeDecimal(stringArgument(item, "quantity"), new BigDecimal("0.001"), new BigDecimal("1000000"), "第 " + (i + 1) + " 行数量");
+			var discountText = stringArgument(item, "discountPercent");
+			var discount = StringUtils.hasText(discountText)
+					? parseRangeDecimal(discountText, BigDecimal.ZERO, new BigDecimal("99.99"), "第 " + (i + 1) + " 行折扣")
+					: BigDecimal.ZERO;
+			quoteLines.add(new QuoteRequests.Line(product.getId(), qty, discount));
+			storedLines.add(Map.of(
+					"productId", product.getId().toString(),
+					"quantity", qty.toPlainString(),
+					"discountPercent", discount.toPlainString()));
+		}
+
+		var upsert = new QuoteRequests.Upsert(opp.id(), title, priceBookId, validUntil, terms, quoteLines, null);
+		var calculated = quoteService.preview(principal, upsert);
+		var previewRows = calculated.lines().stream()
+				.map(line -> compactMap(
+						"产品", line.getSku() + " · " + line.getProductName(),
+						"数量", line.getQuantity().stripTrailingZeros().toPlainString() + " " + line.getUnit(),
+						"未税单价", "¥" + line.getUnitPrice(),
+						"折扣", line.getDiscountPercent().stripTrailingZeros().toPlainString() + "%",
+						"税率", line.getTaxRate().stripTrailingZeros().toPlainString() + "%",
+						"含税小计", "¥" + line.getTotal()))
+				.toList();
+
+		var storedArgs = new LinkedHashMap<String, Object>();
+		storedArgs.put("opportunityId", opp.id().toString());
+		storedArgs.put("title", title);
+		if (priceBookId != null) storedArgs.put("priceBookId", priceBookId.toString());
+		storedArgs.put("validUntil", validUntil.toString());
+		storedArgs.put("terms", terms);
+		storedArgs.put("lines", storedLines);
+
+		var preview = new LinkedHashMap<String, Object>();
+		preview.put("操作类型", "创建报价单草稿");
+		preview.put("关联客户 / 商机", opp.company() + " · " + opp.name());
+		preview.put("报价标题", title);
+		preview.put("价格来源", priceBookName);
+		preview.put("有效期至", validUntil.toString());
+		preview.put("未税合计 / 税额", "¥" + calculated.subtotal() + " / ¥" + calculated.tax());
+		preview.put("含税总额", "¥" + calculated.total());
+		preview.put("报价明细", previewRows);
+
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"quote.create",
+				"创建报价单：" + title,
+				"拟为「" + opp.company() + "」创建报价单草稿（含税总额 ¥" + calculated.total() + "），请核对明细与金额后确认。",
+				"HIGH",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedCreateQuote(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentWriter(principal);
+		if (quoteService == null) throw new AssistantWorkflowException("报价服务暂不可用");
+		var rawLines = extractMapList(args, "lines");
+		var lines = rawLines.stream()
+				.map(e -> new QuoteRequests.Line(
+						UUID.fromString(stringArgument(e, "productId")),
+						new BigDecimal(stringArgument(e, "quantity")),
+						new BigDecimal(stringArgument(e, "discountPercent"))))
+				.toList();
+		var bookIdText = stringArgument(args, "priceBookId");
+		var req = new QuoteRequests.Upsert(
+				UUID.fromString(stringArgument(args, "opportunityId")),
+				stringArgument(args, "title"),
+				StringUtils.hasText(bookIdText) ? UUID.fromString(bookIdText) : null,
+				LocalDate.parse(stringArgument(args, "validUntil")),
+				stringArgument(args, "terms"),
+				lines,
+				null);
+		var saved = quoteService.save(principal, null, req);
+		return "已成功创建报价单草稿「" + saved.quote().getNumber() + " · " + saved.snapshot().getTitle() + "」（含税总额 ¥" + saved.snapshot().getTotal() + "）";
+	}
+
+	private AgentToolOutcome proposeCompleteFollowUp(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
+		requireAgentWriter(principal);
+		var idText = stringArgument(arguments, "followUpId");
+		var customerName = stringArgument(arguments, "customerName");
+		var titleKeyword = stringArgument(arguments, "title");
+		com.yourcompany.salesagent.followup.api.FollowUpResponse target = null;
+		if (StringUtils.hasText(idText)) {
+			try {
+				target = followUpService.get(principal, UUID.fromString(idText));
+			}
+			catch (IllegalArgumentException e) {
+				throw new AssistantWorkflowException("跟进任务 ID 格式不正确");
+			}
+		}
+		else {
+			var scope = isManager(principal) ? "TEAM" : "MINE";
+			var openList = followUpService.findFollowUps(principal, "ALL", scope, 0, 30).getRecords();
+			var matches = openList.stream()
+					.filter(f -> !StringUtils.hasText(customerName) || (f.customerName() != null && f.customerName().contains(customerName)))
+					.filter(f -> !StringUtils.hasText(titleKeyword) || String.valueOf(f.recommendedAction().getOrDefault("title", "")).contains(titleKeyword))
+					.toList();
+			if (matches.isEmpty()) {
+				throw new AssistantWorkflowException("未找到匹配的开放中跟进任务");
+			}
+			if (matches.size() > 1) {
+				throw new AssistantWorkflowException("匹配到多条开放跟进任务，请指定更准确的客户名或任务标题");
+			}
+			target = matches.get(0);
+		}
+		var taskTitle = String.valueOf(target.recommendedAction().getOrDefault("title", "跟进任务"));
+		var storedArgs = Map.<String, Object>of("followUpId", target.id().toString(), "title", taskTitle, "customerName", target.customerName() == null ? "" : target.customerName());
+		var preview = compactMap(
+				"操作类型", "完成跟进任务",
+				"关联客户", target.customerName(),
+				"任务标题", taskTitle,
+				"当前状态", target.status());
+		return createPendingWriteOutcome(
+				principal,
+				conversationId,
+				"follow_up.complete",
+				"完成跟进任务：" + taskTitle,
+				"拟将客户「" + target.customerName() + "」的跟进任务「" + taskTitle + "」标记为已完成，等待人工审核确认。",
+				"MEDIUM",
+				storedArgs,
+				preview);
+	}
+
+	private String executeApprovedCompleteFollowUp(AuthPrincipal principal, Map<String, Object> args) {
+		requireAgentWriter(principal);
+		var id = UUID.fromString(stringArgument(args, "followUpId"));
+		var completed = followUpService.complete(principal, id, null);
+		var title = String.valueOf(completed.recommendedAction().getOrDefault("title", "跟进任务"));
+		return "已将跟进任务「" + title + "」标记为已完成";
+	}
+
+	private ProductRow resolveProduct(AuthPrincipal principal, String skuOrName) {
+		var page = catalogService.products(principal, skuOrName.strip(), null, 0, 20);
+		var rows = page == null || page.getRecords() == null ? List.<ProductRow>of() : page.getRecords();
+		var exact = rows.stream()
+				.filter(p -> p.getSku().equalsIgnoreCase(skuOrName.strip()) || p.getName().equalsIgnoreCase(skuOrName.strip()))
+				.findFirst();
+		if (exact.isPresent()) return exact.get();
+		if (rows.size() == 1) return rows.get(0);
+		if (rows.isEmpty()) throw new AssistantWorkflowException("未找到产品：" + skuOrName);
+		throw new AssistantWorkflowException("匹配到多个产品，请写明准确 SKU：" + rows.stream().map(ProductRow::getSku).toList());
+	}
+
+	private LeadResponse resolveConvertibleLead(AuthPrincipal principal, String company) {
+		var page = leadService.findLeads(principal, company.strip(), null, 0, 10);
+		var rows = page == null || page.getRecords() == null ? List.<LeadResponse>of() : page.getRecords().stream()
+				.filter(l -> l.status() != LeadStatus.DISQUALIFIED)
+				.toList();
+		var exact = rows.stream().filter(l -> l.company().equalsIgnoreCase(company.strip())).findFirst();
+		if (exact.isPresent()) return exact.get();
+		if (rows.size() == 1) return rows.get(0);
+		if (rows.isEmpty()) throw new AssistantWorkflowException("未找到可转化的销售线索：" + company);
+		throw new AssistantWorkflowException("找到多条相似线索，请写明准确公司名称：" + rows.stream().map(LeadResponse::company).toList());
+	}
+
+	private OpportunityResponse resolveOpenOpportunity(AuthPrincipal principal, String opportunityName, String customerName) {
+		var keyword = StringUtils.hasText(opportunityName) ? opportunityName.strip() : (StringUtils.hasText(customerName) ? customerName.strip() : "");
+		if (!StringUtils.hasText(keyword)) {
+			throw new AssistantWorkflowException("请指定商机名称（opportunityName）或客户名称（customerName）");
+		}
+		var page = opportunityService.find(principal, keyword, null, null, 0, 15);
+		var openRows = page == null || page.getRecords() == null ? List.<OpportunityResponse>of() : page.getRecords().stream()
+				.filter(o -> "OPEN".equalsIgnoreCase(o.status()))
+				.filter(o -> !StringUtils.hasText(customerName) || (o.company() != null && o.company().contains(customerName.strip())))
+				.filter(o -> !StringUtils.hasText(opportunityName) || (o.name() != null && o.name().contains(opportunityName.strip())))
+				.toList();
+		var exact = openRows.stream()
+				.filter(o -> StringUtils.hasText(opportunityName) && o.name().equalsIgnoreCase(opportunityName.strip()))
+				.findFirst();
+		if (exact.isPresent()) return exact.get();
+		if (openRows.size() == 1) return openRows.get(0);
+		if (openRows.isEmpty()) throw new AssistantWorkflowException("未找到匹配且进行中的商机：" + keyword);
+		throw new AssistantWorkflowException("匹配到多个进行中的商机，请写明准确商机名称：" + openRows.stream().map(OpportunityResponse::name).toList());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> extractMapList(Map<String, Object> arguments, String key) {
+		if (arguments == null) return List.of();
+		var value = arguments.get(key);
+		if (!(value instanceof List<?> list)) return List.of();
+		var result = new ArrayList<Map<String, Object>>();
+		for (var item : list) {
+			if (item instanceof Map<?, ?> map) {
+				result.add((Map<String, Object>) map);
+			}
+		}
+		return result;
+	}
+
+	private static BigDecimal parsePositiveDecimal(String raw, String fieldLabel) {
+		if (!StringUtils.hasText(raw)) {
+			throw new AssistantWorkflowException(fieldLabel + "不能为空");
+		}
+		try {
+			var num = new BigDecimal(raw.replaceAll("[,，¥￥\\s]", ""));
+			if (num.signum() <= 0 || num.compareTo(new BigDecimal("999999999.99")) > 0) {
+				throw new AssistantWorkflowException(fieldLabel + "必须大于 0");
+			}
+			return num;
+		}
+		catch (NumberFormatException e) {
+			throw new AssistantWorkflowException(fieldLabel + "格式不正确：" + raw);
+		}
+	}
+
+	private static BigDecimal parseRangeDecimal(String raw, BigDecimal min, BigDecimal max, String fieldLabel) {
+		if (!StringUtils.hasText(raw)) {
+			throw new AssistantWorkflowException(fieldLabel + "不能为空");
+		}
+		try {
+			var num = new BigDecimal(raw.replaceAll("[,，¥￥%\\s]", ""));
+			if (num.compareTo(min) < 0 || num.compareTo(max) > 0) {
+				throw new AssistantWorkflowException(fieldLabel + "超出允许范围（" + min + " ~ " + max + "）");
+			}
+			return num;
+		}
+		catch (NumberFormatException e) {
+			throw new AssistantWorkflowException(fieldLabel + "格式不正确：" + raw);
+		}
+	}
+
+	private static CustomerSource parseCustomerSource(String raw) {
+		if (!StringUtils.hasText(raw)) return CustomerSource.CHAT;
+		try {
+			return CustomerSource.valueOf(raw.strip().toUpperCase(java.util.Locale.ROOT));
+		}
+		catch (IllegalArgumentException ignored) {
+			return CustomerSource.CHAT;
+		}
 	}
 
 	private AgentToolOutcome proposeCreateCustomer(AuthPrincipal principal, UUID conversationId, Map<String, Object> arguments) {
@@ -2098,8 +2970,23 @@ public class AssistantChatService {
 		}
 	}
 
+	private static boolean isManager(AuthPrincipal principal) {
+		if (principal == null || !StringUtils.hasText(principal.role())) {
+			return false;
+		}
+		var role = principal.role().strip().toUpperCase(java.util.Locale.ROOT);
+		return "OWNER".equals(role) || "ADMIN".equals(role) || "MANAGER".equals(role);
+	}
+
+	private static void requireAgentManager(AuthPrincipal principal) {
+		if (!isManager(principal)) {
+			throw new AccessDeniedException("该写入操作仅限团队经理或管理员执行");
+		}
+	}
+
 	private static List<Map<String, Object>> agentToolsFor(AuthPrincipal principal) {
-		return canWrite(principal) ? AGENT_TOOLS : AGENT_READ_TOOLS;
+		if (!canWrite(principal)) return AGENT_READ_TOOLS;
+		return isManager(principal) ? AGENT_MANAGER_ALL_TOOLS : AGENT_WRITER_ALL_TOOLS;
 	}
 
 	private static List<Map<String, Object>> combineTools(

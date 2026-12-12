@@ -10696,6 +10696,56 @@ button.agent-header-model-badge:hover {
   flex-direction: column;
 }
 
+.admin-modal.agent-write-review-modal.is-wide {
+  width: min(780px, 100%);
+}
+
+.agent-write-preview-table-block {
+  display: grid;
+  gap: 8px;
+}
+
+.agent-write-preview-table-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.agent-write-preview-table-wrap {
+  overflow-x: auto;
+  max-height: 280px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.agent-write-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.agent-write-preview-table th,
+.agent-write-preview-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.agent-write-preview-table th {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agent-write-preview-table tr:last-child td {
+  border-bottom: 0;
+}
+
 .agent-write-review-body {
   display: grid;
   gap: 14px;

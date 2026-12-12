@@ -86,6 +86,7 @@ const agentToolGroups = [
     scope: '优先查询系统内已录入的产品目录、价格表、客户、线索、商机、报价、合同、回款与指标',
     items: [
       { id: 'product.list', label: '查询产品目录' },
+      { id: 'catalog_settings.get', label: '查询编码规则与单位' },
       { id: 'price_book.list', label: '查询价格表' },
       { id: 'customer.search', label: '查询客户列表' },
       { id: 'customer.detail', label: '客户全景档案' },
@@ -112,15 +113,24 @@ const agentToolGroups = [
   },
   {
     title: 'CRM 业务写入动作（强制弹窗人工审核）',
-    scope: '所有新建客户、创建商机、创建跟进任务、导入沟通等写操作均拦截并弹窗请您确认后才写入',
+    scope: '覆盖产品批量新增/编辑、价格表、线索、客户、商机、报价单与跟进任务，全部弹窗核对批准后才写入',
     items: [
+      { id: 'product.batch_create', label: '批量新增产品（经理）' },
+      { id: 'product.update', label: '修改产品信息（经理）' },
+      { id: 'price_book.create', label: '新建价格表（经理）' },
+      { id: 'lead.create', label: '新建销售线索' },
+      { id: 'lead.convert', label: '线索转客户与商机' },
       { id: 'customer.create', label: '新建客户档案' },
+      { id: 'customer.update', label: '更新客户档案' },
       { id: 'opportunity.create', label: '创建销售商机' },
+      { id: 'opportunity.update_stage', label: '推进商机阶段' },
+      { id: 'quote.create', label: '创建报价单草稿' },
       { id: 'follow_up.create', label: '创建跟进任务' },
+      { id: 'follow_up.complete', label: '完成跟进任务' },
       { id: 'interaction.chat_import', label: '导入客户聊天记录' },
       { id: 'agent.sales_follow_up.run', label: '运行客户跟进分析' },
     ],
-    samplePrompt: '先查一下云岚科技的商机情况，再帮我准备一条明天回访的跟进任务（弹窗审核后写入）。',
+    samplePrompt: '帮我查一下现有产品目录，并批量新增一个标准产品「企业培训服务，单位：人天，未税单价 2500，税率 6%」（弹窗审核后写入）。',
   },
   {
     title: '高风险外发与审批流（人工批准）',
@@ -1334,7 +1344,7 @@ function AgentToolsPanel({ previewOnly, onUsePrompt, onBackToChat }: {
     <div className="agent-subview-container">
       <header className="agent-subview-header">
         <div>
-          <h1>工具能力与知识范围（23 项）</h1>
+          <h1>工具能力与知识范围（33 项）</h1>
           <p>UI 与业务侧栏彻底解耦，Agent 优先读取系统实时业务数据（产品/价格表/客户/线索/商机/报价/合同/回款）与知识库；默认仅自动只读，所有写入动作均弹窗交由人工审核确认。</p>
         </div>
         <button type="button" className="button button-secondary" onClick={onBackToChat}>

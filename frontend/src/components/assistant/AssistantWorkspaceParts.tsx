@@ -789,6 +789,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
   function finishDecision(updated: AgentPendingWriteAction) {
     queryClient.setQueryData(['agent-write-action', action.id], updated)
     setModalOpen(false)
+    void queryClient.invalidateQueries({ queryKey: ['commercial'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
     void queryClient.invalidateQueries({ queryKey: ['opportunities'] })
     void queryClient.invalidateQueries({ queryKey: ['follow-ups'] })
@@ -799,7 +800,14 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
 
   const busy = approveMutation.isPending || rejectMutation.isPending
   const mutationError = approveMutation.error ?? rejectMutation.error
-  const previewEntries = Object.entries(action.preview ?? {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+  const rawEntries = Object.entries(action.preview ?? {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+  const scalarEntries = rawEntries.filter(([, v]) => !Array.isArray(v))
+  const tableEntries = rawEntries.flatMap(([label, v]) => {
+    if (!Array.isArray(v)) return []
+    const rows = v.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+    return rows.length > 0 ? [{ label, rows }] : []
+  })
+  const hasBatchTable = tableEntries.length > 0
 
   return (
     <>
@@ -815,13 +823,16 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
         </header>
         <strong>{action.title}</strong>
         <p>{action.summary}</p>
-        {previewEntries.length > 0 ? (
+        {scalarEntries.length > 0 ? (
           <dl>
-            {previewEntries.map(([label, value]) => (
+            {scalarEntries.map(([label, value]) => (
               <div key={label}><dt>{label}</dt><dd>{String(value)}</dd></div>
             ))}
           </dl>
         ) : null}
+        {tableEntries.map(({ label, rows }) => (
+          <WritePreviewTable key={label} label={label} rows={rows} />
+        ))}
         {pending ? (
           <div className="mcp-inline-approval-actions">
             <button type="button" className="button button-secondary" disabled={isGuest || busy} onClick={() => setModalOpen(true)}>
@@ -846,7 +857,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
       {modalOpen && pending ? (
         <div className="admin-modal-backdrop" role="presentation" onClick={() => !busy && setModalOpen(false)}>
           <section
-            className="admin-modal agent-write-review-modal"
+            className={`admin-modal agent-write-review-modal${hasBatchTable ? ' is-wide' : ''}`}
             role="dialog"
             aria-modal="true"
             aria-label="自主 Agent 写入操作人工审核"
@@ -867,9 +878,9 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
                 <strong>{action.title}</strong>
                 <p>{action.summary}</p>
               </div>
-              {previewEntries.length > 0 ? (
+              {scalarEntries.length > 0 ? (
                 <dl className="agent-write-preview-grid">
-                  {previewEntries.map(([label, value]) => (
+                  {scalarEntries.map(([label, value]) => (
                     <div key={label}>
                       <dt>{label}</dt>
                       <dd>{String(value)}</dd>
@@ -877,6 +888,9 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
                   ))}
                 </dl>
               ) : null}
+              {tableEntries.map(({ label, rows }) => (
+                <WritePreviewTable key={label} label={label} rows={rows} />
+              ))}
               {mutationError ? <p className="admin-form-error" role="alert">{mutationError.message}</p> : null}
             </div>
             <footer className="agent-write-review-footer">
@@ -892,6 +906,36 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
         </div>
       ) : null}
     </>
+  )
+}
+
+function WritePreviewTable({ label, rows }: { label: string; rows: Record<string, unknown>[] }) {
+  const columns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))))
+  if (columns.length === 0) return null
+  return (
+    <div className="agent-write-preview-table-block">
+      <div className="agent-write-preview-table-label">{label}（共 {rows.length} 条）</div>
+      <div className="agent-write-preview-table-wrap">
+        <table className="agent-write-preview-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              {columns.map((col) => <th key={col}>{col}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, idx) => (
+              <tr key={idx}>
+                <td>{idx + 1}</td>
+                {columns.map((col) => (
+                  <td key={col}>{row[col] == null || row[col] === '' ? '—' : String(row[col])}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
