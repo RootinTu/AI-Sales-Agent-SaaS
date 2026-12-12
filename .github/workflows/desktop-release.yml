@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.15"
+        default: "desktop-v2.0.16"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,12 +81,11 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.15。
+            AI Sales Agent 2.0.16。
 
-            - 修复平台运营后台（`/app/platform`）顶部全平台概览 KPI 全显示 `—` 及租户列表异常问题：`PlatformMapper.xml` 统一修正为查询真实表 `model_call` 并聚合 `input_tokens + output_tokens`，补充 `PlatformMapperXmlTests` 回归守护。
-            - 重构平台运营后台与团队激活码核销 UI：对齐原生 `.admin-metric` KPI 卡片、`.admin-team-form` 激活码生成表单与 `.admin-modal` 租户编辑弹窗样式，补齐响应式布局及接口错误提示条。
+            - 修复平台运营后台「调整租户」弹窗标题竖排挤压问题：补齐 `.admin-modal > header` 的图标列（`drawer-title-icon`）以匹配原生 3 列网格布局，并为 `.admin-modal footer` 补齐底部圆角贴合。
 
-            完整发布说明见仓库 docs/releases/2.0.15.md。
+            完整发布说明见仓库 docs/releases/2.0.16.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
