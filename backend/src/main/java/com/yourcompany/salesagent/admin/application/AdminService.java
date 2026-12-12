@@ -31,6 +31,8 @@ import com.yourcompany.salesagent.admin.domain.MemberStatus;
 import com.yourcompany.salesagent.admin.infrastructure.AdminMapper;
 import com.yourcompany.salesagent.admin.infrastructure.AdminMemberRow;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.platform.application.PlatformAccessService;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class AdminService {
@@ -46,11 +48,22 @@ public class AdminService {
 	private final AdminMapper adminMapper;
 	private final PasswordEncoder passwordEncoder;
 	private final Clock clock;
+	private final PlatformAccessService platformAccessService;
 
 	public AdminService(AdminMapper adminMapper, PasswordEncoder passwordEncoder, Clock clock) {
+		this(adminMapper, passwordEncoder, clock, null);
+	}
+
+	@Autowired
+	public AdminService(
+			AdminMapper adminMapper,
+			PasswordEncoder passwordEncoder,
+			Clock clock,
+			PlatformAccessService platformAccessService) {
 		this.adminMapper = adminMapper;
 		this.passwordEncoder = passwordEncoder;
 		this.clock = clock;
+		this.platformAccessService = platformAccessService;
 	}
 
 	@Transactional(readOnly = true)
@@ -315,12 +328,16 @@ public class AdminService {
 		if (adminMapper.countTeamSlug(slug) > 0) {
 			throw new AdminValidationException("该工作区标识已被占用，请更换其他标识");
 		}
-		var planCode = StringUtils.hasText(request.planCode())
+		var requestedPlan = StringUtils.hasText(request.planCode())
 				? request.planCode().strip().toUpperCase(Locale.ROOT)
 				: "STARTER";
-		if (!ALLOWED_PLAN_CODES.contains(planCode)) {
+		if (!ALLOWED_PLAN_CODES.contains(requestedPlan)) {
 			throw new AdminValidationException("仅支持 STARTER、PRO 或 SVIP 套餐");
 		}
+		// 非平台超管新建团队统一默认为 STARTER，需通过兑换码或平台后台开通 PRO/SVIP
+		var planCode = (platformAccessService != null && !platformAccessService.isPlatformAdmin(actor))
+				? "STARTER"
+				: requestedPlan;
 
 		var now = clock.instant();
 		var organizationId = UUID.randomUUID();

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -22,6 +23,9 @@ import com.yourcompany.salesagent.admin.application.AdminService;
 import com.yourcompany.salesagent.admin.domain.MemberRole;
 import com.yourcompany.salesagent.admin.domain.MemberStatus;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.platform.api.RedeemLicenseRequest;
+import com.yourcompany.salesagent.platform.api.RedeemLicenseResponse;
+import com.yourcompany.salesagent.platform.application.PlatformOpsService;
 import com.yourcompany.salesagent.shared.api.PageResponse;
 
 import jakarta.validation.Valid;
@@ -35,9 +39,11 @@ import jakarta.validation.constraints.Min;
 public class AdminController {
 
 	private final AdminService adminService;
+	private final PlatformOpsService platformOpsService;
 
-	public AdminController(AdminService adminService) {
+	public AdminController(AdminService adminService, ObjectProvider<PlatformOpsService> platformOpsServiceProvider) {
 		this.adminService = adminService;
+		this.platformOpsService = platformOpsServiceProvider.getIfAvailable();
 	}
 
 	@GetMapping("/members")
@@ -138,6 +144,13 @@ public class AdminController {
 			Authentication authentication,
 			@Valid @RequestBody AdminTeamUpdateRequest request) {
 		return adminService.updateTeam(principal(authentication), request);
+	}
+
+	@PostMapping("/team/redeem-license")
+	public RedeemLicenseResponse redeemLicense(
+			Authentication authentication,
+			@Valid @RequestBody RedeemLicenseRequest request) {
+		return platformOpsService.redeemLicenseCode(principal(authentication), request.code());
 	}
 
 	private static AuthPrincipal principal(Authentication authentication) {

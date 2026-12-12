@@ -127,6 +127,10 @@ export const router = createBrowserRouter([
           },
         ],
       },
+      {
+        path: 'platform',
+        lazy: async () => ({ Component: (await import('../pages/PlatformAdminPage')).PlatformAdminPage }),
+      },
     ],
   },
 ])

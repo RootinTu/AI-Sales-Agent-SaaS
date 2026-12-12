@@ -17,6 +17,7 @@ import {
   Plus,
   Robot,
   SignOut,
+  Sparkle,
   SquaresFour,
   Eye,
   FileText,
@@ -81,6 +82,10 @@ const adminNavigation: NavItem[] = [
   { to: '/app/audit-logs', label: '日志管理', icon: FileText },
 ]
 
+const platformNavigation: NavItem[] = [
+  { to: '/app/platform', label: '平台运营', icon: Sparkle },
+]
+
 function NavigationGroup({
   label,
   items,
@@ -127,6 +132,7 @@ function Sidebar({
   displayName,
   email,
   role,
+  platformAdmin,
   workspaces,
   switchingWorkspaceId,
   onSwitchWorkspace,
@@ -141,6 +147,7 @@ function Sidebar({
   displayName: string
   email: string
   role: string
+  platformAdmin?: boolean
   workspaces: AuthWorkspace[]
   switchingWorkspaceId: string | null
   onSwitchWorkspace: (targetOrganizationId: string) => void
@@ -276,6 +283,9 @@ function Sidebar({
         <NavigationGroup label="智能工具与管理" items={insightNavigation} onNavigate={onClose} />
         {role === 'OWNER' || role === 'ADMIN' ? (
           <NavigationGroup label="管理员" items={adminNavigation} onNavigate={onClose} />
+        ) : null}
+        {platformAdmin ? (
+          <NavigationGroup label="平台超管" items={platformNavigation} onNavigate={onClose} />
         ) : null}
       </div>
 
@@ -579,6 +589,7 @@ export function AppShell() {
             displayName={session.displayName}
             email={session.email}
             role={session.role}
+            platformAdmin={session.platformAdmin}
             workspaces={workspacesQuery.data ?? []}
             switchingWorkspaceId={switchWorkspaceMutation.isPending ? (switchWorkspaceMutation.variables ?? null) : null}
             onSwitchWorkspace={(targetId) => switchWorkspaceMutation.mutate(targetId)}

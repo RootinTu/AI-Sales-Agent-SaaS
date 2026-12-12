@@ -110,3 +110,13 @@ app:
     polling-interval-ms: ${TELEGRAM_POLLING_INTERVAL_MS:15000}
   feishu:
     default-api-base-url: ${FEISHU_API_BASE_URL:https://open.feishu.cn}
+  platform:
+    # 逗号分隔的平台超级管理员邮箱，配置后对应账号在前端可见「平台运营」后台并可管理全平台租户与兑换码
+    super-admin-emails: ${PLATFORM_SUPER_ADMIN_EMAILS:}
+  rate-limit:
+    enabled: ${APP_RATE_LIMIT_ENABLED:true}
+    trust-proxy-headers: ${APP_RATE_LIMIT_TRUST_PROXY_HEADERS:true}
+    login-per-minute: ${APP_RATE_LIMIT_LOGIN_PER_MINUTE:15}
+    refresh-per-minute: ${APP_RATE_LIMIT_REFRESH_PER_MINUTE:30}
+    webhook-per-minute: ${APP_RATE_LIMIT_WEBHOOK_PER_MINUTE:120}
+    ai-per-minute: ${APP_RATE_LIMIT_AI_PER_MINUTE:40}

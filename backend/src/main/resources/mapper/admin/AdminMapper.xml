@@ -138,6 +138,8 @@
                organization.timezone,
                organization.locale,
                organization.plan_code,
+               organization.plan_expires_at,
+               COALESCE(organization.max_members, 50) AS max_members,
                organization.status,
                count(member.id) FILTER (WHERE member.status &lt;&gt; 'LEFT') AS total_members,
                count(member.id) FILTER (WHERE member.status = 'ACTIVE') AS active_members,

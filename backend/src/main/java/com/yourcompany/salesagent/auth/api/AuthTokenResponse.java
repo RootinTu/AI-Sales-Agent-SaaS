@@ -13,12 +13,16 @@ public record AuthTokenResponse(
 		AuthSessionResponse session) {
 
 	public static AuthTokenResponse from(AuthTokenPair pair) {
+		return from(pair, false);
+	}
+
+	public static AuthTokenResponse from(AuthTokenPair pair, boolean platformAdmin) {
 		return new AuthTokenResponse(
 				"Bearer",
 				pair.accessToken(),
 				pair.accessTokenExpiresAt(),
 				pair.refreshToken(),
 				pair.refreshTokenExpiresAt(),
-				AuthSessionResponse.from(pair.principal()));
+				AuthSessionResponse.from(pair.principal(), platformAdmin));
 	}
 }

@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.platform.infrastructure.PlatformMapper">
+
+    <select id="isPlatformAdmin" resultType="java.lang.Boolean">
+        SELECT COALESCE(is_platform_admin, false)
+        FROM app_user
+        WHERE id = #{userId}
+        LIMIT 1
+    </select>
+
+    <select id="selectOverview" resultType="com.yourcompany.salesagent.platform.infrastructure.PlatformMapper$PlatformOverviewRow">
+        SELECT
+            (SELECT count(*) FROM organization) AS total_tenants,
+            (SELECT count(*) FROM organization
+             WHERE status = 'ACTIVE'
+               AND plan_code = 'SVIP'
+               AND (plan_expires_at IS NULL OR plan_expires_at &gt; #{now})) AS active_svip_tenants,
+            (SELECT count(*) FROM organization WHERE status &lt;&gt; 'ACTIVE') AS suspended_tenants,
+            (SELECT count(*) FROM organization
+             WHERE status = 'ACTIVE'
+               AND plan_expires_at IS NOT NULL
+               AND plan_expires_at &gt; #{now}
+               AND plan_expires_at &lt;= #{soonThreshold}) AS expiring_soon_tenants,
+            (SELECT count(*) FROM app_user WHERE status = 'ACTIVE') AS total_users,
+            (SELECT COALESCE(sum(total_tokens), 0) FROM model_call_log WHERE created_at &gt;= #{since30d}) AS total_ai_tokens30d,
+            (SELECT count(*) FROM model_call_log WHERE created_at &gt;= #{since30d}) AS total_ai_calls30d,
+            (SELECT count(*) FROM license_redemption_code
+             WHERE status = 'ACTIVE'
+               AND (expires_at IS NULL OR expires_at &gt; #{now})) AS active_license_codes
+    </select>
+
+    <select id="selectTenants" resultType="com.yourcompany.salesagent.platform.infrastructure.PlatformMapper$PlatformTenantRow">
+        SELECT o.id,
+               o.slug,
+               o.name,
+               o.plan_code,
+               o.plan_expires_at,
+               COALESCE(o.max_members, 50) AS max_members,
+               o.status,
+               COALESCE(mc.total_members, 0) AS total_members,
+               COALESCE(mc.active_members, 0) AS active_members,
+               COALESCE(ai.ai_tokens30d, 0) AS ai_tokens30d,
+               COALESCE(ai.ai_calls30d, 0) AS ai_calls30d,
+               o.created_at,
+               o.updated_at
+        FROM organization o
+        LEFT JOIN (
+            SELECT organization_id,
+                   count(*) FILTER (WHERE status &lt;&gt; 'LEFT') AS total_members,
+                   count(*) FILTER (WHERE status = 'ACTIVE') AS active_members
+            FROM organization_member
+            GROUP BY organization_id
+        ) mc ON mc.organization_id = o.id
+        LEFT JOIN (
+            SELECT organization_id,
+                   COALESCE(sum(total_tokens), 0) AS ai_tokens30d,
+                   count(*) AS ai_calls30d
+            FROM model_call_log
+            WHERE created_at &gt;= #{since30d}
+            GROUP BY organization_id
+        ) ai ON ai.organization_id = o.id
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    lower(o.name) LIKE lower(concat('%', #{keyword}, '%'))
+                    OR lower(o.slug) LIKE lower(concat('%', #{keyword}, '%'))
+                )
+            </if>
+            <if test="planCode != null and planCode != ''">
+                AND o.plan_code = #{planCode}
+            </if>
+            <if test="status != null and status != ''">
+                AND o.status = #{status}
+            </if>
+        </where>
+        ORDER BY o.created_at DESC
+    </select>
+
+    <select id="selectTenantById" resultType="com.yourcompany.salesagent.platform.infrastructure.PlatformMapper$PlatformTenantRow">
+        SELECT o.id,
+               o.slug,
+               o.name,
+               o.plan_code,
+               o.plan_expires_at,
+               COALESCE(o.max_members, 50) AS max_members,
+               o.status,
+               COALESCE(mc.total_members, 0) AS total_members,
+               COALESCE(mc.active_members, 0) AS active_members,
+               COALESCE(ai.ai_tokens30d, 0) AS ai_tokens30d,
+               COALESCE(ai.ai_calls30d, 0) AS ai_calls30d,
+               o.created_at,
+               o.updated_at
+        FROM organization o
+        LEFT JOIN (
+            SELECT organization_id,
+                   count(*) FILTER (WHERE status &lt;&gt; 'LEFT') AS total_members,
+                   count(*) FILTER (WHERE status = 'ACTIVE') AS active_members
+            FROM organization_member
+            GROUP BY organization_id
+        ) mc ON mc.organization_id = o.id
+        LEFT JOIN (
+            SELECT organization_id,
+                   COALESCE(sum(total_tokens), 0) AS ai_tokens30d,
+                   count(*) AS ai_calls30d
+            FROM model_call_log
+            WHERE created_at &gt;= #{since30d}
+            GROUP BY organization_id
+        ) ai ON ai.organization_id = o.id
+        WHERE o.id = #{organizationId}
+        LIMIT 1
+    </select>
+
+    <update id="updateTenantSubscription">
+        UPDATE organization
+        SET plan_code = #{planCode},
+            plan_expires_at = #{planExpiresAt},
+            max_members = #{maxMembers},
+            status = #{status},
+            updated_at = #{now}
+        WHERE id = #{organizationId}
+    </update>
+
+    <select id="selectLicenseCodes" resultType="com.yourcompany.salesagent.platform.infrastructure.LicenseCodeRow">
+        SELECT c.id,
+               c.code,
+               c.plan_code,
+               c.duration_days,
+               c.max_members,
+               c.status,
+               c.note,
+               c.created_by_user_id,
+               c.redeemed_organization_id,
+               o.name AS redeemed_organization_name,
+               c.redeemed_by_user_id,
+               u.email AS redeemed_by_email,
+               c.redeemed_at,
+               c.expires_at,
+               c.created_at
+        FROM license_redemption_code c
+        LEFT JOIN organization o ON o.id = c.redeemed_organization_id
+        LEFT JOIN app_user u ON u.id = c.redeemed_by_user_id
+        <where>
+            <if test="status != null and status != ''">
+                AND c.status = #{status}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    upper(c.code) LIKE upper(concat('%', #{keyword}, '%'))
+                    OR lower(COALESCE(c.note, '')) LIKE lower(concat('%', #{keyword}, '%'))
+                    OR lower(COALESCE(o.name, '')) LIKE lower(concat('%', #{keyword}, '%'))
+                )
+            </if>
+        </where>
+        ORDER BY c.created_at DESC
+    </select>
+
+    <insert id="insertLicenseCode">
+        INSERT INTO license_redemption_code (
+            id, code, plan_code, duration_days, max_members, status, note,
+            created_by_user_id, expires_at, created_at
+        ) VALUES (
+            #{id}, #{code}, #{planCode}, #{durationDays}, #{maxMembers}, #{status}, #{note},
+            #{createdByUserId}, #{expiresAt}, #{createdAt}
+        )
+    </insert>
+
+    <update id="revokeLicenseCode">
+        UPDATE license_redemption_code
+        SET status = 'REVOKED'
+        WHERE id = #{id}
+          AND status = 'ACTIVE'
+    </update>
+
+    <select id="lockActiveLicenseCode" resultType="com.yourcompany.salesagent.platform.infrastructure.LicenseCodeRow">
+        SELECT id, code, plan_code, duration_days, max_members, status, note,
+               created_by_user_id, redeemed_organization_id, redeemed_by_user_id,
+               redeemed_at, expires_at, created_at
+        FROM license_redemption_code
+        WHERE upper(code) = upper(#{code})
+        FOR UPDATE
+    </select>
+
+    <update id="markLicenseCodeRedeemed">
+        UPDATE license_redemption_code
+        SET status = 'REDEEMED',
+            redeemed_organization_id = #{organizationId},
+            redeemed_by_user_id = #{userId},
+            redeemed_at = #{now}
+        WHERE id = #{id}
+          AND status = 'ACTIVE'
+    </update>
+
+</mapper>

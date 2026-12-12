@@ -5,7 +5,11 @@
 <mapper namespace="com.yourcompany.salesagent.feishu.infrastructure.FeishuMapper">
 
     <select id="selectOrganizationPlanCode" resultType="java.lang.String">
-        SELECT plan_code
+        SELECT CASE
+            WHEN status &lt;&gt; 'ACTIVE' THEN 'STARTER'
+            WHEN plan_expires_at IS NOT NULL AND plan_expires_at &lt;= now() THEN 'STARTER'
+            ELSE plan_code
+        END
         FROM organization
         WHERE id = #{organizationId}
         LIMIT 1

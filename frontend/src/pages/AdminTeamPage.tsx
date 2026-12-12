@@ -1,4 +1,4 @@
-import { ArrowRight, Buildings, Check, CheckCircle, ClockCounterClockwise, GearSix, Plus, ShieldCheck, Sparkle, UsersThree, X } from '@phosphor-icons/react'
+import { ArrowRight, Buildings, Check, CheckCircle, ClockCounterClockwise, GearSix, Key, Plus, ShieldCheck, Sparkle, UsersThree, X } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -6,6 +6,7 @@ import {
   createTeam,
   getTeam,
   getTeamTokenBudget,
+  redeemTeamLicense,
   updateTeam,
   updateTeamTokenBudget,
   type AdminTeam,
@@ -231,6 +232,8 @@ export function AdminTeamPage() {
         </div>
 
         <aside className="admin-team-rail">
+          {query.data ? <TeamLicenseRedeemCard team={query.data} /> : null}
+
           <section className="surface admin-policy-card">
             <h2>权限边界与套餐</h2>
             <div><ShieldCheck size={18} /><span><strong>团队所有者</strong><small>可以创建团队、任命管理员、管理所有成员与团队配置。</small></span></div>
@@ -271,6 +274,71 @@ export function AdminTeamPage() {
           }}
         />
       ) : null}
+    </section>
+  )
+}
+
+function TeamLicenseRedeemCard({ team }: { team: AdminTeam }) {
+  const queryClient = useQueryClient()
+  const [code, setCode] = useState('')
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+
+  const mutation = useMutation({
+    mutationFn: (rawCode: string) => redeemTeamLicense(rawCode),
+    onSuccess: async (res) => {
+      setCode('')
+      setError('')
+      setMessage(res.message)
+      await queryClient.invalidateQueries({ queryKey: ['admin-team'] })
+      await queryClient.invalidateQueries({ queryKey: ['auth-workspaces'] })
+      await queryClient.invalidateQueries({ queryKey: ['mcp-capabilities'] })
+    },
+    onError: (err) => {
+      setMessage('')
+      setError(err instanceof Error ? err.message : '激活失败，请检查激活码')
+    },
+  })
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (!code.trim()) return
+    mutation.mutate(code.trim())
+  }
+
+  const expiryText = team.planExpiresAt
+    ? `有效期至 ${new Date(team.planExpiresAt).toLocaleDateString('zh-CN')}`
+    : '永久有效'
+
+  return (
+    <section className="surface admin-policy-card">
+      <h2>套餐激活码兑换</h2>
+      <div>
+        <Key size={18} />
+        <span>
+          <strong>当前套餐：{team.planCode}</strong>
+          <small>{expiryText} · 席位上限 {team.maxMembers ?? 50} 人</small>
+        </span>
+      </div>
+      <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+        <input
+          type="text"
+          aria-label="套餐激活码"
+          placeholder="输入激活码，如 SVIP-XXXX-XXXX-XXXX"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          maxLength={64}
+        />
+        <button
+          type="submit"
+          className="button button-primary"
+          disabled={mutation.isPending || !code.trim()}
+        >
+          {mutation.isPending ? '正在核销…' : '立即激活 / 续期'}
+        </button>
+      </form>
+      {message ? <p className="admin-form-success" role="status">{message}</p> : null}
+      {error ? <p className="admin-form-error" role="alert">{error}</p> : null}
     </section>
   )
 }

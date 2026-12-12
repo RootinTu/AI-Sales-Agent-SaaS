@@ -67,12 +67,23 @@ export interface AdminTeam {
   timezone: string
   locale: string
   planCode: string
+  planExpiresAt?: string | null
+  maxMembers?: number
   status: string
   totalMembers: number
   activeMembers: number
   adminMembers: number
   createdAt: string
   updatedAt: string
+}
+
+export interface RedeemLicenseResult {
+  code: string
+  planCode: string
+  durationDays: number
+  planExpiresAt: string
+  maxMembers: number
+  message: string
 }
 
 export interface UpdateTeamInput {
@@ -205,5 +216,12 @@ export function updateTeam(input: UpdateTeamInput) {
   return requestJson<AdminTeam>('/api/v1/admin/team', {
     method: 'PUT',
     data: input,
+  })
+}
+
+export function redeemTeamLicense(code: string) {
+  return requestJson<RedeemLicenseResult>('/api/v1/admin/team/redeem-license', {
+    method: 'POST',
+    data: { code },
   })
 }

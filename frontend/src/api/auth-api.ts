@@ -11,6 +11,7 @@ export interface AuthSession {
   organizationName: string
   role: string
   expiresAt: string
+  platformAdmin?: boolean
 }
 
 export interface AuthWorkspace {

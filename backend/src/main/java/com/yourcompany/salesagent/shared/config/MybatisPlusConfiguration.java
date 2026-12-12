@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 @Configuration
 @MapperScan({
 		"com.yourcompany.salesagent.admin.infrastructure",
+		"com.yourcompany.salesagent.platform.infrastructure",
 		"com.yourcompany.salesagent.agent.infrastructure",
 		"com.yourcompany.salesagent.assistant.infrastructure",
 		"com.yourcompany.salesagent.ai.infrastructure",

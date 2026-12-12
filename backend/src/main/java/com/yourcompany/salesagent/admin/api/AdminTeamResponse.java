@@ -12,6 +12,8 @@ public record AdminTeamResponse(
 		String timezone,
 		String locale,
 		String planCode,
+		Instant planExpiresAt,
+		int maxMembers,
 		String status,
 		long totalMembers,
 		long activeMembers,
@@ -21,7 +23,8 @@ public record AdminTeamResponse(
 
 	public static AdminTeamResponse from(AdminTeamRow row) {
 		return new AdminTeamResponse(
-				row.id(), row.slug(), row.name(), row.timezone(), row.locale(), row.planCode(), row.status(),
+				row.id(), row.slug(), row.name(), row.timezone(), row.locale(), row.planCode(),
+				row.planExpiresAt(), row.maxMembers(), row.status(),
 				row.totalMembers(), row.activeMembers(), row.adminMembers(), row.createdAt(), row.updatedAt());
 	}
 }

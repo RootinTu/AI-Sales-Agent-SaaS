@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.http.MediaType;
@@ -22,6 +23,8 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import com.yourcompany.salesagent.shared.security.ApiRateLimitFilter;
 
 @Configuration
 @EnableMethodSecurity
@@ -41,7 +44,24 @@ public class SecurityConfiguration {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, BearerTokenAuthenticationFilter bearerTokenFilter) throws Exception {
+	FilterRegistrationBean<ApiRateLimitFilter> apiRateLimitFilterRegistration(
+			ObjectProvider<ApiRateLimitFilter> apiRateLimitFilterProvider) {
+		var filter = apiRateLimitFilterProvider.getIfAvailable();
+		if (filter == null) {
+			var noop = new FilterRegistrationBean<ApiRateLimitFilter>();
+			noop.setEnabled(false);
+			return noop;
+		}
+		var registration = new FilterRegistrationBean<>(filter);
+		registration.setEnabled(false);
+		return registration;
+	}
+
+	@Bean
+	SecurityFilterChain securityFilterChain(
+			HttpSecurity http,
+			BearerTokenAuthenticationFilter bearerTokenFilter,
+			ObjectProvider<ApiRateLimitFilter> apiRateLimitFilterProvider) throws Exception {
 		http
 				.cors(Customizer.withDefaults())
 				.csrf(csrf -> csrf.disable())
@@ -66,6 +86,10 @@ public class SecurityConfiguration {
 				.httpBasic(basic -> basic.disable())
 				.logout(logout -> logout.disable())
 				.addFilterBefore(bearerTokenFilter, AnonymousAuthenticationFilter.class);
+		var rateLimitFilter = apiRateLimitFilterProvider.getIfAvailable();
+		if (rateLimitFilter != null) {
+			http.addFilterAfter(rateLimitFilter, BearerTokenAuthenticationFilter.class);
+		}
 
 		return http.build();
 	}

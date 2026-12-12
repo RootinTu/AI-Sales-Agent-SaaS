@@ -13,9 +13,26 @@ public record AuthSessionResponse(
 		String displayName,
 		String organizationName,
 		String role,
-		Instant expiresAt) {
+		Instant expiresAt,
+		boolean platformAdmin) {
+
+	public AuthSessionResponse(
+			UUID userId,
+			UUID memberId,
+			UUID organizationId,
+			String email,
+			String displayName,
+			String organizationName,
+			String role,
+			Instant expiresAt) {
+		this(userId, memberId, organizationId, email, displayName, organizationName, role, expiresAt, false);
+	}
 
 	public static AuthSessionResponse from(AuthPrincipal principal) {
+		return from(principal, false);
+	}
+
+	public static AuthSessionResponse from(AuthPrincipal principal, boolean platformAdmin) {
 		return new AuthSessionResponse(
 				principal.userId(),
 				principal.memberId(),
@@ -24,6 +41,7 @@ public record AuthSessionResponse(
 				principal.displayName(),
 				principal.organizationName(),
 				principal.role(),
-				principal.expiresAt());
+				principal.expiresAt(),
+				platformAdmin);
 	}
 }
