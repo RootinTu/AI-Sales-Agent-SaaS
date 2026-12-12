@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.17"
+        default: "desktop-v2.0.18"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.17。
+            AI Sales Agent 2.0.18。
 
-            - 新增团队级产品编码规则管理（Flyway `V35` / `sales_product_code_rule`）：在「产品与价格 → 编码规则与单位」中支持配置自动编码开关、前缀、日期段（`NONE`/`YYYY`/`YYYYMM`/`YYYYMMDD`）、分隔符、流水号位数、下一流水号及是否允许手动覆盖，并提供实时编码预览与 `FOR UPDATE` 行锁防并发冲突自动编号。
-            - 新增团队级计量单位库管理（`sales_product_unit`，预置常用单位）：支持增删改、排序、启停与设为默认单位，拦截停用单位新建产品与删除已引用单位。
-            - 「新建 / 编辑产品」弹窗全面联动：支持自动生成编码/按规则预填、计量单位下拉选择（兼容历史单位）及一键直达规则配置入口。
+            - 平台运营后台（`/app/platform`）新增「套餐管理」（Flyway `V36` / `platform_subscription_plan`）：支持自定义套餐方案、参考月/年价、默认发卡天数、默认席位上限、建议 AI Token 额度及「自主 Agent 模式 / 智能客服」功能权限开关，实时联动租户订阅、激活码发卡与运行时权限校验。
+            - 升级自主 Agent 系统实时只读能力与安全写入弹窗人工审核（Flyway `V37` / `agent_pending_write_action`）：新增 `product.list`、`price_book.list`、`lead.list`、`contract.list`、`receivable.list`、`commercial.metrics` 并支持空关键词查客户列表，纠偏 ReAct 规划提示词优先查询系统真实业务数据而非盲目只查知识库。
+            - 自主 Agent 所有 CRM 写入动作（新建客户、创建商机、创建跟进任务、导入聊天、发起跟进分析）均强制拦截生成待审核确认单并自动弹窗交由人工核对批准后才正式写入系统，只读角色仅开放只读工具。
 
-            完整发布说明见仓库 docs/releases/2.0.17.md。
+            完整发布说明见仓库 docs/releases/2.0.18.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
