@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.18"
+        default: "desktop-v2.0.19"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,11 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.18。
+            AI Sales Agent 2.0.19。
 
-            - 平台运营后台（`/app/platform`）新增「套餐管理」（Flyway `V36` / `platform_subscription_plan`）：支持自定义套餐方案、参考月/年价、默认发卡天数、默认席位上限、建议 AI Token 额度及「自主 Agent 模式 / 智能客服」功能权限开关，实时联动租户订阅、激活码发卡与运行时权限校验。
-            - 升级自主 Agent 系统实时只读能力与安全写入弹窗人工审核（Flyway `V37` / `agent_pending_write_action`）：新增 `product.list`、`price_book.list`、`lead.list`、`contract.list`、`receivable.list`、`commercial.metrics` 并支持空关键词查客户列表，纠偏 ReAct 规划提示词优先查询系统真实业务数据而非盲目只查知识库。
-            - 自主 Agent 所有 CRM 写入动作（新建客户、创建商机、创建跟进任务、导入聊天、发起跟进分析）均强制拦截生成待审核确认单并自动弹窗交由人工核对批准后才正式写入系统，只读角色仅开放只读工具。
+            - 优化自主 Agent「工具能力与知识范围（23 项）」界面展示：将全部英文工具标识改为中文能力名称（悬停仍可查看原始工具标识），并将分组标题中文化，提升业务人员可读性。
 
-            完整发布说明见仓库 docs/releases/2.0.18.md。
+            完整发布说明见仓库 docs/releases/2.0.19.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
