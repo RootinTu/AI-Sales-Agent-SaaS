@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.14"
+        default: "desktop-v2.0.15"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -81,13 +81,12 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.14。
+            AI Sales Agent 2.0.15。
 
-            - 新增平台超级管理员运营后台（`/app/platform`，支持 `PLATFORM_SUPER_ADMIN_EMAILS` 环境变量与数据库 `is_platform_admin` 标记）：提供全平台租户概览、近 30 天 AI 消耗监控、人工一键开通/续期/降级/停用租户套餐与席位上限管理。
-            - 新增套餐激活码（卡密）生成与核销闭环（Flyway `V34`）：支持平台超管批量生成与作废 `SVIP-XXXX-XXXX-XXXX` 激活码；团队管理员在「团队管理」页面即可自助核销激活/续期（行锁防并发双花，同套餐续期自动累加天数），同步封堵非平台超管自建 `SVIP` 漏洞并实现到期/停用自动降级。
-            - 新增公网入口防爆破与高频 AI 限流过滤器（`ApiRateLimitFilter`，覆盖登录、令牌刷新、Telegram/飞书 Webhook、激活码核销与 AI 接口，超限返回 HTTP `429`）及 PostgreSQL 每日自动 AES-256 加密备份、校验恢复与飞书告警脚本（`ops/backup/`）。
+            - 修复平台运营后台（`/app/platform`）顶部全平台概览 KPI 全显示 `—` 及租户列表异常问题：`PlatformMapper.xml` 统一修正为查询真实表 `model_call` 并聚合 `input_tokens + output_tokens`，补充 `PlatformMapperXmlTests` 回归守护。
+            - 重构平台运营后台与团队激活码核销 UI：对齐原生 `.admin-metric` KPI 卡片、`.admin-team-form` 激活码生成表单与 `.admin-modal` 租户编辑弹窗样式，补齐响应式布局及接口错误提示条。
 
-            完整发布说明见仓库 docs/releases/2.0.14.md。
+            完整发布说明见仓库 docs/releases/2.0.15.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
