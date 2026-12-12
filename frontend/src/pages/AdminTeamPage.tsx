@@ -320,7 +320,7 @@ function TeamLicenseRedeemCard({ team }: { team: AdminTeam }) {
           <small>{expiryText} · 席位上限 {team.maxMembers ?? 50} 人</small>
         </span>
       </div>
-      <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+      <form className="admin-team-form platform-redeem-form" onSubmit={handleSubmit}>
         <input
           type="text"
           aria-label="套餐激活码"

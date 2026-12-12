@@ -98,7 +98,7 @@ export function PlatformAdminPage() {
   if (!session.platformAdmin) {
     return (
       <section className="module-page admin-page">
-        <div className="surface" style={{ padding: 28, maxWidth: 520 }}>
+        <div className="surface platform-card" style={{ maxWidth: 540 }}>
           <h2>需要平台超级管理员权限</h2>
           <p style={{ color: '#64748b', marginTop: 8 }}>
             请在服务端配置 <code>PLATFORM_SUPER_ADMIN_EMAILS</code> 或在数据库中为当前账号开启 <code>is_platform_admin</code>。
@@ -129,39 +129,45 @@ export function PlatformAdminPage() {
         </div>
       ) : null}
 
-      <section className="admin-metric-grid">
-        <article className="surface admin-metric-card">
-          <span className="admin-metric-icon"><Buildings size={18} /></span>
+      {overviewQuery.isError ? (
+        <p className="admin-form-error" role="alert">
+          读取平台概览失败：{overviewQuery.error instanceof Error ? overviewQuery.error.message : '请检查后端服务状态'}
+        </p>
+      ) : null}
+
+      <section className="admin-metric-grid platform-metric-grid">
+        <section className="surface admin-metric">
+          <span><Buildings size={19} /></span>
           <div>
-            <span>总租户数</span>
+            <small>总租户数</small>
             <strong>{ov?.totalTenants ?? '—'}</strong>
-            <small>活跃用户 {ov?.totalUsers ?? '—'} 人</small>
+            <p>活跃用户 {ov?.totalUsers ?? '—'} 人</p>
           </div>
-        </article>
-        <article className="surface admin-metric-card">
-          <span className="admin-metric-icon"><ShieldCheck size={18} /></span>
+        </section>
+        <section className="surface admin-metric">
+          <span><ShieldCheck size={19} /></span>
           <div>
-            <span>有效 SVIP 租户</span>
+            <small>有效 SVIP 租户</small>
             <strong>{ov?.activeSvipTenants ?? '—'}</strong>
-            <small>7日内到期 {ov?.expiringSoonTenants ?? 0} 家 · 已停用 {ov?.suspendedTenants ?? 0} 家</small>
+            <p>7日内到期 {ov?.expiringSoonTenants ?? 0} 家 · 已停用 {ov?.suspendedTenants ?? 0} 家</p>
           </div>
-        </article>
-        <article className="surface admin-metric-card">
-          <span className="admin-metric-icon"><Sparkle size={18} /></span>
+        </section>
+        <section className="surface admin-metric">
+          <span><Sparkle size={19} /></span>
           <div>
-            <span>近 30 天 AI 消耗</span>
+            <small>近 30 天 AI 消耗</small>
             <strong>{ov ? formatCompactNumber(ov.totalAiTokens30d) : '—'}</strong>
-            <small>累计调用 {ov?.totalAiCalls30d ?? 0} 次</small>
+            <p>累计调用 {ov?.totalAiCalls30d ?? 0} 次</p>
           </div>
-        </article>
-        <article className="surface admin-metric-card">
-          <span className="admin-metric-icon"><Key size={18} /></span>
+        </section>
+        <section className="surface admin-metric">
+          <span><Key size={19} /></span>
           <div>
-            <span>可用激活码</span>
+            <small>可用激活码</small>
             <strong>{ov?.activeLicenseCodes ?? '—'}</strong>
-            <small>可供付费客户自助兑换</small>
+            <p>可供付费客户自助兑换</p>
           </div>
-        </article>
+        </section>
       </section>
 
       <div className="knowledge-tabs" role="tablist" aria-label="平台运营视图">
@@ -186,7 +192,7 @@ export function PlatformAdminPage() {
       </div>
 
       {tab === 'TENANTS' ? (
-        <section className="surface" style={{ padding: 20 }}>
+        <section className="surface platform-card">
           <div className="module-toolbar">
             <div>
               <h2>全部租户</h2>
@@ -230,6 +236,10 @@ export function PlatformAdminPage() {
 
           {tenantsQuery.isPending ? (
             <div className="audit-state">正在读取租户列表…</div>
+          ) : tenantsQuery.isError ? (
+            <div className="audit-state is-error">
+              读取租户列表失败：{tenantsQuery.error instanceof Error ? tenantsQuery.error.message : '请稍后重试'}
+            </div>
           ) : tenants.length === 0 ? (
             <div className="audit-state">暂无匹配的租户</div>
           ) : (
@@ -251,16 +261,22 @@ export function PlatformAdminPage() {
                     <tr key={tenant.id}>
                       <td>
                         <strong>{tenant.name}</strong>
-                        <div style={{ fontSize: 12, color: '#64748b' }}>{tenant.slug}</div>
+                        <div className="platform-subtext">{tenant.slug}</div>
                       </td>
                       <td><span className="admin-plan-pill">{tenant.planCode}</span></td>
                       <td>{formatDateTime(tenant.planExpiresAt)}</td>
                       <td>
-                        <UsersThree size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                        {tenant.activeMembers} / {tenant.maxMembers}
+                        <span className="platform-inline-meta">
+                          <UsersThree size={14} />
+                          {tenant.activeMembers} / {tenant.maxMembers}
+                        </span>
                       </td>
                       <td>{formatCompactNumber(tenant.aiTokens30d)}（{tenant.aiCalls30d} 次）</td>
-                      <td>{tenant.status === 'ACTIVE' ? '正常' : '已停用'}</td>
+                      <td>
+                        <span className={`platform-status-pill${tenant.status === 'ACTIVE' ? ' is-active' : ' is-suspended'}`}>
+                          {tenant.status === 'ACTIVE' ? '正常' : '已停用'}
+                        </span>
+                      </td>
                       <td>
                         <button
                           type="button"
@@ -278,7 +294,7 @@ export function PlatformAdminPage() {
           )}
         </section>
       ) : (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div className="platform-stack">
           <GenerateCodesForm
             onGenerated={async (items) => {
               setGeneratedCodes(items)
@@ -289,11 +305,11 @@ export function PlatformAdminPage() {
           />
 
           {generatedCodes.length > 0 ? (
-            <section className="surface" style={{ padding: 18 }}>
+            <section className="surface platform-card">
               <div className="panel-header">
                 <div>
                   <h3>本次新生成的激活码</h3>
-                  <p>发给付费客户后，客户在「团队管理 → 套餐激活码」粘贴即可自动开通或续期。</p>
+                  <p>发给付费客户后，客户在「团队管理 → 套餐激活码兑换」粘贴即可自动开通或续期。</p>
                 </div>
                 <button
                   type="button"
@@ -303,12 +319,12 @@ export function PlatformAdminPage() {
                   <Copy size={14} /> 复制全部
                 </button>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+              <div className="platform-code-chips">
                 {generatedCodes.map((item) => (
                   <button
                     key={item.id}
                     type="button"
-                    className="button button-secondary compact-button"
+                    className="button button-secondary compact-button platform-code-chip"
                     onClick={() => void handleCopy(item.code)}
                   >
                     <code>{item.code}</code>
@@ -319,7 +335,7 @@ export function PlatformAdminPage() {
             </section>
           ) : null}
 
-          <section className="surface" style={{ padding: 20 }}>
+          <section className="surface platform-card">
             <div className="module-toolbar">
               <div>
                 <h2>激活码记录</h2>
@@ -352,6 +368,10 @@ export function PlatformAdminPage() {
 
             {codesQuery.isPending ? (
               <div className="audit-state">正在读取激活码列表…</div>
+            ) : codesQuery.isError ? (
+              <div className="audit-state is-error">
+                读取激活码失败：{codesQuery.error instanceof Error ? codesQuery.error.message : '请稍后重试'}
+              </div>
             ) : codes.length === 0 ? (
               <div className="audit-state">暂无激活码记录</div>
             ) : (
@@ -371,11 +391,13 @@ export function PlatformAdminPage() {
                   <tbody>
                     {codes.map((item) => (
                       <tr key={item.id}>
-                        <td><code>{item.code}</code></td>
+                        <td><code className="platform-code-text">{item.code}</code></td>
                         <td><span className="admin-plan-pill">{item.planCode}</span> · {item.durationDays} 天</td>
                         <td>{item.maxMembers} 人</td>
                         <td>
-                          {item.status === 'ACTIVE' ? '可用' : item.status === 'REDEEMED' ? '已兑换' : '已作废'}
+                          <span className={`platform-status-pill is-${item.status.toLowerCase()}`}>
+                            {item.status === 'ACTIVE' ? '可用' : item.status === 'REDEEMED' ? '已兑换' : '已作废'}
+                          </span>
                         </td>
                         <td>
                           {item.redeemedOrganizationName
@@ -383,9 +405,9 @@ export function PlatformAdminPage() {
                             : '—'}
                         </td>
                         <td>{item.note || '—'}</td>
-                        <td style={{ display: 'flex', gap: 6 }}>
+                        <td>
                           {item.status === 'ACTIVE' ? (
-                            <>
+                            <div className="platform-row-actions">
                               <button
                                 type="button"
                                 className="button button-secondary compact-button"
@@ -401,7 +423,7 @@ export function PlatformAdminPage() {
                               >
                                 <Prohibit size={14} /> 作废
                               </button>
-                            </>
+                            </div>
                           ) : '—'}
                         </td>
                       </tr>
@@ -460,51 +482,55 @@ function GenerateCodesForm({ onGenerated }: { onGenerated: (items: LicenseCodeIt
   }
 
   return (
-    <form className="surface" style={{ padding: 20, display: 'grid', gap: 14 }} onSubmit={handleSubmit}>
+    <section className="surface platform-card">
       <div className="panel-header">
         <div>
           <h2>生成套餐激活码</h2>
           <p>适合线下微信/支付宝/对公转账成交后，直接发放卡密给客户自助激活或续期。</p>
         </div>
+        <span className="drawer-title-icon"><Key size={18} /></span>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
-        <label className="admin-field">
-          <span>目标套餐</span>
-          <SelectField
-            ariaLabel="激活码套餐"
-            value={planCode}
-            onChange={(v) => setPlanCode(v as 'SVIP' | 'PRO' | 'STARTER')}
-            options={[
-              { value: 'SVIP', label: '企业 SVIP' },
-              { value: 'PRO', label: '专业版 PRO' },
-              { value: 'STARTER', label: '标准版 STARTER' },
-            ]}
-          />
-        </label>
-        <label className="admin-field">
-          <span>有效天数</span>
-          <input type="number" min={1} max={3650} value={durationDays} onChange={(e) => setDurationDays(e.target.value)} required />
-        </label>
-        <label className="admin-field">
-          <span>席位上限</span>
-          <input type="number" min={1} max={10000} value={maxMembers} onChange={(e) => setMaxMembers(e.target.value)} required />
-        </label>
-        <label className="admin-field">
-          <span>生成数量（1~50）</span>
-          <input type="number" min={1} max={50} value={count} onChange={(e) => setCount(e.target.value)} required />
-        </label>
-        <label className="admin-field">
-          <span>备注（客户名/订单号）</span>
-          <input type="text" maxLength={255} placeholder="如：星辰新能源年费" value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
-      </div>
-      {error ? <p className="admin-form-error">{error}</p> : null}
-      <div>
-        <button type="submit" className="button button-primary" disabled={mutation.isPending}>
-          <Plus size={15} /> {mutation.isPending ? '生成中…' : '立即生成激活码'}
-        </button>
-      </div>
-    </form>
+      <form className="admin-team-form platform-generate-form" onSubmit={handleSubmit}>
+        <div className="platform-form-grid">
+          <div className="admin-form-field">
+            <span>目标套餐</span>
+            <SelectField
+              ariaLabel="激活码套餐"
+              value={planCode}
+              onChange={(v) => setPlanCode(v as 'SVIP' | 'PRO' | 'STARTER')}
+              options={[
+                { value: 'SVIP', label: '企业 SVIP' },
+                { value: 'PRO', label: '专业版 PRO' },
+                { value: 'STARTER', label: '标准版 STARTER' },
+              ]}
+            />
+          </div>
+          <label>
+            <span>有效天数</span>
+            <input type="number" min={1} max={3650} value={durationDays} onChange={(e) => setDurationDays(e.target.value)} required />
+          </label>
+          <label>
+            <span>席位上限</span>
+            <input type="number" min={1} max={10000} value={maxMembers} onChange={(e) => setMaxMembers(e.target.value)} required />
+          </label>
+          <label>
+            <span>生成数量（1~50）</span>
+            <input type="number" min={1} max={50} value={count} onChange={(e) => setCount(e.target.value)} required />
+          </label>
+          <label className="platform-form-note">
+            <span>备注（客户名 / 订单号）</span>
+            <input type="text" maxLength={255} placeholder="如：星辰新能源年费" value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
+        </div>
+        {error ? <p className="admin-form-error">{error}</p> : null}
+        <div className="settings-form-actions">
+          <span className="model-test-result">激活码采用高熵无歧义字符生成，支持并发核销防双花。</span>
+          <button type="submit" className="button button-primary" disabled={mutation.isPending}>
+            <Plus size={15} /> {mutation.isPending ? '生成中…' : '立即生成激活码'}
+          </button>
+        </div>
+      </form>
+    </section>
   )
 }
 
@@ -547,17 +573,23 @@ function EditTenantModal({
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="调整租户套餐">
-      <div className="modal-panel" style={{ maxWidth: 460 }}>
-        <div className="modal-header">
+    <div className="admin-modal-backdrop" role="presentation" onClick={onClose}>
+      <section
+        className="admin-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="调整租户套餐"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
           <div>
-            <h3>调整租户：{tenant.name}</h3>
+            <h2>调整租户：{tenant.name}</h2>
             <p>当前到期时间：{formatDateTime(tenant.planExpiresAt)}</p>
           </div>
           <button type="button" className="icon-button" aria-label="关闭" onClick={onClose}><X size={18} /></button>
-        </div>
-        <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
-          <label className="admin-field">
+        </header>
+        <form onSubmit={handleSubmit}>
+          <div className="admin-form-field">
             <span>套餐版本</span>
             <SelectField
               ariaLabel="租户套餐版本"
@@ -569,8 +601,8 @@ function EditTenantModal({
                 { value: 'STARTER', label: '标准版 STARTER' },
               ]}
             />
-          </label>
-          <label className="admin-field">
+          </div>
+          <label>
             <span>顺延天数（留空则保持原到期日）</span>
             <input
               type="number"
@@ -582,15 +614,15 @@ function EditTenantModal({
               onChange={(e) => setExtendDays(e.target.value)}
             />
           </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <label className="admin-team-switch-check">
             <input type="checkbox" checked={permanent} onChange={(e) => setPermanent(e.target.checked)} />
-            设为永久有效（清空到期日）
+            <span>设为永久有效（清空到期日）</span>
           </label>
-          <label className="admin-field">
+          <label>
             <span>成员席位上限</span>
             <input type="number" min={1} max={10000} value={maxMembers} onChange={(e) => setMaxMembers(e.target.value)} required />
           </label>
-          <label className="admin-field">
+          <div className="admin-form-field">
             <span>租户状态</span>
             <SelectField
               ariaLabel="租户状态"
@@ -601,16 +633,16 @@ function EditTenantModal({
                 { value: 'SUSPENDED', label: '停用（SUSPENDED）' },
               ]}
             />
-          </label>
+          </div>
           {error ? <p className="admin-form-error">{error}</p> : null}
-          <div className="modal-actions">
+          <footer>
             <button type="button" className="button button-secondary" onClick={onClose}>取消</button>
             <button type="submit" className="button button-primary" disabled={mutation.isPending}>
               {mutation.isPending ? '保存中…' : '保存变更'}
             </button>
-          </div>
+          </footer>
         </form>
-      </div>
+      </section>
     </div>
   )
 }

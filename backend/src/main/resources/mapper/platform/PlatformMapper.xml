@@ -25,8 +25,8 @@
                AND plan_expires_at &gt; #{now}
                AND plan_expires_at &lt;= #{soonThreshold}) AS expiring_soon_tenants,
             (SELECT count(*) FROM app_user WHERE status = 'ACTIVE') AS total_users,
-            (SELECT COALESCE(sum(total_tokens), 0) FROM model_call_log WHERE created_at &gt;= #{since30d}) AS total_ai_tokens30d,
-            (SELECT count(*) FROM model_call_log WHERE created_at &gt;= #{since30d}) AS total_ai_calls30d,
+            (SELECT COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint FROM model_call WHERE created_at &gt;= #{since30d}) AS total_ai_tokens30d,
+            (SELECT count(*) FROM model_call WHERE created_at &gt;= #{since30d}) AS total_ai_calls30d,
             (SELECT count(*) FROM license_redemption_code
              WHERE status = 'ACTIVE'
                AND (expires_at IS NULL OR expires_at &gt; #{now})) AS active_license_codes
@@ -56,9 +56,9 @@
         ) mc ON mc.organization_id = o.id
         LEFT JOIN (
             SELECT organization_id,
-                   COALESCE(sum(total_tokens), 0) AS ai_tokens30d,
+                   COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint AS ai_tokens30d,
                    count(*) AS ai_calls30d
-            FROM model_call_log
+            FROM model_call
             WHERE created_at &gt;= #{since30d}
             GROUP BY organization_id
         ) ai ON ai.organization_id = o.id
@@ -103,9 +103,9 @@
         ) mc ON mc.organization_id = o.id
         LEFT JOIN (
             SELECT organization_id,
-                   COALESCE(sum(total_tokens), 0) AS ai_tokens30d,
+                   COALESCE(sum(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)::bigint AS ai_tokens30d,
                    count(*) AS ai_calls30d
-            FROM model_call_log
+            FROM model_call
             WHERE created_at &gt;= #{since30d}
             GROUP BY organization_id
         ) ai ON ai.organization_id = o.id

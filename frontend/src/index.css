@@ -6264,6 +6264,114 @@ input:focus-visible {
   gap: 14px;
 }
 
+.platform-metric-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.platform-card {
+  padding: 20px;
+}
+
+.platform-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.platform-generate-form {
+  padding: 16px 0 0;
+}
+
+.platform-form-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.platform-redeem-form {
+  padding: 10px 0 0;
+  gap: 10px;
+}
+
+.platform-code-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.platform-code-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.platform-code-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.platform-subtext {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.platform-inline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.platform-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.platform-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.platform-status-pill.is-active {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.platform-status-pill.is-suspended,
+.platform-status-pill.is-revoked {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.platform-status-pill.is-redeemed {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+@media (max-width: 1180px) {
+  .platform-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .platform-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .platform-metric-grid,
+  .platform-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .admin-metric {
   display: flex;
   align-items: center;
