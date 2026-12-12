@@ -229,7 +229,7 @@ describe('AgentWorkspacePage', () => {
     expect(await screen.findByText('读取客户历史与报价')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '工具与知识范围' }))
-    expect(screen.getByText('knowledge.query')).toBeInTheDocument()
+    expect(screen.getByText('企业知识库语义检索')).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: '填入示例指令到对话' })[0])
     expect(screen.getByPlaceholderText(/Agent 模式：输入跨模块目标/)).toHaveValue('查一下当前系统有哪些产品和逾期回款，顺便看看商业汇总指标。')
 

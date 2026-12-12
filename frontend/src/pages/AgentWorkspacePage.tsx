@@ -85,28 +85,51 @@ const agentToolGroups = [
     title: 'CRM 与商业实时数据只读（默认自动读取）',
     scope: '优先查询系统内已录入的产品目录、价格表、客户、线索、商机、报价、合同、回款与指标',
     items: [
-      'product.list', 'price_book.list', 'customer.search', 'customer.detail', 'lead.list',
-      'interaction.list', 'opportunity.list', 'quote.list', 'contract.list', 'receivable.list',
-      'commercial.metrics', 'mail.list', 'follow_up.list', 'approval.list',
+      { id: 'product.list', label: '查询产品目录' },
+      { id: 'price_book.list', label: '查询价格表' },
+      { id: 'customer.search', label: '查询客户列表' },
+      { id: 'customer.detail', label: '客户全景档案' },
+      { id: 'lead.list', label: '查询销售线索' },
+      { id: 'interaction.list', label: '查询沟通记录' },
+      { id: 'opportunity.list', label: '查询商机列表' },
+      { id: 'quote.list', label: '查询报价单' },
+      { id: 'contract.list', label: '查询合同列表' },
+      { id: 'receivable.list', label: '查询应收回款' },
+      { id: 'commercial.metrics', label: '团队商业指标' },
+      { id: 'mail.list', label: '查询往来邮件' },
+      { id: 'follow_up.list', label: '查询跟进任务' },
+      { id: 'approval.list', label: '查询待审批事项' },
     ],
     samplePrompt: '查一下当前系统有哪些产品和逾期回款，顺便看看商业汇总指标。',
   },
   {
-    title: 'Agentic RAG 知识库文档检索（自动读取）',
+    title: '企业知识库文档检索（自动读取）',
     scope: '检索企业静态文档资料（销售政策、折扣审批规则、技术手册与合同范本）并返回可核对引用',
-    items: ['knowledge.query'],
+    items: [
+      { id: 'knowledge.query', label: '企业知识库语义检索' },
+    ],
     samplePrompt: '查一下知识库里的私有化报价与审批折扣规则，总结重点。',
   },
   {
     title: 'CRM 业务写入动作（强制弹窗人工审核）',
     scope: '所有新建客户、创建商机、创建跟进任务、导入沟通等写操作均拦截并弹窗请您确认后才写入',
-    items: ['customer.create', 'opportunity.create', 'follow_up.create', 'interaction.chat_import', 'agent.sales_follow_up.run'],
+    items: [
+      { id: 'customer.create', label: '新建客户档案' },
+      { id: 'opportunity.create', label: '创建销售商机' },
+      { id: 'follow_up.create', label: '创建跟进任务' },
+      { id: 'interaction.chat_import', label: '导入客户聊天记录' },
+      { id: 'agent.sales_follow_up.run', label: '运行客户跟进分析' },
+    ],
     samplePrompt: '先查一下云岚科技的商机情况，再帮我准备一条明天回访的跟进任务（弹窗审核后写入）。',
   },
   {
     title: '高风险外发与审批流（人工批准）',
     scope: '邮件正文由大模型结合上下文起草，并生成审批单交由人工确认',
-    items: ['email.draft.intelligent', 'email.send.prepare', 'approval.approve'],
+    items: [
+      { id: 'email.draft.intelligent', label: '智能起草跟进邮件' },
+      { id: 'email.send.prepare', label: '准备附件方案邮件' },
+      { id: 'approval.approve', label: '批准待审批事项' },
+    ],
     samplePrompt: '先查一下云岚科技最近沟通和报价，再起草一封待审批跟进邮件。',
   },
 ]
@@ -1326,8 +1349,8 @@ function AgentToolsPanel({ previewOnly, onUsePrompt, onBackToChat }: {
               <p>{group.scope}</p>
             </div>
             <div className="agent-tool-badges">
-              {group.items.map((toolName) => (
-                <code key={toolName}>{toolName}</code>
+              {group.items.map((tool) => (
+                <span key={tool.id} className="agent-tool-badge" title={tool.id}>{tool.label}</span>
               ))}
             </div>
             <button
