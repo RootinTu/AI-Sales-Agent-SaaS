@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.0.20"
+        default: "desktop-v2.1.0"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -85,13 +85,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.0.20。
+            AI Sales Agent 2.1.0。
 
-            - 自主 Agent 工具集扩展至 33 项（16 项只读 + 17 项受控写入/外发），新增 `catalog_settings.get`、`product.batch_create`（支持批量新增产品并衔接自动编码与单位校验）、`product.update`、`price_book.create`、`lead.create`、`lead.convert`、`customer.update`、`opportunity.update_stage`、`quote.create`（提议阶段后端精确算税预览）、`follow_up.complete`。
-            - 按角色分级开放工具：只读角色仅开放只读工具，普通销售开放标准 CRM 写入（全部强制弹窗人工审核），产品与价格表写入仅限经理/管理员并强制弹窗人工审核。
-            - 写入审核弹窗与聊天内确认卡片新增批量明细表格预览，并在批准写入后自动刷新商业与业务列表缓存；工具能力与知识范围同步更新为 33 项全中文展示。
+            - 桌面端接入 `open-computer-use@1.1.6`（MIT）独立 Windows Sidecar 引擎，并在 Rust 侧实现原生 Word（`.docx`）读写与模板填充引擎，形成“浏览器 / Excel 走 UI 操控 + Word 走原生读写并自动在本机 Word 打开预览”的双轨本地协同能力。
+            - 后端新增 `agent_desktop_run` 断点快照（`V38`）与 `POST /api/v1/mcp/desktop-runs/{runId}/resume` 无状态 Pause & Resume 接力协议，支持 13 项 `desktop.*` 工具与最大 20 步规划而不阻塞 SSE 并发线程。
+            - 新增本机三层风控：默认关闭总开关、应用白名单、不可绕过的高危进程/热键黑名单、授权目录沙箱（Word 强制另存新文件不覆盖原件）、Excel 超大 UI 树智能裁剪、分级人工确认弹窗与置顶悬浮急停条（`desktop-guard`）。
 
-            完整发布说明见仓库 docs/releases/2.0.20.md。
+            完整发布说明见仓库 docs/releases/2.1.0.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。
