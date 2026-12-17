@@ -18,6 +18,10 @@ class ToolDefinition(BaseModel):
         default_factory=list,
         validation_alias=AliasChoices("required_fields", "requiredFields"),
     )
+    execution_target: Literal["SERVER", "CLIENT"] = Field(
+        default="SERVER",
+        validation_alias=AliasChoices("execution_target", "executionTarget"),
+    )
 
 
 class ConversationTurn(BaseModel):
@@ -39,6 +43,10 @@ class ToolObservation(BaseModel):
     status: str = "SUCCEEDED"
     summary: str = ""
     output: dict[str, Any] = Field(default_factory=dict)
+    image_base64: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("image_base64", "imageBase64"),
+    )
 
 
 class AgentPlanRequest(ModelConfiguration):
@@ -67,7 +75,7 @@ class AgentPlanRequest(ModelConfiguration):
     )
     observations: list[ToolObservation] = Field(
         default_factory=list,
-        max_length=10,
+        max_length=30,
         validation_alias=AliasChoices("observations", "toolObservations"),
     )
 

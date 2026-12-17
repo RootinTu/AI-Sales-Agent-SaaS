@@ -16,6 +16,7 @@ import {
   Sparkle,
   Trash,
   WarningCircle,
+  X,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -141,6 +142,21 @@ const agentToolGroups = [
       { id: 'approval.approve', label: '批准待审批事项' },
     ],
     samplePrompt: '先查一下云岚科技最近沟通和报价，再起草一封待审批跟进邮件。',
+  },
+  {
+    title: '桌面客户端本机与 Word 文档协同（13 项，默认关闭需授权）',
+    scope: '仅 Windows 桌面端开启后可用：支持读取/填充白名单内的浏览器、Excel 与本地 Word（.docx）模板，生成后自动在本机 Word 打开预览',
+    items: [
+      { id: 'desktop.list_apps', label: '查看授权运行应用' },
+      { id: 'desktop.get_app_state', label: '读取应用界面树' },
+      { id: 'desktop.set_value', label: '向浏览器/Excel 填值（审核）' },
+      { id: 'desktop.click', label: '点击桌面控件（审核）' },
+      { id: 'desktop.docx_read', label: '读取本地 Word 正文与表格' },
+      { id: 'desktop.docx_fill_template', label: '填充 Word 模板并本机打开（审核）' },
+      { id: 'desktop.docx_edit', label: '编辑 Word 另存并本机打开（审核）' },
+      { id: 'desktop.open_file', label: '本机打开授权文件' },
+    ],
+    samplePrompt: '读取我桌面授权文件夹里的报价模板.docx，结合系统里的客户产品单价填充后生成新报价单并在 Word 打开。',
   },
 ]
 
@@ -524,6 +540,86 @@ function AgentAuthorizedWorkspace({
           )}
         </section>
       </div>
+      {chat.pendingDesktopApproval ? (
+        <div className="admin-modal-backdrop" role="presentation">
+          <section
+            className="admin-modal agent-write-review-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="本机电脑操作人工确认"
+          >
+            <header>
+              <span className="drawer-title-icon"><ShieldCheck size={20} /></span>
+              <div>
+                <h2>本机电脑操作人工审核</h2>
+                <p>
+                  第 {chat.pendingDesktopApproval.request.step}/{chat.pendingDesktopApproval.request.maxSteps} 步 · 所有本机写入或文档生成均需您确认后才执行
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="拒绝本次本机操作"
+                onClick={() => chat.rejectDesktopAction()}
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <div className="agent-write-review-body">
+              <div className="agent-write-review-summary">
+                <strong>
+                  {String(
+                    chat.pendingDesktopApproval.preview.detail
+                      ?? chat.pendingDesktopApproval.request.thought
+                      ?? chat.pendingDesktopApproval.request.toolName,
+                  )}
+                </strong>
+                <p>
+                  工具：{chat.pendingDesktopApproval.request.toolName} · 目标：{chat.pendingDesktopApproval.targetLabel}
+                </p>
+              </div>
+              <details>
+                <summary>查看技术参数</summary>
+                <pre style={{ marginTop: 8, fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                  {JSON.stringify(chat.pendingDesktopApproval.request.arguments, null, 2)}
+                </pre>
+              </details>
+            </div>
+            <footer className="agent-write-review-footer">
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => chat.abortDesktopExecution()}
+              >
+                紧急停止任务
+              </button>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => chat.rejectDesktopAction()}
+              >
+                <X size={15} />拒绝执行
+              </button>
+              {chat.pendingDesktopApproval.canTrustTarget ? (
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => chat.approveDesktopAction(true)}
+                >
+                  本次任务信任 {chat.pendingDesktopApproval.targetLabel}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => chat.approveDesktopAction(false)}
+              >
+                <Check size={15} />批准本机执行
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
     </section>
   )
 }

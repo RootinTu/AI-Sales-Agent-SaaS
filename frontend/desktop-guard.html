@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 桌面操作守护条</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        font-family: "Inter Variable", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        overflow: hidden;
+        user-select: none;
+      }
+      .guard-pill {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        height: 52px;
+        padding: 0 12px 0 14px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        box-shadow: 0 10px 28px rgba(2, 6, 23, 0.45);
+        color: #f8fafc;
+      }
+      .guard-status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+      }
+      .guard-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #22c55e;
+        box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.22);
+        flex-shrink: 0;
+      }
+      .guard-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .guard-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: #e2e8f0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .guard-sub {
+        font-size: 11px;
+        color: #94a3b8;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .stop-btn {
+        border: none;
+        border-radius: 999px;
+        background: #ef4444;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 7px 14px;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.15s ease;
+      }
+      .stop-btn:hover {
+        background: #dc2626;
+      }
+      .stop-btn:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="guard-pill" data-tauri-drag-region>
+      <div class="guard-status" data-tauri-drag-region>
+        <span class="guard-dot" data-tauri-drag-region></span>
+        <div class="guard-text" data-tauri-drag-region>
+          <span id="guard-title" class="guard-title" data-tauri-drag-region>AI 正在操控本机</span>
+          <span id="guard-sub" class="guard-sub" data-tauri-drag-region>准备执行受控任务…</span>
+        </div>
+      </div>
+      <button id="guard-stop-btn" class="stop-btn" type="button" data-tauri-drag-region="false">
+        立即停止
+      </button>
+    </div>
+    <script type="module" src="/src/desktop/desktop-guard.ts"></script>
+  </body>
+</html>

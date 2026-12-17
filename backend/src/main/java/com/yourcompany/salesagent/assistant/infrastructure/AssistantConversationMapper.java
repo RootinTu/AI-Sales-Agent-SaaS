@@ -95,4 +95,47 @@ public interface AssistantConversationMapper {
 			@Param("status") String status,
 			@Param("resultSummary") String resultSummary,
 			@Param("decidedAt") Instant decidedAt);
+
+	int insertDesktopRun(
+			@Param("id") UUID id,
+			@Param("organizationId") UUID organizationId,
+			@Param("memberId") UUID memberId,
+			@Param("userId") UUID userId,
+			@Param("conversationId") UUID conversationId,
+			@Param("storageMode") String storageMode,
+			@Param("requestedModel") String requestedModel,
+			@Param("userMessage") String userMessage,
+			@Param("snapshot") Map<String, Object> snapshot,
+			@Param("pendingCallId") UUID pendingCallId,
+			@Param("pendingToolName") String pendingToolName,
+			@Param("createdAt") Instant createdAt,
+			@Param("expiresAt") Instant expiresAt);
+
+	AgentDesktopRunRow selectDesktopRun(
+			@Param("organizationId") UUID organizationId,
+			@Param("id") UUID id);
+
+	int claimDesktopRun(
+			@Param("organizationId") UUID organizationId,
+			@Param("id") UUID id,
+			@Param("callId") UUID callId,
+			@Param("now") Instant now);
+
+	int pauseDesktopRun(
+			@Param("organizationId") UUID organizationId,
+			@Param("id") UUID id,
+			@Param("snapshot") Map<String, Object> snapshot,
+			@Param("pendingCallId") UUID pendingCallId,
+			@Param("pendingToolName") String pendingToolName,
+			@Param("updatedAt") Instant updatedAt,
+			@Param("expiresAt") Instant expiresAt);
+
+	int finishDesktopRun(
+			@Param("organizationId") UUID organizationId,
+			@Param("id") UUID id,
+			@Param("status") String status,
+			@Param("snapshot") Map<String, Object> snapshot,
+			@Param("updatedAt") Instant updatedAt);
+
+	int deleteExpiredDesktopRuns(@Param("now") Instant now);
 }

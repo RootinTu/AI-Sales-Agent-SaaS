@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+mod desktop_control;
 mod resumable_updater;
 
 #[cfg(target_os = "windows")]
@@ -11,10 +12,19 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(desktop_control::DesktopControlState::default())
         .invoke_handler(tauri::generate_handler![
             resumable_updater::check_resumable_update,
             resumable_updater::download_resumable_update,
             resumable_updater::install_resumable_update,
+            desktop_control::commands::desktop_control_get_policy,
+            desktop_control::commands::desktop_control_save_policy,
+            desktop_control::commands::desktop_control_health,
+            desktop_control::commands::desktop_control_list_running_apps,
+            desktop_control::commands::desktop_control_execute,
+            desktop_control::commands::desktop_control_emergency_stop,
+            desktop_control::commands::desktop_control_set_guard_status,
+            desktop_control::commands::desktop_control_get_audit_logs,
         ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -23,6 +33,18 @@ pub fn run() {
                 window.set_icon(TASKBAR_ICON)?;
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    let state = window.state::<desktop_control::DesktopControlState>();
+                    let sidecar = state.sidecar.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let mut mgr = sidecar.lock().await;
+                        mgr.emergency_stop().await;
+                    });
+                }
+            }
         })
         .run(tauri::generate_context!())
         .expect("AI Sales Agent 桌面端启动失败");

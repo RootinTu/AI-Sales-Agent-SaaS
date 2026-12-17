@@ -39,6 +39,8 @@ export interface AssistantCapabilities {
   agentCapabilities: string[]
   customerServiceAvailable?: boolean
   customerServiceUnavailableReason?: string | null
+  desktopControlAvailable?: boolean
+  desktopControlUnavailableReason?: string | null
 }
 
 export interface AssistantConversation {
@@ -96,6 +98,36 @@ export interface AssistantMessagePage {
   last: boolean
 }
 
+export interface DesktopControlRequestContext {
+  enabled: boolean
+  platform?: string
+  visionEnabled?: boolean
+  allowedApps?: string[]
+  allowedDirectories?: string[]
+}
+
+export interface DesktopClientToolRequest {
+  runId: string
+  callId: string
+  conversationId: string
+  step: number
+  maxSteps: number
+  toolName: string
+  arguments: Record<string, unknown>
+  riskLevel: 'LOW' | 'HIGH'
+  thought: string
+  expiresAt: string
+}
+
+export interface DesktopRunResumeInput {
+  callId: string
+  status: 'SUCCEEDED' | 'FAILED' | 'REJECTED' | 'ABORTED'
+  summary?: string
+  output?: Record<string, unknown>
+  screenshotBase64?: string | null
+  approvalMode?: string
+}
+
 export interface SendMcpChatMessageInput {
   conversationId?: string
   message: string
@@ -104,6 +136,7 @@ export interface SendMcpChatMessageInput {
   model?: string
   storageMode?: AssistantStorageMode
   history?: AssistantLocalHistoryMessage[]
+  desktopControl?: DesktopControlRequestContext
 }
 
 export function isDesktopClient() {
@@ -172,15 +205,20 @@ export type AssistantStreamEvent =
   | { type: 'meta'; data: { conversationId: string } }
   | { type: 'progress' | 'summary' | 'delta'; data: { text: string } }
   | { type: 'tool'; data: AssistantToolTrace }
+  | { type: 'client_tool_request'; data: DesktopClientToolRequest }
   | { type: 'result' | 'done'; data: AssistantChatResponse }
   | { type: 'error'; data: { message: string } }
 
-/** POST SSE 复用 Axios 鉴权/刷新；开始接收事件后绝不自动重放业务请求。 */
-export async function streamMcpChatMessage(
-  input: SendMcpChatMessageInput,
+export type AssistantStreamStepResult =
+  | { kind: 'done'; response: AssistantChatResponse }
+  | { kind: 'client_tool_request'; request: DesktopClientToolRequest }
+
+async function consumeAssistantSseStream(
+  url: string,
+  payload: unknown,
   onEvent: (event: AssistantStreamEvent) => void,
   signal?: AbortSignal,
-): Promise<AssistantChatResponse> {
+): Promise<AssistantStreamStepResult> {
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -189,11 +227,7 @@ export async function streamMcpChatMessage(
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   try {
     const desktop = isDesktopClient()
-    const response = await apiClient.post<ReadableStream<Uint8Array>>('/api/v1/mcp/chat/stream', {
-      ...input,
-      channel: desktop ? 'DESKTOP' : 'WEB',
-      mode: input.mode ?? 'LIGHT',
-    }, {
+    const response = await apiClient.post<ReadableStream<Uint8Array>>(url, payload, {
       responseType: 'stream',
       headers: {
         Accept: 'text/event-stream',
@@ -208,9 +242,9 @@ export async function streamMcpChatMessage(
     reader = response.data.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let result: AssistantChatResponse | undefined
+    let stepResult: AssistantStreamStepResult | undefined
     let streamError = ''
-    while (!result) {
+    while (!stepResult) {
       const { value, done } = await reader.read()
       buffer += decoder.decode(value, { stream: !done })
       let separator: RegExpExecArray | null
@@ -221,21 +255,63 @@ export async function streamMcpChatMessage(
         const type = lines.find((line) => line.startsWith('event:'))?.slice(6).trim()
         const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /, '')).join('\n')
         if (!type || type === 'ping' || !data) continue
-        if (!['meta', 'progress', 'summary', 'delta', 'tool', 'result', 'done', 'error'].includes(type)) continue
+        if (!['meta', 'progress', 'summary', 'delta', 'tool', 'client_tool_request', 'result', 'done', 'error'].includes(type)) continue
         const event = { type, data: JSON.parse(data) } as AssistantStreamEvent
         onEvent(event)
         if (event.type === 'error') streamError = event.data.message
-        if (event.type === 'done') { result = event.data; break }
+        if (event.type === 'client_tool_request') {
+          stepResult = { kind: 'client_tool_request', request: event.data }
+          break
+        }
+        if (event.type === 'done') {
+          stepResult = { kind: 'done', response: event.data }
+          break
+        }
       }
       if (buffer.length > 2_000_000) throw new Error('流式响应过大，请缩小请求范围。')
       if (done) break
     }
-    if (!result) throw new Error(streamError || '连接已中断，已收到的内容会保留。请查看会话和业务记录，避免重复执行。')
-    return result
+    if (!stepResult) throw new Error(streamError || '连接已中断，已收到的内容会保留。请查看会话和业务记录，避免重复执行。')
+    return stepResult
   } finally {
     window.clearTimeout(deadline)
     signal?.removeEventListener('abort', abort)
     await reader?.cancel().catch(() => undefined)
     reader?.releaseLock()
   }
+}
+
+export function streamMcpChatStep(
+  input: SendMcpChatMessageInput,
+  onEvent: (event: AssistantStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<AssistantStreamStepResult> {
+  const desktop = isDesktopClient()
+  return consumeAssistantSseStream('/api/v1/mcp/chat/stream', {
+    ...input,
+    channel: desktop ? 'DESKTOP' : 'WEB',
+    mode: input.mode ?? 'LIGHT',
+  }, onEvent, signal)
+}
+
+export function resumeDesktopAgentRun(
+  runId: string,
+  input: DesktopRunResumeInput,
+  onEvent: (event: AssistantStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<AssistantStreamStepResult> {
+  return consumeAssistantSseStream(`/api/v1/mcp/desktop-runs/${runId}/resume`, input, onEvent, signal)
+}
+
+/** POST SSE 复用 Axios 鉴权/刷新；开始接收事件后绝不自动重放业务请求。 */
+export async function streamMcpChatMessage(
+  input: SendMcpChatMessageInput,
+  onEvent: (event: AssistantStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<AssistantChatResponse> {
+  const result = await streamMcpChatStep(input, onEvent, signal)
+  if (result.kind === 'client_tool_request') {
+    throw new Error('当前对话触发了本机桌面操作，请在桌面端自主 Agent 工作台中运行。')
+  }
+  return result.response
 }

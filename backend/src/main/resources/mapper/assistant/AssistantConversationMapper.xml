@@ -57,6 +57,26 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="DesktopRunMap" type="com.yourcompany.salesagent.assistant.infrastructure.AgentDesktopRunRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="organization_id" javaType="java.util.UUID" />
+            <arg column="member_id" javaType="java.util.UUID" />
+            <arg column="user_id" javaType="java.util.UUID" />
+            <arg column="conversation_id" javaType="java.util.UUID" />
+            <arg column="storage_mode" javaType="java.lang.String" />
+            <arg column="requested_model" javaType="java.lang.String" />
+            <arg column="user_message" javaType="java.lang.String" />
+            <arg column="snapshot_json" javaType="java.util.Map" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler" />
+            <arg column="pending_call_id" javaType="java.util.UUID" />
+            <arg column="pending_tool_name" javaType="java.lang.String" />
+            <arg column="status" javaType="java.lang.String" />
+            <arg column="created_at" javaType="java.time.Instant" />
+            <arg column="updated_at" javaType="java.time.Instant" />
+            <arg column="expires_at" javaType="java.time.Instant" />
+        </constructor>
+    </resultMap>
+
     <select id="selectConversation" resultMap="ConversationMap">
         SELECT id,
                organization_id,
@@ -278,5 +298,91 @@
           AND id = #{id}
           AND status = 'PENDING'
     </update>
+
+    <insert id="insertDesktopRun">
+        INSERT INTO agent_desktop_run (
+            id, organization_id, member_id, user_id, conversation_id,
+            storage_mode, requested_model, user_message, snapshot_json,
+            pending_call_id, pending_tool_name, status, created_at, updated_at, expires_at
+        ) VALUES (
+            #{id},
+            #{organizationId},
+            #{memberId},
+            #{userId},
+            #{conversationId},
+            #{storageMode},
+            #{requestedModel},
+            #{userMessage},
+            CAST(#{snapshot, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            #{pendingCallId},
+            #{pendingToolName},
+            'WAITING_CLIENT',
+            #{createdAt},
+            #{createdAt},
+            #{expiresAt}
+        )
+    </insert>
+
+    <select id="selectDesktopRun" resultMap="DesktopRunMap">
+        SELECT id,
+               organization_id,
+               member_id,
+               user_id,
+               conversation_id,
+               storage_mode,
+               requested_model,
+               user_message,
+               snapshot_json,
+               pending_call_id,
+               pending_tool_name,
+               status,
+               created_at,
+               updated_at,
+               expires_at
+        FROM agent_desktop_run
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+        LIMIT 1
+    </select>
+
+    <update id="claimDesktopRun">
+        UPDATE agent_desktop_run
+        SET status = 'RUNNING',
+            updated_at = #{now}
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+          AND pending_call_id = #{callId}
+          AND status = 'WAITING_CLIENT'
+          AND expires_at &gt; #{now}
+    </update>
+
+    <update id="pauseDesktopRun">
+        UPDATE agent_desktop_run
+        SET status = 'WAITING_CLIENT',
+            snapshot_json = CAST(#{snapshot, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            pending_call_id = #{pendingCallId},
+            pending_tool_name = #{pendingToolName},
+            updated_at = #{updatedAt},
+            expires_at = #{expiresAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+    </update>
+
+    <update id="finishDesktopRun">
+        UPDATE agent_desktop_run
+        SET status = #{status},
+            snapshot_json = CAST(#{snapshot, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            pending_call_id = NULL,
+            pending_tool_name = NULL,
+            updated_at = #{updatedAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+    </update>
+
+    <delete id="deleteExpiredDesktopRuns">
+        DELETE FROM agent_desktop_run
+        WHERE status IN ('WAITING_CLIENT', 'COMPLETED', 'ABORTED', 'EXPIRED')
+          AND expires_at &lt;= #{now}
+    </delete>
 
 </mapper>

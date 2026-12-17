@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { streamMcpChatMessage } from './mcp-chat-api'
+import { resumeDesktopAgentRun, streamMcpChatMessage, streamMcpChatStep } from './mcp-chat-api'
 import { saveAuthTokens } from '../auth/auth-token-storage'
 
 afterEach(() => {
@@ -91,5 +91,43 @@ describe('MCP SSE transport', () => {
     })
     await expect(streamMcpChatMessage({ message: '查客户', mode: 'AGENT' }, vi.fn())).resolves.toEqual(finalResponse)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('识别 client_tool_request 挂起帧并支持 resumeDesktopAgentRun 接力完成', async () => {
+    ;(window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    const pendingClientReq = {
+      runId: 'run-1',
+      callId: 'call-1',
+      conversationId: 'c1',
+      step: 1,
+      maxSteps: 20,
+      toolName: 'desktop.docx_fill_template',
+      arguments: { sourcePath: 'C:\\Docs\\报价模板.docx' },
+      riskLevel: 'HIGH',
+      thought: '填充报价单并自动在 Word 打开',
+      expiresAt: '2026-12-17T03:00:00Z',
+    }
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const req = input as Request
+      if (req.url.endsWith('/desktop-runs/run-1/resume')) {
+        const body = JSON.parse(await req.text())
+        expect(body.callId).toBe('call-1')
+        expect(body.status).toBe('SUCCEEDED')
+        return new Response(frame('done', finalResponse), { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      return new Response(frame('client_tool_request', pendingClientReq), { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+
+    const step1 = await streamMcpChatStep({ message: '填报价单', mode: 'AGENT' }, vi.fn())
+    expect(step1).toEqual({ kind: 'client_tool_request', request: pendingClientReq })
+
+    const step2 = await resumeDesktopAgentRun('run-1', {
+      callId: 'call-1',
+      status: 'SUCCEEDED',
+      summary: '已生成并打开 Word',
+      output: { openedInLocalApp: true },
+    }, vi.fn())
+    expect(step2).toEqual({ kind: 'done', response: finalResponse })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 })

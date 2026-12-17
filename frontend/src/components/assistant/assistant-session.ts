@@ -5,16 +5,28 @@ import {
   getMcpConversations,
   getMcpMessages,
   isDesktopClient,
+  resumeDesktopAgentRun,
   streamMcpChatMessage,
+  streamMcpChatStep,
+  type AssistantChatResponse,
   type AssistantMessage,
   type AssistantMode,
   type AssistantStorageMode,
+  type AssistantStreamEvent,
   type AssistantToolTrace,
+  type DesktopClientToolRequest,
   type SendMcpChatMessageInput,
 } from '../../api/mcp-chat-api'
 import { getAiModelStatus } from '../../api/ai-settings-api'
 import { uploadFile, type UploadedFile } from '../../api/files-api'
 import { useIsGuest } from '../../auth/use-auth'
+import {
+  emergencyStopDesktopControl,
+  executeDesktopTool,
+  getDesktopControlPolicy,
+  listenDesktopEmergencyStop,
+  setDesktopGuardStatus,
+} from '../../desktop/desktop-control-bridge'
 import {
   deleteLocalAgentConversation,
   getLocalAgentMessages,
@@ -51,6 +63,14 @@ export interface AssistantToolGuide {
   label: string
   say: string
   result: string
+}
+
+export interface PendingDesktopApproval {
+  request: DesktopClientToolRequest
+  preview: Record<string, unknown>
+  targetLabel: string
+  canTrustTarget: boolean
+  resolve: (decision: { action: 'approve' | 'trust_app' | 'reject'; reason?: string }) => void
 }
 
 interface UseAssistantSessionOptions {
@@ -92,6 +112,7 @@ export function useAssistantChatSession({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([])
   const [attachmentError, setAttachmentError] = useState('')
   const [uploadingAttachments, setUploadingAttachments] = useState(false)
+  const [pendingDesktopApproval, setPendingDesktopApproval] = useState<PendingDesktopApproval | null>(null)
   const pendingId = useRef('')
   const pendingUserMessage = useRef<ChatMessage | null>(null)
   const pendingConversationId = useRef<string | undefined>(undefined)
@@ -145,36 +166,182 @@ export function useAssistantChatSession({
 
   const chatMutation = useMutation({
     retry: false,
-    mutationFn: (request: SendMcpChatMessageInput) => streamMcpChatMessage(request, (event) => {
-      if (event.type === 'meta') {
-        pendingConversationId.current = event.data.conversationId
-        return
-      }
-      setMessages((current) => current.map((message) => {
-        if (message.id !== pendingId.current) return message
-        if (event.type === 'delta') return { ...message, content: message.content + event.data.text }
-        if (event.type === 'progress') {
-          const text = event.data.text.trim()
-          const currentSteps = message.progressSteps ?? []
-          const nextSteps = text && currentSteps[currentSteps.length - 1] !== text
-            ? [...currentSteps, text].slice(-6)
-            : currentSteps
-          return { ...message, progress: text, progressSteps: nextSteps }
+    mutationFn: async (request: SendMcpChatMessageInput): Promise<AssistantChatResponse> => {
+      const handleStreamEvent = (event: AssistantStreamEvent) => {
+        if (event.type === 'meta') {
+          pendingConversationId.current = event.data.conversationId
+          return
         }
-        if (event.type === 'summary') return { ...message, reasoningSummary: event.data.text }
-        if (event.type === 'tool') {
-          return {
-            ...message,
-            traces: [
-              ...(message.traces ?? []).filter((trace) => !(trace.name === event.data.name && trace.status === 'RUNNING')),
-              event.data,
-            ],
+        setMessages((current) => current.map((message) => {
+          if (message.id !== pendingId.current) return message
+          if (event.type === 'delta') return { ...message, content: message.content + event.data.text }
+          if (event.type === 'progress') {
+            const text = event.data.text.trim()
+            const currentSteps = message.progressSteps ?? []
+            const nextSteps = text && currentSteps[currentSteps.length - 1] !== text
+              ? [...currentSteps, text].slice(-6)
+              : currentSteps
+            return { ...message, progress: text, progressSteps: nextSteps }
           }
+          if (event.type === 'summary') return { ...message, reasoningSummary: event.data.text }
+          if (event.type === 'tool') {
+            return {
+              ...message,
+              traces: [
+                ...(message.traces ?? []).filter((trace) => !(trace.name === event.data.name && trace.status === 'RUNNING')),
+                event.data,
+              ],
+            }
+          }
+          if (event.type === 'error') return { ...message, error: event.data.message }
+          return message
+        }))
+      }
+
+      if (!request.desktopControl?.enabled) {
+        return streamMcpChatMessage(request, handleStreamEvent, streamController.current?.signal)
+      }
+
+      let stepResult = await streamMcpChatStep(request, handleStreamEvent, streamController.current?.signal)
+      if (stepResult.kind === 'done') {
+        return stepResult.response
+      }
+
+      const desktopPolicy = await getDesktopControlPolicy()
+      const trustedTargets = new Set<string>()
+      let emergencyStopped = false
+      const unlistenEmergency = await listenDesktopEmergencyStop(() => {
+        emergencyStopped = true
+        setPendingDesktopApproval((current) => {
+          current?.resolve({ action: 'reject', reason: '用户已触发全局急停' })
+          return null
+        })
+      })
+
+      const pushTrace = (trace: AssistantToolTrace) => {
+        handleStreamEvent({ type: 'tool', data: trace })
+      }
+      const pushProgress = (text: string) => {
+        handleStreamEvent({ type: 'progress', data: { text } })
+      }
+
+      try {
+        while (stepResult.kind === 'client_tool_request') {
+          const req = stepResult.request
+          const targetLabel = String(
+            req.arguments.app ?? req.arguments.sourcePath ?? req.arguments.path ?? '本机桌面',
+          )
+          await setDesktopGuardStatus({
+            active: true,
+            app: targetLabel,
+            step: req.step,
+            maxSteps: req.maxSteps,
+            message: req.thought || `正在执行 ${req.toolName}`,
+          })
+
+          if (emergencyStopped) {
+            stepResult = await resumeDesktopAgentRun(
+              req.runId,
+              { callId: req.callId, status: 'ABORTED', summary: '用户已紧急停止本机操作', output: {} },
+              handleStreamEvent,
+              streamController.current?.signal,
+            )
+            continue
+          }
+
+          const targetKey = targetLabel.toLowerCase()
+          const canTrustTarget = desktopPolicy.approvalMode === 'SESSION_APP' && Boolean(req.arguments.app)
+          let approved = canTrustTarget && trustedTargets.has(targetKey)
+          let execResult = await executeDesktopTool({
+            runId: req.runId,
+            callId: req.callId,
+            toolName: req.toolName,
+            arguments: req.arguments,
+            approved,
+          })
+
+          if (execResult.status === 'NEED_APPROVAL') {
+            pushProgress(`等待人工确认本机操作：${req.toolName}（${targetLabel}）`)
+            const decision = await new Promise<{ action: 'approve' | 'trust_app' | 'reject'; reason?: string }>((resolve) => {
+              setPendingDesktopApproval({
+                request: req,
+                preview: execResult.approvalPreview ?? {},
+                targetLabel,
+                canTrustTarget,
+                resolve,
+              })
+            })
+            setPendingDesktopApproval(null)
+
+            if (emergencyStopped) {
+              stepResult = await resumeDesktopAgentRun(
+                req.runId,
+                { callId: req.callId, status: 'ABORTED', summary: '用户已紧急停止本机操作', output: {} },
+                handleStreamEvent,
+                streamController.current?.signal,
+              )
+              continue
+            }
+
+            if (decision.action === 'reject') {
+              const rejectReason = decision.reason?.trim() || '用户在桌面审核弹窗中拒绝了该操作'
+              pushTrace({ name: req.toolName, status: 'REJECTED', summary: rejectReason })
+              stepResult = await resumeDesktopAgentRun(
+                req.runId,
+                { callId: req.callId, status: 'REJECTED', summary: rejectReason, output: { rejected: true } },
+                handleStreamEvent,
+                streamController.current?.signal,
+              )
+              continue
+            }
+
+            if (decision.action === 'trust_app' && canTrustTarget) {
+              trustedTargets.add(targetKey)
+            }
+            approved = true
+            execResult = await executeDesktopTool({
+              runId: req.runId,
+              callId: req.callId,
+              toolName: req.toolName,
+              arguments: req.arguments,
+              approved: true,
+            })
+          }
+
+          if (emergencyStopped) {
+            stepResult = await resumeDesktopAgentRun(
+              req.runId,
+              { callId: req.callId, status: 'ABORTED', summary: '用户已紧急停止本机操作', output: {} },
+              handleStreamEvent,
+              streamController.current?.signal,
+            )
+            continue
+          }
+
+          const resumeStatus = execResult.status === 'SUCCEEDED' ? 'SUCCEEDED' : 'FAILED'
+          pushTrace({ name: req.toolName, status: resumeStatus, summary: execResult.summary })
+          pushProgress(`${execResult.summary}，正在继续云端规划…`)
+
+          stepResult = await resumeDesktopAgentRun(
+            req.runId,
+            {
+              callId: req.callId,
+              status: resumeStatus,
+              summary: execResult.summary,
+              output: execResult.output,
+              approvalMode: approved ? desktopPolicy.approvalMode : 'AUTO',
+            },
+            handleStreamEvent,
+            streamController.current?.signal,
+          )
         }
-        if (event.type === 'error') return { ...message, error: event.data.message }
-        return message
-      }))
-    }, streamController.current?.signal),
+        return stepResult.response
+      } finally {
+        unlistenEmergency()
+        setPendingDesktopApproval(null)
+        await setDesktopGuardStatus({ active: false, message: '' }).catch(() => undefined)
+      }
+    },
     onSuccess: (response) => {
       setActiveConversationId(response.conversationId)
       setAttachments([])
@@ -313,6 +480,19 @@ export function useAssistantChatSession({
     }])
     setInput('')
     setAttachmentError('')
+    let desktopControl: SendMcpChatMessageInput['desktopControl']
+    if (mode === 'AGENT' && isDesktopClient()) {
+      const policy = await getDesktopControlPolicy().catch(() => null)
+      if (policy?.enabled) {
+        desktopControl = {
+          enabled: true,
+          platform: 'windows',
+          visionEnabled: policy.visionEnabled,
+          allowedApps: policy.allowedApps,
+          allowedDirectories: policy.allowedDirectories,
+        }
+      }
+    }
     chatMutation.mutate({
       conversationId: activeConversationId ?? pendingConversationId.current,
       message: content,
@@ -321,7 +501,26 @@ export function useAssistantChatSession({
       model: selectedModel || undefined,
       storageMode: isLocalStorage ? 'LOCAL' : 'CLOUD',
       history: localHistory,
+      desktopControl,
     })
+  }
+
+  function approveDesktopAction(trustTarget = false) {
+    setPendingDesktopApproval((current) => {
+      current?.resolve({ action: trustTarget ? 'trust_app' : 'approve' })
+      return null
+    })
+  }
+
+  function rejectDesktopAction(reason?: string) {
+    setPendingDesktopApproval((current) => {
+      current?.resolve({ action: 'reject', reason })
+      return null
+    })
+  }
+
+  function abortDesktopExecution() {
+    void emergencyStopDesktopControl()
   }
 
   function applyToolTemplate(template: string) {
@@ -392,6 +591,10 @@ export function useAssistantChatSession({
     attachments,
     attachmentError,
     uploadingAttachments,
+    pendingDesktopApproval,
+    approveDesktopAction,
+    rejectDesktopAction,
+    abortDesktopExecution,
     readableStatus,
     handleAttachmentChange,
     removeAttachment,

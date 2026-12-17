@@ -33,5 +33,7 @@ class AssistantConversationMapperXmlTests {
 				.getConstructorResultMappings()).hasSize(13);
 		assertThat(configuration.getResultMap("com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper.MessageMap")
 				.getConstructorResultMappings()).hasSize(9);
+		assertThat(configuration.getResultMap("com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper.DesktopRunMap")
+				.getConstructorResultMappings()).hasSize(15);
 	}
 }

@@ -63,6 +63,22 @@ public class AssistantChatController {
 				.body(streamTransport.open(principal(authentication), request, isDesktopRequest(clientHeader, request)));
 	}
 
+	@PostMapping(value = "/desktop-runs/{runId}/resume", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	public ResponseEntity<SseEmitter> resumeDesktopRun(
+			Authentication authentication,
+			@RequestHeader(value = CLIENT_HEADER, required = false) String clientHeader,
+			@PathVariable UUID runId,
+			@Valid @RequestBody DesktopRunResumeRequest request) {
+		return ResponseEntity.ok()
+				.header("Cache-Control", "no-cache, no-transform")
+				.header("X-Accel-Buffering", "no")
+				.body(streamTransport.openResume(
+						principal(authentication),
+						runId,
+						request,
+						"DESKTOP".equalsIgnoreCase(clientHeader)));
+	}
+
 	@PostMapping("/chat")
 	public AssistantChatResponse chat(
 			Authentication authentication,

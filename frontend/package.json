@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
+    "desktop:prepare-sidecar": "node scripts/prepare-ocu-sidecar.mjs",
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",

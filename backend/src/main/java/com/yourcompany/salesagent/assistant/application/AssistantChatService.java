@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HexFormat;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.concurrent.atomic.AtomicReference;
@@ -54,6 +56,8 @@ import com.yourcompany.salesagent.assistant.api.AssistantChatResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantChatResponse.AssistantToolTrace;
 import com.yourcompany.salesagent.assistant.api.AssistantConversationResponse;
 import com.yourcompany.salesagent.assistant.api.AssistantMessageResponse;
+import com.yourcompany.salesagent.assistant.api.DesktopRunResumeRequest;
+import com.yourcompany.salesagent.assistant.infrastructure.AgentDesktopRunRow;
 import com.yourcompany.salesagent.assistant.infrastructure.AgentPendingWriteActionRow;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationRow;
@@ -104,6 +108,8 @@ public class AssistantChatService {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(AssistantChatService.class);
 	private static final int MAX_AGENT_STEPS = 5;
+	private static final int MAX_DESKTOP_AGENT_STEPS = 20;
+	private static final Duration DESKTOP_RUN_TTL = Duration.ofMinutes(15);
 	private static final int HISTORY_LIMIT = 12;
 	private static final Duration MCP_CONVERSATION_TTL = Duration.ofDays(7);
 	private static final TypeReference<List<AssistantToolTrace>> TOOL_TRACE_LIST_TYPE = new TypeReference<>() {
@@ -160,6 +166,20 @@ public class AssistantChatService {
 	private static final List<Map<String, Object>> AGENT_WRITER_ALL_TOOLS = combineTools(AGENT_READ_TOOLS, AGENT_WRITE_TOOLS);
 	private static final List<Map<String, Object>> AGENT_MANAGER_ALL_TOOLS = combineTools(
 			combineTools(AGENT_READ_TOOLS, AGENT_MANAGER_WRITE_TOOLS), AGENT_WRITE_TOOLS);
+	private static final List<Map<String, Object>> AGENT_DESKTOP_TOOLS = List.of(
+			clientTool("desktop.list_apps", "【端侧本机·只读】列出白名单内正在运行的本机桌面应用标识与窗口标题。参数键：无", "LOW", List.of()),
+			clientTool("desktop.get_app_state", "【端侧本机·只读】读取本机指定应用窗口的界面控件树与 element_index（支持浏览器、Excel 等）。参数键：app（必填）", "LOW", List.of("app")),
+			clientTool("desktop.click", "【端侧本机·需确认】点击指定应用控件或坐标。参数键：app（必填），element_index 或 x/y", "HIGH", List.of("app")),
+			clientTool("desktop.secondary_click", "【端侧本机·需确认】触发控件的次级无障碍动作。参数键：app、element_index、action", "HIGH", List.of("app", "element_index", "action")),
+			clientTool("desktop.type_text", "【端侧本机·需确认】向当前焦点文本框输入文本。参数键：app、text", "HIGH", List.of("app", "text")),
+			clientTool("desktop.set_value", "【端侧本机·需确认】向网页输入框或 Excel 单元格直接写入中英文值（最稳定，优先使用）。参数键：app、element_index、value", "HIGH", List.of("app", "element_index", "value")),
+			clientTool("desktop.press_key", "【端侧本机·需确认】发送按键或组合键（高危系统热键会被本地拦截）。参数键：app、key", "HIGH", List.of("app", "key")),
+			clientTool("desktop.scroll", "【端侧本机·需确认】滚动指定应用区域。参数键：app、element_index、direction（up|down|left|right）、pages（可选）", "HIGH", List.of("app", "element_index", "direction")),
+			clientTool("desktop.drag", "【端侧本机·需确认】拖拽窗口内坐标。参数键：app、from_x、from_y、to_x、to_y", "HIGH", List.of("app", "from_x", "from_y", "to_x", "to_y")),
+			clientTool("desktop.docx_read", "【端侧本机·只读】直接读取授权目录内 Word 文档（.docx）的正文段落与 Markdown 表格。参数键：path（必填绝对路径）", "LOW", List.of("path")),
+			clientTool("desktop.docx_fill_template", "【端侧本机·需确认】保留原模板排版样式，填充 Word（.docx）占位符与表格行，另存新文件并默认自动在本机 Word 打开预览。参数键：sourcePath、replacements（键值对象），可选 outputPath、appendTableRows、openAfterSave（默认 true）", "HIGH", List.of("sourcePath", "replacements")),
+			clientTool("desktop.docx_edit", "【端侧本机·需确认】按原文替换或追加新段落修改 Word（.docx），另存新文件并默认自动在本机 Word 打开预览。参数键：sourcePath，可选 replacements、appendParagraphs、outputPath、openAfterSave（默认 true）", "HIGH", List.of("sourcePath")),
+			clientTool("desktop.open_file", "【端侧本机·只读】在本机默认桌面应用（Word/Excel/浏览器）中打开授权目录文件。参数键：path", "LOW", List.of("path")));
 
 	private final AssistantConversationMapper conversationMapper;
 	private final CustomerService customerService;
@@ -286,6 +306,7 @@ public class AssistantChatService {
 		var agentAvailable = entitlements.agentModeEnabled();
 		var customerServiceAvailable = entitlements.customerServiceEnabled();
 		var svip = agentAvailable || customerServiceAvailable || "SVIP".equals(planCode);
+		var desktopAvailable = desktopClient && agentAvailable;
 		return new AssistantCapabilitiesResponse(
 				planCode,
 				svip,
@@ -299,9 +320,14 @@ public class AssistantChatService {
 						"ReAct 多步自主推理与错误自省",
 						"客户/互动/商机/报价/邮件全景检索",
 						"Agentic 知识库检索与合规引用",
-						"基于上下文智能撰写个性化待审批邮件"),
+						"基于上下文智能撰写个性化待审批邮件",
+						"桌面客户端可选开启本机应用与 Word 文档协同（人工确认与急停保护）"),
 				customerServiceAvailable,
-				customerServiceAvailable ? null : "当前团队暂未开通智能客服权限，升级企业 SVIP 套餐后即可使用 Telegram 与飞书客服");
+				customerServiceAvailable ? null : "当前团队暂未开通智能客服权限，升级企业 SVIP 套餐后即可使用 Telegram 与飞书客服",
+				desktopAvailable,
+				desktopClient
+						? (agentAvailable ? null : "本机电脑操作仅开放给企业 SVIP 团队的桌面客户端")
+						: "请下载并使用 Windows 桌面客户端以启用本机电脑操作");
 	}
 
 	/** 在请求线程校验会话并提交用户消息，不让长时间模型请求占住数据库事务。 */
@@ -347,23 +373,23 @@ public class AssistantChatService {
 			String rawMode, String requestedModel, String rawStorageMode,
 			List<AssistantChatRequest.LocalHistoryMessage> localHistory,
 			boolean desktopClient, BiConsumer<String, Object> events) {
+		streamChat(principal, conversationId, message, attachmentIds, rawMode, requestedModel, rawStorageMode,
+				localHistory, desktopClient, null, events);
+	}
+
+	public void streamChat(AuthPrincipal principal, UUID conversationId, String message, List<UUID> attachmentIds,
+			String rawMode, String requestedModel, String rawStorageMode,
+			List<AssistantChatRequest.LocalHistoryMessage> localHistory,
+			boolean desktopClient, AssistantChatRequest.DesktopControlContext desktopControl,
+			BiConsumer<String, Object> events) {
 		var mode = normalizeMode(rawMode);
-		var localStorage = "AGENT".equals(mode) && "LOCAL".equalsIgnoreCase(rawStorageMode);
+		var storageMode = "AGENT".equals(mode) && "LOCAL".equalsIgnoreCase(rawStorageMode) ? "LOCAL" : "CLOUD";
+		var localStorage = "LOCAL".equals(storageMode);
 		requireModeAuthorized(principal, mode, desktopClient);
-		var content = new StringBuilder();
-		var traces = new ArrayList<AssistantToolTrace>() {
-			@Override
-			public boolean add(AssistantToolTrace trace) {
-				events.accept("tool", trace);
-				removeIf(previous -> previous.name().equals(trace.name()) && previous.status().equals("RUNNING"));
-				return super.add(trace);
-			}
-		};
-		String summary = "";
+		var traces = createTraceList(events);
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("assistantMode", mode);
-		data.put("storageMode", localStorage ? "LOCAL" : "CLOUD");
-		String failure = null;
+		data.put("storageMode", storageMode);
 		try {
 			var attachments = resolveAttachmentContext(principal, attachmentIds);
 			if (!attachments.isEmpty()) {
@@ -373,97 +399,257 @@ public class AssistantChatService {
 					? (localStorage ? sanitizeLocalHistory(localHistory) : loadConversationHistory(principal, conversationId, message))
 					: List.<Map<String, Object>>of();
 			events.accept("progress", Map.of("text", initialProgressText(mode, message)));
+			var effectiveDesktop = desktopClient && "AGENT".equals(mode)
+					&& desktopControl != null && desktopControl.enabled()
+					? desktopControl
+					: null;
 			var result = "AGENT".equals(mode)
-					? routeAgent(principal, conversationId, message.strip(), requestedModel, traces, attachments, history, events)
+					? routeAgent(principal, conversationId, message.strip(), requestedModel, storageMode, traces, attachments, history, effectiveDesktop, events)
 					: route(principal, conversationId, message.strip(), traces, attachments, events);
-			summary = result.reasoningSummary();
-			data.putAll(result.data());
-			data.put("assistantMode", mode);
-			events.accept("summary", Map.of("text", summary));
-			events.accept("result", result);
-			boolean singleKnowledgeOnly = result.data().containsKey("knowledgeSources")
-					&& !result.data().containsKey("agentMultiStep");
-			if ("HELP".equals(result.data().get("intent")) || singleKnowledgeOnly) {
-				events.accept("progress", Map.of("text", result.data().containsKey("knowledgeSources") ? "知识库检索已完成。" : "已返回助手支持的业务能力。"));
-				content.append(result.content());
-				events.accept("delta", Map.of("text", result.content()));
+			if (result == null) {
+				// 已下发 client_tool_request 并持久化断点快照，直接释放当前 SSE 线程等待端侧 resume。
+				return;
 			}
-			else try {
-				var resolvedAgent = "AGENT".equals(mode)
-						? resolveAgentModel(principal, requestedModel)
-						: null;
-				var configuration = resolvedAgent != null
-						? resolvedAgent.configuration()
-						: aiModelService.requireRuntimeConfiguration(principal.organizationId(), principal.memberId());
-				var independentAgentChannel = resolvedAgent != null && resolvedAgent.independentChannel();
-				var verifiedResult = objectMapper.writeValueAsString(result);
-				var startedAt = clock.instant();
-				var streamUsage = new AtomicReference<ModelUsage>();
-				var providerRequestId = new AtomicReference<String>();
-				var responseModel = new AtomicReference<String>();
-				events.accept("progress", Map.of("text", "AGENT".equals(mode)
-						? "多步检索与业务执行已完成，正在汇总分析结论…"
-						: "工作流处理完成，正在整理清晰回复…"));
-				var replyFlux = "AGENT".equals(mode)
-						? modelClient.streamAssistantReplyWithUsage(configuration, message, verifiedResult, mode, history)
-						: modelClient.streamAssistantReplyWithUsage(configuration, message, verifiedResult);
-				replyFlux
-						.timeout(Duration.ofSeconds(60))
-						.doOnNext(chunk -> {
-							if (chunk.usage() != null) streamUsage.set(chunk.usage());
-							if (StringUtils.hasText(chunk.providerRequestId())) providerRequestId.set(chunk.providerRequestId());
-							if (StringUtils.hasText(chunk.model())) responseModel.set(chunk.model());
-							if (chunk.text() != null && !chunk.text().isEmpty()) {
-								content.append(chunk.text());
-								events.accept("delta", Map.of("text", chunk.text()));
-							}
-						}).blockLast(Duration.ofMinutes(2));
-				if (!StringUtils.hasText(content.toString())) throw new IllegalStateException("Empty model response");
-				var completedAt = clock.instant();
-				var usage = streamUsage.get();
-				if (usage != null) {
-					data.put("modelUsage", usageSnapshot(usage));
-				}
-				data.put("model", StringUtils.hasText(responseModel.get()) ? responseModel.get() : configuration.model());
-				data.put("provider", configuration.provider());
-				recordAssistantModelCall(
-						principal,
-						mode,
-						independentAgentChannel,
-						configuration.provider(),
-						configuration.model(),
-						responseModel.get(),
-						providerRequestId.get(),
-						usage,
-						startedAt,
-						completedAt,
-						message,
-						verifiedResult,
-						content.toString());
-			}
-			catch (AiModelNotConfiguredException exception) {
-				// 没有模型时仍支持业务工具，明确返回原始结果，不模拟打字效果。
-				events.accept("progress", Map.of("text", "未配置模型，直接展示业务结果。"));
-				content.append(result.content());
-				events.accept("delta", Map.of("text", result.content()));
-			}
-			catch (RuntimeException exception) {
-				failure = "模型回答生成中断，业务操作不会重试。请以工具结果为准。";
-				var fallback = "\n\n" + failure + "\n" + result.content();
-				content.append(fallback);
-				events.accept("delta", Map.of("text", fallback));
-			}
+			finalizeStreamReply(principal, conversationId, message, mode, requestedModel, localStorage, history, traces, data, result, false, events);
 		}
 		catch (RuntimeException exception) {
-			var unfinished = traces.stream().filter(trace -> trace.status().equals("RUNNING")).toList();
-			unfinished.forEach(trace -> traces.add(new AssistantToolTrace(trace.name(), "FAILED", "执行未完成，请核对业务记录")));
-			failure = exception instanceof AssistantWorkflowException ? exception.getMessage()
-					: "业务执行未完成，请检查客户、审批或运行记录后再决定是否重试。";
-			content.append(failure);
-			events.accept("delta", Map.of("text", failure));
+			handleStreamFailure(principal, conversationId, mode, localStorage, traces, data, exception, events);
 		}
+	}
+
+	public void resumeDesktopRun(
+			AuthPrincipal principal,
+			UUID runId,
+			DesktopRunResumeRequest request,
+			boolean desktopClient,
+			BiConsumer<String, Object> events) {
+		if (!desktopClient) {
+			throw new AccessDeniedException("仅桌面客户端允许恢复本机操作任务");
+		}
+		requireModeAuthorized(principal, "AGENT", true);
+		var run = conversationMapper.selectDesktopRun(principal.organizationId(), runId);
+		if (run == null || !Objects.equals(run.memberId(), principal.memberId())) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的本机操作任务");
+		}
+		var now = clock.instant();
+		int claimed = transactions.execute(status ->
+				conversationMapper.claimDesktopRun(principal.organizationId(), runId, request.callId(), now));
+		if (claimed == 0) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "该桌面操作步骤已处理或已过期，请重新发起任务。");
+		}
+
+		events.accept("meta", Map.of("conversationId", run.conversationId()));
+		var traces = createTraceList(events);
+		var storageMode = "LOCAL".equalsIgnoreCase(run.storageMode()) ? "LOCAL" : "CLOUD";
+		var localStorage = "LOCAL".equals(storageMode);
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put("assistantMode", "AGENT");
+		data.put("storageMode", storageMode);
+		data.put("desktopRunId", runId.toString());
+
+		var state = restoreDesktopRunState(run, traces);
+		var toolName = StringUtils.hasText(run.pendingToolName()) ? run.pendingToolName() : "desktop.unknown";
+		var pendingArgs = state.pendingArguments();
+		var resultStatus = normalizeDesktopResumeStatus(request.status());
+		var resultSummary = StringUtils.hasText(request.summary())
+				? request.summary().strip()
+				: ("ABORTED".equals(resultStatus) ? "用户已紧急停止本机操作" : "端侧工具执行完成");
+		var resultOutput = new LinkedHashMap<String, Object>(request.output() == null ? Map.of() : request.output());
+		if (StringUtils.hasText(request.approvalMode())) {
+			resultOutput.put("approvalMode", request.approvalMode());
+		}
+
+		traces.add(new AssistantToolTrace(toolName, resultStatus, resultSummary));
+		state.observations().add(agentObservation(
+				state.currentStep(), toolName, pendingArgs, resultStatus, resultSummary, resultOutput));
+
+		try {
+			if ("ABORTED".equals(resultStatus)) {
+				state.accumulatedData().put("desktopAborted", true);
+				var abortedSnapshot = serializeDesktopRunSnapshot(state, null);
+				transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
+						principal.organizationId(), runId, "ABORTED", abortedSnapshot, clock.instant()));
+				var abortedResult = buildAgentResult(
+						"已收到您的紧急停止指令，本机桌面操控已立即中断。当前已完成步骤和本地文档状态已保留。",
+						state);
+				finalizeStreamReply(
+						principal, run.conversationId(), run.userMessage(), "AGENT", run.requestedModel(),
+						localStorage, state.history(), traces, data, abortedResult, true, events);
+				return;
+			}
+
+			var resolved = resolveAgentModel(principal, run.requestedModel());
+			var attachments = resolveAttachmentContext(principal, state.attachmentIds());
+			if (!attachments.isEmpty()) {
+				data.putAll(attachments.data());
+			}
+			var result = runAgentLoop(
+					principal,
+					run.conversationId(),
+					run.userMessage(),
+					storageMode,
+					run.requestedModel(),
+					resolved.configuration(),
+					resolved.independentChannel(),
+					attachments,
+					state,
+					runId,
+					events);
+			if (result == null) {
+				return;
+			}
+			var doneSnapshot = serializeDesktopRunSnapshot(state, null);
+			transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
+					principal.organizationId(), runId, "COMPLETED", doneSnapshot, clock.instant()));
+			finalizeStreamReply(
+					principal, run.conversationId(), run.userMessage(), "AGENT", run.requestedModel(),
+					localStorage, state.history(), traces, data, result, false, events);
+		}
+		catch (RuntimeException exception) {
+			var failSnapshot = serializeDesktopRunSnapshot(state, null);
+			transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
+					principal.organizationId(), runId, "ABORTED", failSnapshot, clock.instant()));
+			handleStreamFailure(principal, run.conversationId(), "AGENT", localStorage, traces, data, exception, events);
+		}
+	}
+
+	private static List<AssistantToolTrace> createTraceList(BiConsumer<String, Object> events) {
+		return new ArrayList<>() {
+			@Override
+			public boolean add(AssistantToolTrace trace) {
+				events.accept("tool", trace);
+				removeIf(previous -> previous.name().equals(trace.name()) && previous.status().equals("RUNNING"));
+				return super.add(trace);
+			}
+		};
+	}
+
+	private void finalizeStreamReply(
+			AuthPrincipal principal,
+			UUID conversationId,
+			String message,
+			String mode,
+			String requestedModel,
+			boolean localStorage,
+			List<Map<String, Object>> history,
+			List<AssistantToolTrace> traces,
+			Map<String, Object> data,
+			AssistantChatResponse result,
+			boolean directContentOnly,
+			BiConsumer<String, Object> events) {
+		var content = new StringBuilder();
+		String summary = result.reasoningSummary();
+		data.putAll(result.data());
+		data.put("assistantMode", mode);
+		events.accept("summary", Map.of("text", summary));
+		events.accept("result", result);
+		String failure = null;
+		boolean singleKnowledgeOnly = result.data().containsKey("knowledgeSources")
+				&& !result.data().containsKey("agentMultiStep");
+		if (directContentOnly || "HELP".equals(result.data().get("intent")) || singleKnowledgeOnly) {
+			if (!directContentOnly) {
+				events.accept("progress", Map.of("text", result.data().containsKey("knowledgeSources") ? "知识库检索已完成。" : "已返回助手支持的业务能力。"));
+			}
+			content.append(result.content());
+			events.accept("delta", Map.of("text", result.content()));
+		}
+		else try {
+			var resolvedAgent = "AGENT".equals(mode)
+					? resolveAgentModel(principal, requestedModel)
+					: null;
+			var configuration = resolvedAgent != null
+					? resolvedAgent.configuration()
+					: aiModelService.requireRuntimeConfiguration(principal.organizationId(), principal.memberId());
+			var independentAgentChannel = resolvedAgent != null && resolvedAgent.independentChannel();
+			var verifiedResult = objectMapper.writeValueAsString(result);
+			var startedAt = clock.instant();
+			var streamUsage = new AtomicReference<ModelUsage>();
+			var providerRequestId = new AtomicReference<String>();
+			var responseModel = new AtomicReference<String>();
+			events.accept("progress", Map.of("text", "AGENT".equals(mode)
+					? "多步检索与业务执行已完成，正在汇总分析结论…"
+					: "工作流处理完成，正在整理清晰回复…"));
+			var replyFlux = "AGENT".equals(mode)
+					? modelClient.streamAssistantReplyWithUsage(configuration, message, verifiedResult, mode, history)
+					: modelClient.streamAssistantReplyWithUsage(configuration, message, verifiedResult);
+			replyFlux
+					.timeout(Duration.ofSeconds(60))
+					.doOnNext(chunk -> {
+						if (chunk.usage() != null) streamUsage.set(chunk.usage());
+						if (StringUtils.hasText(chunk.providerRequestId())) providerRequestId.set(chunk.providerRequestId());
+						if (StringUtils.hasText(chunk.model())) responseModel.set(chunk.model());
+						if (chunk.text() != null && !chunk.text().isEmpty()) {
+							content.append(chunk.text());
+							events.accept("delta", Map.of("text", chunk.text()));
+						}
+					}).blockLast(Duration.ofMinutes(2));
+			if (!StringUtils.hasText(content.toString())) throw new IllegalStateException("Empty model response");
+			var completedAt = clock.instant();
+			var usage = streamUsage.get();
+			if (usage != null) {
+				data.put("modelUsage", usageSnapshot(usage));
+			}
+			data.put("model", StringUtils.hasText(responseModel.get()) ? responseModel.get() : configuration.model());
+			data.put("provider", configuration.provider());
+			recordAssistantModelCall(
+					principal,
+					mode,
+					independentAgentChannel,
+					configuration.provider(),
+					configuration.model(),
+					responseModel.get(),
+					providerRequestId.get(),
+					usage,
+					startedAt,
+					completedAt,
+					message,
+					verifiedResult,
+					content.toString());
+		}
+		catch (AiModelNotConfiguredException exception) {
+			events.accept("progress", Map.of("text", "未配置模型，直接展示业务结果。"));
+			content.append(result.content());
+			events.accept("delta", Map.of("text", result.content()));
+		}
+		catch (RuntimeException exception) {
+			failure = "模型回答生成中断，业务操作不会重试。请以工具结果为准。";
+			var fallback = "\n\n" + failure + "\n" + result.content();
+			content.append(fallback);
+			events.accept("delta", Map.of("text", fallback));
+		}
+		commitAndEmitDone(principal, conversationId, mode, localStorage, content.toString(), summary, traces, data, failure, events);
+	}
+
+	private void handleStreamFailure(
+			AuthPrincipal principal,
+			UUID conversationId,
+			String mode,
+			boolean localStorage,
+			List<AssistantToolTrace> traces,
+			Map<String, Object> data,
+			RuntimeException exception,
+			BiConsumer<String, Object> events) {
+		var unfinished = traces.stream().filter(trace -> trace.status().equals("RUNNING")).toList();
+		unfinished.forEach(trace -> traces.add(new AssistantToolTrace(trace.name(), "FAILED", "执行未完成，请核对业务记录")));
+		var failure = exception instanceof AssistantWorkflowException ? exception.getMessage()
+				: "业务执行未完成，请检查客户、审批或运行记录后再决定是否重试。";
+		events.accept("delta", Map.of("text", failure));
+		commitAndEmitDone(principal, conversationId, mode, localStorage, failure, "", traces, data, failure, events);
+	}
+
+	private void commitAndEmitDone(
+			AuthPrincipal principal,
+			UUID conversationId,
+			String mode,
+			boolean localStorage,
+			String content,
+			String summary,
+			List<AssistantToolTrace> traces,
+			Map<String, Object> data,
+			String failure,
+			BiConsumer<String, Object> events) {
 		data.put("streamStatus", failure == null ? "COMPLETED" : "INTERRUPTED");
-		var response = new AssistantChatResponse(conversationId, UUID.randomUUID(), "assistant", content.toString(),
+		var response = new AssistantChatResponse(conversationId, UUID.randomUUID(), "assistant", content,
 				summary, List.copyOf(traces), data, clock.instant());
 		if (!localStorage) {
 			var nextExpiresAt = expiresAtForMode(mode, response.createdAt());
@@ -518,7 +704,7 @@ public class AssistantChatService {
 				? (localStorage ? sanitizeLocalHistory(request.history()) : loadConversationHistory(principal, conversationId, message))
 				: List.<Map<String, Object>>of();
 		var response = "AGENT".equals(mode)
-				? routeAgent(principal, conversationId, message, request.model(), new ArrayList<>(), attachments, history, (event, payload) -> {})
+				? routeAgent(principal, conversationId, message, request.model(), "CLOUD", new ArrayList<>(), attachments, history, null, (event, payload) -> {})
 				: route(principal, conversationId, message, attachments);
 		var data = new LinkedHashMap<>(response.data());
 		data.put("assistantMode", mode);
@@ -692,9 +878,11 @@ public class AssistantChatService {
 			UUID conversationId,
 			String message,
 			String requestedModel,
+			String storageMode,
 			List<AssistantToolTrace> traces,
 			AttachmentContext attachments,
 			List<Map<String, Object>> history,
+			AssistantChatRequest.DesktopControlContext desktopControl,
 			BiConsumer<String, Object> events) {
 		if (isHelpRequest(message)) {
 			return agentHelp(traces);
@@ -714,49 +902,87 @@ public class AssistantChatService {
 		context.put("attachments", attachments.preview());
 		context.put("memberName", principal.displayName());
 		context.put("memberRole", principal.role());
+		boolean desktopEnabled = desktopControl != null && desktopControl.enabled();
+		if (desktopEnabled) {
+			context.put("desktopControlEnabled", true);
+			context.put("desktopPlatform", StringUtils.hasText(desktopControl.platform()) ? desktopControl.platform() : "windows");
+			context.put("allowedDesktopApps", desktopControl.allowedApps() == null ? List.of() : desktopControl.allowedApps());
+			context.put("allowedDesktopDirectories", desktopControl.allowedDirectories() == null ? List.of() : desktopControl.allowedDirectories());
+		}
 
-		var observations = new ArrayList<Map<String, Object>>();
-		var agentSteps = new ArrayList<Map<String, Object>>();
-		var accumulatedData = new LinkedHashMap<String, Object>();
-		var knowledgeSources = new ArrayList<KnowledgeAnswerResponse.Source>();
-		var collectedApprovals = new ArrayList<Map<String, Object>>();
-		var collectedWriteActions = new ArrayList<Map<String, Object>>();
-		var availableTools = agentToolsFor(principal);
-		AgentStepPlan lastPlan = null;
-		String finalContent = "";
+		int maxSteps = desktopEnabled ? MAX_DESKTOP_AGENT_STEPS : MAX_AGENT_STEPS;
+		var state = new AgentLoopState(
+				context,
+				history == null ? List.of() : history,
+				attachments.ids(),
+				traces,
+				desktopEnabled,
+				maxSteps);
 
-		for (int step = 1; step <= MAX_AGENT_STEPS; step++) {
+		return runAgentLoop(
+				principal,
+				conversationId,
+				message,
+				storageMode,
+				requestedModel,
+				configuration,
+				independentAgentChannel,
+				attachments,
+				state,
+				null,
+				events);
+	}
+
+	private AssistantChatResponse runAgentLoop(
+			AuthPrincipal principal,
+			UUID conversationId,
+			String message,
+			String storageMode,
+			String requestedModel,
+			com.yourcompany.salesagent.ai.application.AiModelRuntimeConfiguration configuration,
+			boolean independentAgentChannel,
+			AttachmentContext attachments,
+			AgentLoopState state,
+			UUID existingRunId,
+			BiConsumer<String, Object> events) {
+		var baseTools = agentToolsFor(principal);
+		var availableTools = state.desktopEnabled() ? combineTools(baseTools, AGENT_DESKTOP_TOOLS) : baseTools;
+		int startStep = Math.max(1, state.currentStep() + 1);
+		int maxSteps = state.maxSteps();
+
+		for (int step = startStep; step <= maxSteps; step++) {
+			state.setCurrentStep(step);
 			var startedAt = clock.instant();
 			AgentStepPlan plan;
 			try {
 				plan = modelClient.planAgentStep(
-						configuration, message, "AGENT", context, availableTools, history, observations);
+						configuration, message, "AGENT", state.context(), availableTools, state.history(), state.observations());
 			}
 			catch (PythonAiException exception) {
 				LOGGER.warn("FastAPI autonomous agent planning request failed at step {}", step, exception);
 				throw new AssistantWorkflowException(
 						"自主 Agent 规划服务暂时不可用，请联系管理员检查 AI 服务地址和内部令牌配置。", exception);
 			}
-			lastPlan = plan;
+			state.setLastPlan(plan);
 			recordAgentStepModelCall(principal, configuration.provider(), configuration.model(), independentAgentChannel, plan, startedAt, clock.instant(), message, step);
 
 			if (StringUtils.hasText(plan.thought())) {
 				events.accept("progress", Map.of("text", "第 " + step + " 步思考：" + plan.thought()));
-				traces.add(new AssistantToolTrace("assistant.agent.step", "SUCCEEDED", "第 " + step + " 步：" + plan.thought()));
-				agentSteps.add(compactMap("step", step, "thought", plan.thought(), "intent", plan.intent(), "tool", plan.toolName()));
+				state.traces().add(new AssistantToolTrace("assistant.agent.step", "SUCCEEDED", "第 " + step + " 步：" + plan.thought()));
+				state.agentSteps().add(compactMap("step", step, "thought", plan.thought(), "intent", plan.intent(), "tool", plan.toolName()));
 			}
 			else if (step == 1) {
-				traces.add(new AssistantToolTrace("assistant.langgraph.plan", "SUCCEEDED",
+				state.traces().add(new AssistantToolTrace("assistant.langgraph.plan", "SUCCEEDED",
 						"已识别意图：" + plan.intent() + (StringUtils.hasText(plan.toolName()) ? "，候选工具：" + plan.toolName() : "")));
 			}
 
 			if (!plan.validationErrors().isEmpty()) {
 				var errorSummary = String.join("；", plan.validationErrors());
-				if (step < MAX_AGENT_STEPS) {
-					observations.add(agentObservation(step, plan.toolName(), plan.arguments(), "FAILED", errorSummary, Map.of("error", errorSummary)));
+				if (step < maxSteps) {
+					state.observations().add(agentObservation(step, plan.toolName(), plan.arguments(), "FAILED", errorSummary, Map.of("error", errorSummary)));
 					continue;
 				}
-				finalContent = StringUtils.hasText(plan.response()) ? plan.response() : "还缺少执行所需的信息：" + errorSummary;
+				state.setFinalContent(StringUtils.hasText(plan.response()) ? plan.response() : "还缺少执行所需的信息：" + errorSummary);
 				break;
 			}
 
@@ -765,71 +991,135 @@ public class AssistantChatService {
 				toolName = "knowledge.query";
 			}
 			if (toolName.isBlank() || "ANSWER".equals(plan.intent()) || "CLARIFY".equals(plan.intent())) {
-				finalContent = StringUtils.hasText(plan.response())
+				state.setFinalContent(StringUtils.hasText(plan.response())
 						? plan.response()
-						: observations.isEmpty() ? "请补充你希望完成的销售工作。" : "已完成多步检索与处理。";
+						: state.observations().isEmpty() ? "请补充你希望完成的销售工作。" : "已完成多步检索与处理。");
 				break;
 			}
 
 			var arguments = plan.arguments() == null ? Map.<String, Object>of() : plan.arguments();
-			if (observations.size() > 0 && isDuplicateToolCall(observations, toolName, arguments)) {
-				finalContent = StringUtils.hasText(plan.response()) ? plan.response() : "已完成多步核查与分析。";
+			if (!state.observations().isEmpty() && isDuplicateToolCall(state.observations(), toolName, arguments)) {
+				state.setFinalContent(StringUtils.hasText(plan.response()) ? plan.response() : "已完成多步核查与分析。");
 				break;
 			}
 
-			traces.add(new AssistantToolTrace(toolName, "RUNNING", "正在执行 " + toolName));
+			if (toolName.startsWith("desktop.")) {
+				if (!state.desktopEnabled()) {
+					var denied = "当前客户端或会话未启用本机电脑操作权限，无法执行 " + toolName;
+					state.traces().add(new AssistantToolTrace(toolName, "FAILED", denied));
+					state.observations().add(agentObservation(step, toolName, arguments, "FAILED", denied, Map.of("error", denied)));
+					continue;
+				}
+				state.traces().add(new AssistantToolTrace(toolName, "RUNNING", "正在等待本机执行 " + toolName));
+				events.accept("progress", Map.of("text", toolProgressText("AGENT", toolName, step)));
+
+				UUID runId = existingRunId != null ? existingRunId : UUID.randomUUID();
+				UUID callId = UUID.randomUUID();
+				final var clientToolName = toolName;
+				state.setPendingArguments(arguments);
+				var now = clock.instant();
+				var expiresAt = now.plus(DESKTOP_RUN_TTL);
+				var snapshot = serializeDesktopRunSnapshot(state, arguments);
+				if (existingRunId == null) {
+					transactions.executeWithoutResult(tx -> conversationMapper.insertDesktopRun(
+							runId,
+							principal.organizationId(),
+							principal.memberId(),
+							principal.userId(),
+							conversationId,
+							storageMode,
+							requestedModel,
+							message,
+							snapshot,
+							callId,
+							clientToolName,
+							now,
+							expiresAt));
+				}
+				else {
+					transactions.executeWithoutResult(tx -> conversationMapper.pauseDesktopRun(
+							principal.organizationId(),
+							runId,
+							snapshot,
+							callId,
+							clientToolName,
+							now,
+							expiresAt));
+				}
+				var requestPayload = new LinkedHashMap<String, Object>();
+				requestPayload.put("runId", runId.toString());
+				requestPayload.put("callId", callId.toString());
+				requestPayload.put("conversationId", conversationId.toString());
+				requestPayload.put("step", step);
+				requestPayload.put("maxSteps", maxSteps);
+				requestPayload.put("toolName", toolName);
+				requestPayload.put("arguments", arguments);
+				requestPayload.put("riskLevel", isDesktopHighRiskTool(toolName) ? "HIGH" : "LOW");
+				requestPayload.put("thought", plan.thought() == null ? "" : plan.thought());
+				requestPayload.put("expiresAt", expiresAt.toString());
+				events.accept("client_tool_request", requestPayload);
+				return null;
+			}
+
+			state.traces().add(new AssistantToolTrace(toolName, "RUNNING", "正在执行 " + toolName));
 			events.accept("progress", Map.of("text", toolProgressText("AGENT", toolName, step)));
 			AgentToolOutcome outcome;
 			try {
-				outcome = executeAgentTool(principal, conversationId, message, toolName, arguments, attachments, traces);
-				traces.add(new AssistantToolTrace(toolName, "SUCCEEDED", outcome.summary()));
-				observations.add(agentObservation(step, toolName, arguments, "SUCCEEDED", outcome.summary(), outcome.output()));
+				outcome = executeAgentTool(principal, conversationId, message, toolName, arguments, attachments, state.traces());
+				state.traces().add(new AssistantToolTrace(toolName, "SUCCEEDED", outcome.summary()));
+				state.observations().add(agentObservation(step, toolName, arguments, "SUCCEEDED", outcome.summary(), outcome.output()));
 				if (!outcome.extraData().isEmpty()) {
-					accumulatedData.putAll(outcome.extraData());
-					appendApprovals(collectedApprovals, outcome.extraData());
-					appendPendingWriteActions(collectedWriteActions, outcome.extraData());
-					appendKnowledgeSources(knowledgeSources, outcome.extraData());
+					state.accumulatedData().putAll(outcome.extraData());
+					appendApprovals(state.collectedApprovals(), outcome.extraData());
+					appendPendingWriteActions(state.collectedWriteActions(), outcome.extraData());
+					appendKnowledgeSources(state.knowledgeSources(), outcome.extraData());
 				}
 				if (outcome.terminalAfterSuccess()) {
-					finalContent = outcome.summary();
+					state.setFinalContent(outcome.summary());
 					break;
 				}
 			}
 			catch (RuntimeException exception) {
 				var errorMessage = StringUtils.hasText(exception.getMessage()) ? exception.getMessage() : "工具执行失败";
-				traces.add(new AssistantToolTrace(toolName, "FAILED", errorMessage));
-				observations.add(agentObservation(step, toolName, arguments, "FAILED", errorMessage, Map.of("error", errorMessage)));
-				if (step == MAX_AGENT_STEPS) {
-					finalContent = "第 " + step + " 步执行「" + toolName + "」未完成：" + errorMessage;
+				state.traces().add(new AssistantToolTrace(toolName, "FAILED", errorMessage));
+				state.observations().add(agentObservation(step, toolName, arguments, "FAILED", errorMessage, Map.of("error", errorMessage)));
+				if (step == maxSteps) {
+					state.setFinalContent("第 " + step + " 步执行「" + toolName + "」未完成：" + errorMessage);
 				}
 			}
 		}
 
-		if (lastPlan != null) {
-			accumulatedData.putAll(agentPlanData(lastPlan));
+		return buildAgentResult(state.finalContent(), state);
+	}
+
+	private AssistantChatResponse buildAgentResult(String resolvedFinalContent, AgentLoopState state) {
+		var accumulatedData = new LinkedHashMap<String, Object>(state.accumulatedData());
+		if (state.lastPlan() != null) {
+			accumulatedData.putAll(agentPlanData(state.lastPlan()));
 		}
-		if (!agentSteps.isEmpty()) {
-			accumulatedData.put("agentSteps", agentSteps);
+		if (!state.agentSteps().isEmpty()) {
+			accumulatedData.put("agentSteps", state.agentSteps());
 		}
-		if (!observations.isEmpty()) {
+		if (!state.observations().isEmpty()) {
 			accumulatedData.put("agentMultiStep", true);
-			accumulatedData.put("observationCount", observations.size());
-			accumulatedData.put("observations", observations);
+			accumulatedData.put("observationCount", state.observations().size());
+			accumulatedData.put("observations", state.observations());
 		}
-		if (!collectedApprovals.isEmpty()) {
-			accumulatedData.put("approvals", collectedApprovals);
+		if (!state.collectedApprovals().isEmpty()) {
+			accumulatedData.put("approvals", state.collectedApprovals());
 		}
-		if (!collectedWriteActions.isEmpty()) {
-			accumulatedData.put("pendingWriteActions", collectedWriteActions);
+		if (!state.collectedWriteActions().isEmpty()) {
+			accumulatedData.put("pendingWriteActions", state.collectedWriteActions());
 		}
-		if (!knowledgeSources.isEmpty()) {
-			accumulatedData.put("knowledgeSources", knowledgeSources);
+		if (!state.knowledgeSources().isEmpty()) {
+			accumulatedData.put("knowledgeSources", state.knowledgeSources());
 		}
+		var finalContent = resolvedFinalContent;
 		if (!StringUtils.hasText(finalContent)) {
-			finalContent = observations.isEmpty() ? "请补充你希望完成的销售工作。" : "自主 Agent 已完成多步执行。";
+			finalContent = state.observations().isEmpty() ? "请补充你希望完成的销售工作。" : "自主 Agent 已完成多步执行。";
 		}
-		var reasoningSummary = buildAgentReasoningSummary(agentSteps, observations, lastPlan);
-		return reply(finalContent, reasoningSummary, traces, accumulatedData);
+		var reasoningSummary = buildAgentReasoningSummary(state.agentSteps(), state.observations(), state.lastPlan());
+		return reply(finalContent, reasoningSummary, state.traces(), accumulatedData);
 	}
 
 	private AgentToolOutcome executeAgentTool(
@@ -1184,6 +1474,13 @@ public class AssistantChatService {
 			case "email.send.prepare" -> prefix + "正在校验附件并生成待审批方案邮件…";
 			case "email.draft.intelligent" -> prefix + "正在结合客户痛点与政策起草定制待审批邮件…";
 			case "agent.sales_follow_up.run" -> prefix + "正在准备批量跟进分析方案并生成人工审核确认单…";
+			case "desktop.list_apps" -> prefix + "正在检索本机白名单内运行中的桌面应用…";
+			case "desktop.get_app_state" -> prefix + "正在读取本机目标窗口界面控件树…";
+			case "desktop.click", "desktop.secondary_click" -> prefix + "正在请求本机执行界面点击（高风险操作）…";
+			case "desktop.type_text", "desktop.set_value", "desktop.press_key", "desktop.scroll", "desktop.drag" -> prefix + "正在请求本机执行桌面交互操作…";
+			case "desktop.docx_read" -> prefix + "正在读取本机授权目录中的 Word 文档…";
+			case "desktop.docx_fill_template", "desktop.docx_edit" -> prefix + "正在请求修改 Word 文档并准备本机打开预览…";
+			case "desktop.open_file" -> prefix + "正在本机默认应用中打开目标文件…";
 			default -> prefix + "正在执行业务工具 " + toolName + "…";
 		};
 	}
@@ -1277,7 +1574,22 @@ public class AssistantChatService {
 				"name", name,
 				"description", description,
 				"risk_level", riskLevel,
-				"required_fields", requiredFields);
+				"required_fields", requiredFields,
+				"execution_target", "SERVER");
+	}
+
+	private static Map<String, Object> clientTool(String name, String description, String riskLevel, List<String> requiredFields) {
+		return Map.of(
+				"name", name,
+				"description", description,
+				"risk_level", riskLevel,
+				"required_fields", requiredFields,
+				"execution_target", "CLIENT");
+	}
+
+	private static boolean isDesktopHighRiskTool(String toolName) {
+		return !Set.of("desktop.list_apps", "desktop.get_app_state", "desktop.docx_read", "desktop.open_file")
+				.contains(toolName);
 	}
 
 	private static String stringArgument(Map<String, Object> arguments, String name) {
@@ -3386,8 +3698,163 @@ public class AssistantChatService {
 	}
 
 	private static boolean isDuplicateToolCall(List<Map<String, Object>> observations, String toolName, Map<String, Object> arguments) {
+		if (toolName != null && toolName.startsWith("desktop.")) {
+			boolean refreshable = Set.of(
+					"desktop.get_app_state", "desktop.scroll", "desktop.press_key", "desktop.list_apps").contains(toolName);
+			var lastObs = observations.get(observations.size() - 1);
+			if (refreshable || "FAILED".equals(lastObs.get("status"))) {
+				if (observations.size() < 2) {
+					return false;
+				}
+				var prevObs = observations.get(observations.size() - 2);
+				return "SUCCEEDED".equals(lastObs.get("status"))
+						&& "SUCCEEDED".equals(prevObs.get("status"))
+						&& Objects.equals(lastObs.get("tool_name"), toolName)
+						&& Objects.equals(prevObs.get("tool_name"), toolName)
+						&& Objects.equals(lastObs.get("arguments"), arguments)
+						&& Objects.equals(prevObs.get("arguments"), arguments);
+			}
+		}
 		return observations.stream().anyMatch(obs ->
 				Objects.equals(obs.get("tool_name"), toolName) && Objects.equals(obs.get("arguments"), arguments));
+	}
+
+	private static String normalizeDesktopResumeStatus(String status) {
+		if ("ABORTED".equalsIgnoreCase(status)) return "ABORTED";
+		if ("REJECTED".equalsIgnoreCase(status)) return "REJECTED";
+		if ("FAILED".equalsIgnoreCase(status)) return "FAILED";
+		return "SUCCEEDED";
+	}
+
+	private Map<String, Object> serializeDesktopRunSnapshot(AgentLoopState state, Map<String, Object> pendingArgs) {
+		var snapshot = new LinkedHashMap<String, Object>();
+		snapshot.put("context", state.context());
+		snapshot.put("history", state.history());
+		snapshot.put("attachmentIds", state.attachmentIds().stream().map(UUID::toString).toList());
+		snapshot.put("observations", state.observations());
+		snapshot.put("agentSteps", state.agentSteps());
+		snapshot.put("accumulatedData", state.accumulatedData());
+		snapshot.put("collectedApprovals", state.collectedApprovals());
+		snapshot.put("collectedWriteActions", state.collectedWriteActions());
+		snapshot.put("knowledgeSources", state.knowledgeSources());
+		snapshot.put("currentStep", state.currentStep());
+		snapshot.put("maxSteps", state.maxSteps());
+		snapshot.put("desktopEnabled", state.desktopEnabled());
+		snapshot.put("pendingArguments", pendingArgs == null ? Map.of() : pendingArgs);
+		return snapshot;
+	}
+
+	@SuppressWarnings("unchecked")
+	private AgentLoopState restoreDesktopRunState(AgentDesktopRunRow run, List<AssistantToolTrace> traces) {
+		var snapshot = run.snapshot() == null ? Map.<String, Object>of() : run.snapshot();
+		var context = snapshot.get("context") instanceof Map<?, ?> map
+				? new LinkedHashMap<>((Map<String, Object>) map)
+				: new LinkedHashMap<String, Object>();
+		var history = castMapList(snapshot.get("history"));
+		var attachmentIds = new ArrayList<UUID>();
+		if (snapshot.get("attachmentIds") instanceof Iterable<?> rawIds) {
+			for (var raw : rawIds) {
+				if (raw != null) {
+					try {
+						attachmentIds.add(UUID.fromString(raw.toString()));
+					}
+					catch (IllegalArgumentException ignored) {
+					}
+				}
+			}
+		}
+		boolean desktopEnabled = !Boolean.FALSE.equals(snapshot.get("desktopEnabled"));
+		int maxSteps = snapshot.get("maxSteps") instanceof Number num ? num.intValue() : MAX_DESKTOP_AGENT_STEPS;
+		var state = new AgentLoopState(context, history, attachmentIds, traces, desktopEnabled, maxSteps);
+		state.observations().addAll(castMapList(snapshot.get("observations")));
+		state.agentSteps().addAll(castMapList(snapshot.get("agentSteps")));
+		if (snapshot.get("accumulatedData") instanceof Map<?, ?> acc) {
+			state.accumulatedData().putAll((Map<String, Object>) acc);
+		}
+		state.collectedApprovals().addAll(castMapList(snapshot.get("collectedApprovals")));
+		state.collectedWriteActions().addAll(castMapList(snapshot.get("collectedWriteActions")));
+		if (snapshot.get("knowledgeSources") instanceof Iterable<?> sources) {
+			for (var src : sources) {
+				if (src instanceof Map<?, ?> srcMap) {
+					state.knowledgeSources().add(objectMapper.convertValue(srcMap, KnowledgeAnswerResponse.Source.class));
+				}
+			}
+		}
+		state.setCurrentStep(snapshot.get("currentStep") instanceof Number num ? num.intValue() : 1);
+		if (snapshot.get("pendingArguments") instanceof Map<?, ?> pending) {
+			state.setPendingArguments((Map<String, Object>) pending);
+		}
+		return state;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> castMapList(Object raw) {
+		var list = new ArrayList<Map<String, Object>>();
+		if (raw instanceof Iterable<?> items) {
+			for (var item : items) {
+				if (item instanceof Map<?, ?> map) {
+					list.add(new LinkedHashMap<>((Map<String, Object>) map));
+				}
+			}
+		}
+		return list;
+	}
+
+	private static final class AgentLoopState {
+		private final Map<String, Object> context;
+		private final List<Map<String, Object>> history;
+		private final List<UUID> attachmentIds;
+		private final List<AssistantToolTrace> traces;
+		private final boolean desktopEnabled;
+		private final int maxSteps;
+		private final List<Map<String, Object>> observations = new ArrayList<>();
+		private final List<Map<String, Object>> agentSteps = new ArrayList<>();
+		private final Map<String, Object> accumulatedData = new LinkedHashMap<>();
+		private final List<KnowledgeAnswerResponse.Source> knowledgeSources = new ArrayList<>();
+		private final List<Map<String, Object>> collectedApprovals = new ArrayList<>();
+		private final List<Map<String, Object>> collectedWriteActions = new ArrayList<>();
+		private int currentStep;
+		private AgentStepPlan lastPlan;
+		private String finalContent = "";
+		private Map<String, Object> pendingArguments = Map.of();
+
+		AgentLoopState(
+				Map<String, Object> context,
+				List<Map<String, Object>> history,
+				List<UUID> attachmentIds,
+				List<AssistantToolTrace> traces,
+				boolean desktopEnabled,
+				int maxSteps) {
+			this.context = context;
+			this.history = history;
+			this.attachmentIds = attachmentIds;
+			this.traces = traces;
+			this.desktopEnabled = desktopEnabled;
+			this.maxSteps = maxSteps;
+		}
+
+		Map<String, Object> context() { return context; }
+		List<Map<String, Object>> history() { return history; }
+		List<UUID> attachmentIds() { return attachmentIds; }
+		List<AssistantToolTrace> traces() { return traces; }
+		boolean desktopEnabled() { return desktopEnabled; }
+		int maxSteps() { return maxSteps; }
+		List<Map<String, Object>> observations() { return observations; }
+		List<Map<String, Object>> agentSteps() { return agentSteps; }
+		Map<String, Object> accumulatedData() { return accumulatedData; }
+		List<KnowledgeAnswerResponse.Source> knowledgeSources() { return knowledgeSources; }
+		List<Map<String, Object>> collectedApprovals() { return collectedApprovals; }
+		List<Map<String, Object>> collectedWriteActions() { return collectedWriteActions; }
+		int currentStep() { return currentStep; }
+		void setCurrentStep(int currentStep) { this.currentStep = currentStep; }
+		AgentStepPlan lastPlan() { return lastPlan; }
+		void setLastPlan(AgentStepPlan lastPlan) { this.lastPlan = lastPlan; }
+		String finalContent() { return finalContent; }
+		void setFinalContent(String finalContent) { this.finalContent = finalContent; }
+		Map<String, Object> pendingArguments() { return pendingArguments; }
+		void setPendingArguments(Map<String, Object> pendingArguments) {
+			this.pendingArguments = pendingArguments == null ? Map.of() : pendingArguments;
+		}
 	}
 
 	@SuppressWarnings("unchecked")

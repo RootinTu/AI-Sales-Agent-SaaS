@@ -38,10 +38,13 @@ class AgentState(TypedDict, total=False):
 def _tool_catalog(request: AgentPlanRequest) -> str:
     if not request.available_tools:
         return "当前没有可调用工具。"
-    return "\n".join(
-        f"- {tool.name} | 风险={tool.risk_level} | 必填={','.join(tool.required_fields) or '无'} | {tool.description}"
-        for tool in request.available_tools
-    )
+    lines: list[str] = []
+    for tool in request.available_tools:
+        target_tag = "[端侧本机] " if tool.execution_target == "CLIENT" else ""
+        lines.append(
+            f"- {target_tag}{tool.name} | 风险={tool.risk_level} | 必填={','.join(tool.required_fields) or '无'} | {tool.description}"
+        )
+    return "\n".join(lines)
 
 
 def _history_catalog(request: AgentPlanRequest) -> str:
@@ -57,10 +60,21 @@ def _history_catalog(request: AgentPlanRequest) -> str:
 def _observations_catalog(request: AgentPlanRequest) -> str:
     if not request.observations:
         return "尚未执行任何工具（当前为第 1 步）。"
+    large_desktop_tools = {"desktop.get_app_state", "desktop.docx_read"}
+    latest_large_idx = max(
+        (idx for idx, obs in enumerate(request.observations) if obs.tool_name in large_desktop_tools),
+        default=-1,
+    )
     lines: list[str] = []
-    for obs in request.observations:
+    for idx, obs in enumerate(request.observations):
         output_text = json.dumps(obs.output, ensure_ascii=False)
-        if len(output_text) > 1500:
+        if obs.tool_name in large_desktop_tools:
+            if idx == latest_large_idx:
+                if len(output_text) > 8000:
+                    output_text = output_text[:8000] + "...(截断)"
+            elif len(output_text) > 400:
+                output_text = output_text[:400] + "...(历史界面/文档已压缩)"
+        elif len(output_text) > 1500:
             output_text = output_text[:1500] + "...(截断)"
         lines.append(
             f"步骤 {obs.step}: 工具={obs.tool_name} | 参数={json.dumps(obs.arguments, ensure_ascii=False)} "
@@ -171,10 +185,34 @@ async def validate(state: AgentState) -> AgentState:
             errors.append("计划引用了未授权工具")
             decision = decision.model_copy(update={"intent": "CLARIFY", "tool_name": None, "arguments": {}})
         else:
-            if request.mode == "AGENT" and any(
-                obs.tool_name == decision.tool_name and obs.arguments == decision.arguments
-                for obs in request.observations
-            ):
+            tool_name = decision.tool_name or ""
+            is_desktop_refreshable = tool_name in {
+                "desktop.get_app_state",
+                "desktop.scroll",
+                "desktop.press_key",
+                "desktop.list_apps",
+            }
+            if request.mode == "AGENT":
+                if tool_name.startswith("desktop.") and (
+                    is_desktop_refreshable
+                    or (request.observations and request.observations[-1].status == "FAILED")
+                ):
+                    recent_two = request.observations[-2:]
+                    is_dup = len(recent_two) == 2 and all(
+                        obs.tool_name == tool_name
+                        and obs.arguments == decision.arguments
+                        and obs.status == "SUCCEEDED"
+                        for obs in recent_two
+                    )
+                else:
+                    is_dup = any(
+                        obs.tool_name == tool_name and obs.arguments == decision.arguments
+                        for obs in request.observations
+                    )
+            else:
+                is_dup = False
+
+            if is_dup:
                 decision = decision.model_copy(
                     update={
                         "intent": "ANSWER",

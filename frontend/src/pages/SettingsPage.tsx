@@ -6,6 +6,7 @@ import {
   ChatsCircle,
   CheckCircle,
   ClockCounterClockwise,
+  Desktop,
   EnvelopeOpen,
   PaperPlaneTilt,
   ShieldCheck,
@@ -30,6 +31,7 @@ import {
 import { getEmailSettingsStatus, saveEmailSettings, testEmailSettingsConnection, type EmailSettingsStatus } from '../api/email-settings-api'
 import { getFeishuAccount } from '../api/feishu-api'
 import { getMailAccount } from '../api/mail-api'
+import { isDesktopClient } from '../api/mcp-chat-api'
 import { getSystemHealth } from '../api/system-api'
 import { getTelegramAccount } from '../api/telegram-api'
 import { useAuth, useIsGuest } from '../auth/use-auth'
@@ -41,9 +43,11 @@ import { MailAccountSettings } from '../components/mail/MailAccountSettings'
 import { CustomerServiceLockedView } from '../components/messaging/CustomerServiceGate'
 import { useCustomerServiceAccess } from '../components/messaging/use-customer-service-access'
 import { TelegramAccountSettings } from '../components/telegram/TelegramAccountSettings'
+import { getDesktopControlPolicy } from '../desktop/desktop-control-bridge'
+import { DesktopControlSettings } from '../desktop/DesktopControlSettings'
 import './settings-hub.css'
 
-export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'telegram' | 'feishu'
+export type SettingsSection = 'hub' | 'model' | 'email' | 'mailbox' | 'telegram' | 'feishu' | 'desktop'
 
 interface AiModelSettingsFormProps {
   status?: AiModelStatus
@@ -74,12 +78,20 @@ const SUBPAGE_TABS: Array<{ key: Exclude<SettingsSection, 'hub'>; label: string 
   { key: 'mailbox', label: '邮件回复接收' },
   { key: 'telegram', label: 'Telegram Bot' },
   { key: 'feishu', label: '飞书机器人' },
+  { key: 'desktop', label: '本机电脑操作' },
 ]
 
 function parseSectionFromLocation(search: string, hash: string): SettingsSection {
   const params = new URLSearchParams(search)
   const fromQuery = params.get('section')
-  if (fromQuery === 'model' || fromQuery === 'email' || fromQuery === 'mailbox' || fromQuery === 'telegram' || fromQuery === 'feishu') {
+  if (
+    fromQuery === 'model'
+    || fromQuery === 'email'
+    || fromQuery === 'mailbox'
+    || fromQuery === 'telegram'
+    || fromQuery === 'feishu'
+    || fromQuery === 'desktop'
+  ) {
     return fromQuery
   }
   const normalizedHash = hash.replace(/^#/, '')
@@ -88,6 +100,7 @@ function parseSectionFromLocation(search: string, hash: string): SettingsSection
   if (normalizedHash === 'mailbox-settings') return 'mailbox'
   if (normalizedHash === 'telegram-settings') return 'telegram'
   if (normalizedHash === 'feishu-settings') return 'feishu'
+  if (normalizedHash === 'desktop-settings') return 'desktop'
   return 'hub'
 }
 
@@ -489,6 +502,11 @@ function SettingsPageView({
   const mailAccountQuery = useQuery({ queryKey: ['mail-account'], queryFn: getMailAccount })
   const telegramQuery = useQuery({ queryKey: ['telegram-account'], queryFn: getTelegramAccount, enabled: csAccess.available })
   const feishuQuery = useQuery({ queryKey: ['feishu-account'], queryFn: getFeishuAccount, enabled: csAccess.available })
+  const desktopPolicyQuery = useQuery({
+    queryKey: ['desktop-control-policy'],
+    queryFn: getDesktopControlPolicy,
+    enabled: isDesktopClient(),
+  })
 
   const modelStatus = modelQuery.data
   const emailStatus = emailQuery.data
@@ -814,6 +832,44 @@ function SettingsPageView({
                   <span className="settings-hub-card-cta">{csAccess.isLocked ? '查看说明' : '进入配置'} <ArrowRight size={13} /></span>
                 </div>
               </button>
+
+              <button
+                type="button"
+                id="desktop-settings"
+                className="settings-hub-card"
+                onClick={() => setSection('desktop')}
+              >
+                <div className="settings-hub-card-top">
+                  <div className="settings-hub-card-title">
+                    <span className="settings-hub-icon tone-ai"><Desktop size={20} weight="duotone" /></span>
+                    <div>
+                      <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        本机电脑操作（桌面端）
+                        <span className="settings-scope-badge is-personal">本机策略</span>
+                      </h3>
+                      <p>配置桌面应用白名单、Word 授权目录与人工确认/急停规则</p>
+                    </div>
+                  </div>
+                  <span className={`status-badge ${isDesktopClient() && desktopPolicyQuery.data?.enabled ? 'status-success' : 'status-muted'}`}>
+                    {isDesktopClient() && desktopPolicyQuery.data?.enabled ? <CheckCircle size={11} /> : null}
+                    {!isDesktopClient() ? '仅桌面端' : desktopPolicyQuery.data?.enabled ? '已开启' : '未开启'}
+                  </span>
+                </div>
+                <div className="settings-hub-meta">
+                  <div>
+                    <span>应用白名单</span>
+                    <strong>{isDesktopClient() ? `${desktopPolicyQuery.data?.allowedApps.length ?? 0} 个应用` : '需使用桌面端'}</strong>
+                  </div>
+                  <div>
+                    <span>Word 授权目录</span>
+                    <strong>{isDesktopClient() ? `${desktopPolicyQuery.data?.allowedDirectories.length ?? 0} 个目录` : '需使用桌面端'}</strong>
+                  </div>
+                </div>
+                <div className="settings-hub-card-foot">
+                  <span>支持浏览器、Excel 填表与 Word 模板填充后本机自动打开</span>
+                  <span className="settings-hub-card-cta">{isDesktopClient() ? '进入配置' : '查看说明'} <ArrowRight size={13} /></span>
+                </div>
+              </button>
             </div>
           </section>
 
@@ -1021,6 +1077,8 @@ function SettingsPageView({
               />
             ) : <FeishuAccountSettings />
           ) : null}
+
+          {section === 'desktop' ? <DesktopControlSettings /> : null}
         </div>
       )}
     </section>

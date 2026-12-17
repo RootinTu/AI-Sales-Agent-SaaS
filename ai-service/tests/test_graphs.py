@@ -235,3 +235,123 @@ def test_agent_mode_routes_knowledge_query_to_tool_when_available() -> None:
     assert result["decision"].intent == "BUSINESS_ACTION"
     assert result["decision"].tool_name == "knowledge.query"
     assert result["decision"].arguments == {"question": "私有化折扣审批流程是什么"}
+
+
+def test_desktop_observations_use_sliding_window_compression_and_allow_up_to_30_steps(monkeypatch) -> None:
+    captured_messages = []
+
+    class FakeStructuredModel:
+        async def ainvoke(self, messages):
+            captured_messages.extend(messages)
+            return {
+                "raw": AIMessage(content="", usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}),
+                "parsed": AgentDecision(intent="ANSWER", response="已完成桌面操作", confidence=0.95),
+                "parsing_error": None,
+            }
+
+    class FakeModel:
+        def with_structured_output(self, *_args, **_kwargs):
+            return FakeStructuredModel()
+
+    monkeypatch.setattr("app.features.agent.workflow.create_chat_model", lambda _request: FakeModel())
+    observations = []
+    for step in range(1, 13):
+        if step in (1, 12):
+            observations.append(ToolObservation(
+                step=step,
+                tool_name="desktop.get_app_state",
+                arguments={"app": "EXCEL"},
+                status="SUCCEEDED",
+                summary=f"状态{step}",
+                output={"axState": ("CELL_" + str(step) + "_") * 320},
+            ))
+        else:
+            observations.append(ToolObservation(
+                step=step,
+                tool_name="desktop.set_value",
+                arguments={"app": "EXCEL", "element_index": str(step), "value": f"V{step}"},
+                status="SUCCEEDED",
+                summary=f"写入{step}",
+                output={"ok": True},
+            ))
+
+    request = AgentPlanRequest(
+        **model_configuration(),
+        user_message="批量读取并填写 Excel",
+        mode="AGENT",
+        observations=observations,
+        available_tools=[ToolDefinition(
+            name="desktop.get_app_state",
+            description="读取界面",
+            required_fields=["app"],
+            execution_target="CLIENT",
+        )],
+    )
+    response = asyncio.run(create_agent_plan(request))
+    assert response.decision.intent == "ANSWER"
+    prompt_text = captured_messages[1].content
+    assert "[端侧本机] desktop.get_app_state" in prompt_text
+    assert "...(历史界面/文档已压缩)" in prompt_text
+    assert "CELL_12_" * 100 in prompt_text
+
+
+def test_desktop_refresh_get_app_state_is_not_blocked_until_repeated_consecutively() -> None:
+    tools = [ToolDefinition(name="desktop.get_app_state", description="读取界面", required_fields=["app"], execution_target="CLIENT")]
+    single_obs_req = AgentPlanRequest(
+        **model_configuration(),
+        user_message="继续操作 Excel",
+        mode="AGENT",
+        observations=[ToolObservation(
+            step=1,
+            tool_name="desktop.get_app_state",
+            arguments={"app": "EXCEL"},
+            status="SUCCEEDED",
+            summary="第1次读取",
+            output={"axState": "ok"},
+        )],
+        available_tools=tools,
+    )
+    res1 = asyncio.run(validate({
+        "request": single_obs_req,
+        "decision": AgentDecision(intent="BUSINESS_ACTION", tool_name="desktop.get_app_state", arguments={"app": "EXCEL"}, confidence=0.9),
+    }))
+    assert res1["decision"].intent == "BUSINESS_ACTION"
+    assert res1["decision"].tool_name == "desktop.get_app_state"
+
+    two_obs_req = single_obs_req.model_copy(update={
+        "observations": [
+            single_obs_req.observations[0],
+            ToolObservation(step=2, tool_name="desktop.get_app_state", arguments={"app": "EXCEL"}, status="SUCCEEDED", summary="第2次读取", output={"axState": "ok"}),
+        ],
+    })
+    res2 = asyncio.run(validate({
+        "request": two_obs_req,
+        "decision": AgentDecision(intent="BUSINESS_ACTION", tool_name="desktop.get_app_state", arguments={"app": "EXCEL"}, confidence=0.9),
+    }))
+    assert res2["decision"].intent == "ANSWER"
+
+
+def test_desktop_docx_tool_marked_high_risk_requires_approval() -> None:
+    request = AgentPlanRequest(
+        **model_configuration(),
+        user_message="填充报价单模板",
+        mode="AGENT",
+        available_tools=[ToolDefinition(
+            name="desktop.docx_fill_template",
+            description="填充 Word 模板",
+            risk_level="HIGH",
+            required_fields=["sourcePath", "replacements"],
+            execution_target="CLIENT",
+        )],
+    )
+    result = asyncio.run(validate({
+        "request": request,
+        "decision": AgentDecision(
+            intent="BUSINESS_ACTION",
+            tool_name="desktop.docx_fill_template",
+            arguments={"sourcePath": "C:\\Docs\\模板.docx", "replacements": {"{{client}}": "和成科技"}},
+            confidence=0.92,
+        ),
+    }))
+    assert result["requires_approval"] is True
+    assert result["validation_errors"] == []

@@ -31,9 +31,14 @@ public class AssistantConversationCleanupScheduler {
 			initialDelayString = "${app.assistant.cleanup-initial-delay-ms:60000}")
 	public void purgeExpiredMcpConversations() {
 		try {
-			int deleted = conversationMapper.deleteExpiredConversations(clock.instant());
+			var now = clock.instant();
+			int deleted = conversationMapper.deleteExpiredConversations(now);
 			if (deleted > 0) {
 				LOGGER.info("Purged {} expired MCP assistant conversations", deleted);
+			}
+			int deletedRuns = conversationMapper.deleteExpiredDesktopRuns(now);
+			if (deletedRuns > 0) {
+				LOGGER.info("Purged {} expired desktop agent runs", deletedRuns);
 			}
 		}
 		catch (RuntimeException exception) {

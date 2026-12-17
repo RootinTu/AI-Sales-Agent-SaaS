@@ -56,6 +56,10 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare Open Computer Use sidecar
+        working-directory: frontend
+        run: pnpm desktop:prepare-sidecar
+
       - name: Verify updater signing secret
         if: github.event_name == 'push' || inputs.publish_release
         shell: pwsh
