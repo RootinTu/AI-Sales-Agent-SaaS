@@ -7,7 +7,19 @@ import { RouteLoadingPage } from '../pages/RouteLoadingPage'
 export const router = createBrowserRouter([
   {
     path: '/',
-    element: <Navigate to="/app/today" replace />,
+    lazy: async () => ({ Component: (await import('../pages/RootEntry')).RootEntry }),
+    errorElement: <RouteErrorPage />,
+    hydrateFallbackElement: <RouteLoadingPage />,
+  },
+  {
+    path: '/welcome',
+    lazy: async () => ({ Component: (await import('../pages/LandingPage')).LandingPage }),
+    errorElement: <RouteErrorPage />,
+    hydrateFallbackElement: <RouteLoadingPage />,
+  },
+  {
+    path: '/download',
+    element: <Navigate to="/welcome#download" replace />,
     errorElement: <RouteErrorPage />,
   },
   {

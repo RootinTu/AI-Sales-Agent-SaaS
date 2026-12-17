@@ -8,7 +8,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { login } from '../api/auth-api'
 import { ApiError, getApiBaseUrlSetting, saveApiBaseUrlSetting } from '../api/axios-client'
 import { isDesktopClient } from '../api/mcp-chat-api'
@@ -183,6 +183,11 @@ export function LoginPage() {
         </form>
 
         <p className="login-help">账号由企业管理员创建，无法登录时请联系管理员。</p>
+        {!desktop ? (
+          <p className="login-welcome-link">
+            <Link to="/welcome">查看产品介绍与下载 Windows 桌面客户端</Link>
+          </p>
+        ) : null}
       </section>
       </main>
     </>

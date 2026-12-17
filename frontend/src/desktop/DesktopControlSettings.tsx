@@ -95,6 +95,11 @@ export function DesktopControlSettings() {
           <p className="field-hint">
             请安装并登录 Windows 桌面客户端（Tauri App），即可开启自主 Agent 本机浏览器、Excel 填表与 Word（.docx）模板填充并自动在 Word 打开预览。
           </p>
+          <div style={{ marginTop: 12 }}>
+            <a className="button button-secondary" href="/welcome#download">
+              前往下载 Windows 桌面端
+            </a>
+          </div>
         </div>
       </section>
     )

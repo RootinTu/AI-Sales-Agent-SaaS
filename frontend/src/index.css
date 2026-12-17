@@ -420,6 +420,23 @@ body {
   text-align: center;
 }
 
+.login-welcome-link {
+  width: min(100%, 420px);
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 12.5px;
+}
+
+.login-welcome-link a {
+  color: var(--blue-600);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.login-welcome-link a:hover {
+  text-decoration: underline;
+}
+
 @media (max-height: 800px) and (min-width: 821px) {
   .login-story {
     padding: 28px 48px;
