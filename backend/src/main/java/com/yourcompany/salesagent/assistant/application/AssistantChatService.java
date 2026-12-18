@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -773,7 +774,10 @@ public class AssistantChatService {
 				Page.of(page + 1L, size),
 				principal.organizationId(),
 				conversationId);
-		var records = messages.getRecords().stream().map(this::toMessageResponse).toList();
+		var liveActionsById = loadLiveWriteActionsById(principal.organizationId(), messages.getRecords());
+		var records = messages.getRecords().stream()
+				.map(row -> toMessageResponse(row, liveActionsById))
+				.toList();
 		return new Page<AssistantMessageResponse>(messages.getCurrent(), messages.getSize(), messages.getTotal())
 				.setRecords(records);
 	}
@@ -1788,6 +1792,12 @@ public class AssistantChatService {
 	}
 
 	private AssistantMessageResponse toMessageResponse(AssistantMessageRow row) {
+		return toMessageResponse(row, Map.of());
+	}
+
+	private AssistantMessageResponse toMessageResponse(
+			AssistantMessageRow row,
+			Map<UUID, AgentPendingWriteActionRow> liveActionsById) {
 		return new AssistantMessageResponse(
 				row.id(),
 				row.conversationId(),
@@ -1795,8 +1805,138 @@ public class AssistantChatService {
 				row.content(),
 				row.reasoningSummary(),
 				parseToolTraces(row.toolTracesJson()),
-				row.data(),
+				hydratePendingWriteActionsData(row.data(), liveActionsById),
 				row.createdAt());
+	}
+
+	private Map<UUID, AgentPendingWriteActionRow> loadLiveWriteActionsById(
+			UUID organizationId,
+			List<AssistantMessageRow> rows) {
+		if (CollectionUtils.isEmpty(rows)) {
+			return Map.of();
+		}
+		var ids = new LinkedHashSet<UUID>();
+		for (var row : rows) {
+			if (row == null || row.data() == null) {
+				continue;
+			}
+			var rawActions = row.data().get("pendingWriteActions");
+			if (!(rawActions instanceof List<?> list)) {
+				continue;
+			}
+			for (var item : list) {
+				if (item instanceof Map<?, ?> map && map.get("id") != null) {
+					var parsed = tryParseUuid(String.valueOf(map.get("id")));
+					if (parsed != null) {
+						ids.add(parsed);
+					}
+				}
+			}
+		}
+		if (ids.isEmpty()) {
+			return Map.of();
+		}
+		var liveRows = conversationMapper.selectPendingWriteActionsByIds(organizationId, new ArrayList<>(ids));
+		if (CollectionUtils.isEmpty(liveRows)) {
+			return Map.of();
+		}
+		var result = new LinkedHashMap<UUID, AgentPendingWriteActionRow>(liveRows.size());
+		for (var actionRow : liveRows) {
+			if (actionRow != null && actionRow.id() != null) {
+				result.put(actionRow.id(), actionRow);
+			}
+		}
+		return result;
+	}
+
+	private Map<String, Object> hydratePendingWriteActionsData(
+			Map<String, Object> data,
+			Map<UUID, AgentPendingWriteActionRow> liveActionsById) {
+		if (data == null || liveActionsById == null || liveActionsById.isEmpty()) {
+			return data;
+		}
+		var rawActions = data.get("pendingWriteActions");
+		if (!(rawActions instanceof List<?> list) || list.isEmpty()) {
+			return data;
+		}
+		var now = clock.instant();
+		var hydratedList = new ArrayList<Object>(list.size());
+		var changed = false;
+		for (var item : list) {
+			if (!(item instanceof Map<?, ?> map)) {
+				hydratedList.add(item);
+				continue;
+			}
+			var actionId = map.get("id") == null ? null : tryParseUuid(String.valueOf(map.get("id")));
+			var liveRow = actionId == null ? null : liveActionsById.get(actionId);
+			if (liveRow == null) {
+				hydratedList.add(item);
+				continue;
+			}
+			var copy = new LinkedHashMap<String, Object>();
+			map.forEach((k, v) -> {
+				if (k != null) {
+					copy.put(String.valueOf(k), v);
+				}
+			});
+			var effective = foldExpiredPendingWriteAction(liveRow, now);
+			copy.put("status", effective.status());
+			if (effective.resultSummary() != null) {
+				copy.put("resultSummary", effective.resultSummary());
+			}
+			else {
+				copy.remove("resultSummary");
+			}
+			if (effective.decidedAt() != null) {
+				copy.put("decidedAt", effective.decidedAt());
+			}
+			if (effective.expiresAt() != null) {
+				copy.put("expiresAt", effective.expiresAt());
+			}
+			hydratedList.add(copy);
+			changed = true;
+		}
+		if (!changed) {
+			return data;
+		}
+		var nextData = new LinkedHashMap<>(data);
+		nextData.put("pendingWriteActions", hydratedList);
+		return nextData;
+	}
+
+	private static AgentPendingWriteActionRow foldExpiredPendingWriteAction(AgentPendingWriteActionRow row, Instant now) {
+		if ("PENDING".equals(row.status()) && row.expiresAt() != null && !row.expiresAt().isAfter(now)) {
+			return new AgentPendingWriteActionRow(
+					row.id(),
+					row.organizationId(),
+					row.memberId(),
+					row.userId(),
+					row.conversationId(),
+					row.toolName(),
+					row.title(),
+					row.summary(),
+					row.riskLevel(),
+					row.arguments(),
+					row.preview(),
+					"FAILED",
+					"该待确认写入操作已过期，请重新向 Agent 发起",
+					row.createdAt(),
+					row.decidedAt(),
+					row.expiresAt());
+		}
+		return row;
+	}
+
+	private static UUID tryParseUuid(String raw) {
+		if (!StringUtils.hasText(raw)) {
+			return null;
+		}
+		try {
+			return UUID.fromString(raw.trim());
+		}
+		catch (IllegalArgumentException ex) {
+			return null;
+		}
 	}
 
 	private String toJson(List<AssistantToolTrace> traces) {
@@ -2220,7 +2360,7 @@ public class AssistantChatService {
 	@Transactional(readOnly = true)
 	public AgentPendingWriteActionResponse getPendingWriteAction(AuthPrincipal principal, UUID actionId) {
 		var row = requireAccessibleWriteAction(principal, actionId);
-		return AgentPendingWriteActionResponse.from(row);
+		return AgentPendingWriteActionResponse.from(foldExpiredPendingWriteAction(row, clock.instant()));
 	}
 
 	@Transactional

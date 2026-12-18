@@ -29,6 +29,7 @@ import { getMembers, getTeamTokenBudget, updateMemberTokenQuota, updateTeamToken
 import { ApiError } from '../../api/axios-client'
 import { useIsGuest } from '../../auth/use-auth'
 import { MarkdownContent } from '../MarkdownContent'
+import { syncLocalAgentWriteAction } from './agent-local-storage'
 import { AssistantActivity } from './AssistantActivity'
 import {
   AGENT_PLAN_SMALL_DEFAULTS,
@@ -753,42 +754,76 @@ function AssistantOutput({ message }: { message: ChatMessage }) {
 
 const autoPromptedWriteActionIds = new Set<string>()
 
-function shouldAutoOpenWriteAction(action: AgentPendingWriteAction, isGuest: boolean) {
-  if (action.status !== 'PENDING' || isGuest || autoPromptedWriteActionIds.has(action.id)) return false
+function isFreshWriteAction(action: AgentPendingWriteAction) {
   const createdMs = action.createdAt ? Date.parse(action.createdAt) : Number.NaN
-  const isFresh = Number.isNaN(createdMs) || Date.now() - createdMs < 5 * 60 * 1000
-  if (isFresh) {
-    autoPromptedWriteActionIds.add(action.id)
-    return true
-  }
-  return false
+  return Number.isNaN(createdMs) || Date.now() - createdMs < 5 * 60 * 1000
 }
 
 function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWriteAction }) {
   const isGuest = useIsGuest()
   const queryClient = useQueryClient()
+  const needsLiveVerification =
+    !isGuest &&
+    typeof getAgentWriteAction === 'function' &&
+    initialAction.status === 'PENDING'
   const query = useQuery({
     queryKey: ['agent-write-action', initialAction.id],
-    queryFn: () => (typeof getAgentWriteAction === 'function' ? getAgentWriteAction(initialAction.id) : Promise.resolve(initialAction)),
-    initialData: initialAction,
-    enabled: !isGuest && typeof getAgentWriteAction === 'function',
+    queryFn: async () => (await getAgentWriteAction(initialAction.id)) ?? initialAction,
+    placeholderData: initialAction,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    enabled: needsLiveVerification,
   })
   const action = query.data ?? initialAction
+  const verifyingStatus = needsLiveVerification && query.isFetching && query.isPlaceholderData
   const pending = action.status === 'PENDING'
-  const [modalOpen, setModalOpen] = useState(() => shouldAutoOpenWriteAction(initialAction, isGuest))
+  const [canAutoOpen] = useState(() => !isGuest && !autoPromptedWriteActionIds.has(initialAction.id))
+  const [modalOverride, setModalOverride] = useState<'open' | 'closed' | null>(null)
+  const autoOpenActive =
+    modalOverride === null &&
+    canAutoOpen &&
+    !verifyingStatus &&
+    pending &&
+    isFreshWriteAction(action)
+  const modalOpen = pending && (modalOverride === 'open' || autoOpenActive)
+
+  useEffect(() => {
+    if (autoOpenActive) {
+      autoPromptedWriteActionIds.add(action.id)
+    }
+  }, [autoOpenActive, action.id])
+
+  useEffect(() => {
+    if (
+      query.data &&
+      !query.isPlaceholderData &&
+      (query.data.status !== initialAction.status ||
+        (query.data.resultSummary ?? null) !== (initialAction.resultSummary ?? null))
+    ) {
+      syncLocalAgentWriteAction(query.data)
+    }
+  }, [query.data, query.isPlaceholderData, initialAction.status, initialAction.resultSummary])
 
   const approveMutation = useMutation({
     mutationFn: () => approveAgentWriteAction(action.id),
     onSuccess: (updated) => finishDecision(updated),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ['agent-write-action', action.id] })
+    },
   })
   const rejectMutation = useMutation({
     mutationFn: () => rejectAgentWriteAction(action.id),
     onSuccess: (updated) => finishDecision(updated),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ['agent-write-action', action.id] })
+    },
   })
 
   function finishDecision(updated: AgentPendingWriteAction) {
     queryClient.setQueryData(['agent-write-action', action.id], updated)
-    setModalOpen(false)
+    syncLocalAgentWriteAction(updated)
+    setModalOverride('closed')
+    void queryClient.invalidateQueries({ queryKey: ['mcp-messages'] })
     void queryClient.invalidateQueries({ queryKey: ['commercial'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
     void queryClient.invalidateQueries({ queryKey: ['opportunities'] })
@@ -799,6 +834,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
   }
 
   const busy = approveMutation.isPending || rejectMutation.isPending
+  const actionsDisabled = isGuest || busy || verifyingStatus
   const mutationError = approveMutation.error ?? rejectMutation.error
   const rawEntries = Object.entries(action.preview ?? {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
   const scalarEntries = rawEntries.filter(([, v]) => !Array.isArray(v))
@@ -835,13 +871,13 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
         ))}
         {pending ? (
           <div className="mcp-inline-approval-actions">
-            <button type="button" className="button button-secondary" disabled={isGuest || busy} onClick={() => setModalOpen(true)}>
+            <button type="button" className="button button-secondary" disabled={actionsDisabled} onClick={() => setModalOverride('open')}>
               弹窗核对详情
             </button>
-            <button type="button" className="button button-secondary" disabled={isGuest || busy} onClick={() => rejectMutation.mutate()}>
+            <button type="button" className="button button-secondary" disabled={actionsDisabled} onClick={() => rejectMutation.mutate()}>
               <X size={15} />拒绝写入
             </button>
-            <button type="button" className="button button-primary" disabled={isGuest || busy} onClick={() => approveMutation.mutate()}>
+            <button type="button" className="button button-primary" disabled={actionsDisabled} onClick={() => approveMutation.mutate()}>
               {approveMutation.isPending ? <CircleNotch size={15} className="mcp-spin" /> : <Check size={15} />}
               确认并写入系统
             </button>
@@ -854,8 +890,8 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
         {mutationError ? <p className="mcp-inline-approval-error" role="alert">{mutationError.message}</p> : null}
       </section>
 
-      {modalOpen && pending ? (
-        <div className="admin-modal-backdrop" role="presentation" onClick={() => !busy && setModalOpen(false)}>
+      {modalOpen ? (
+        <div className="admin-modal-backdrop" role="presentation" onClick={() => !busy && setModalOverride('closed')}>
           <section
             className={`admin-modal agent-write-review-modal${hasBatchTable ? ' is-wide' : ''}`}
             role="dialog"
@@ -869,7 +905,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
                 <h2>写入操作人工审核</h2>
                 <p>自主 Agent 默认仅可自动读取系统数据，以下写入需您确认后才生效。</p>
               </div>
-              <button type="button" className="icon-button" aria-label="关闭审核弹窗" disabled={busy} onClick={() => setModalOpen(false)}>
+              <button type="button" className="icon-button" aria-label="关闭审核弹窗" disabled={busy} onClick={() => setModalOverride('closed')}>
                 <X size={18} />
               </button>
             </header>
@@ -985,14 +1021,22 @@ function InlineApproval({ approvalId }: { approvalId: string }) {
   const query = useQuery({
     queryKey: ['approval', approvalId],
     queryFn: () => getApproval(approvalId),
+    staleTime: 0,
+    refetchOnMount: 'always',
   })
   const approveMutation = useMutation({
     mutationFn: approveApproval,
     onSuccess: (approval) => finishDecision(approval),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ['approval', approvalId] })
+    },
   })
   const rejectMutation = useMutation({
     mutationFn: rejectApproval,
     onSuccess: (approval) => finishDecision(approval),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ['approval', approvalId] })
+    },
   })
 
   function finishDecision(approval: Approval) {

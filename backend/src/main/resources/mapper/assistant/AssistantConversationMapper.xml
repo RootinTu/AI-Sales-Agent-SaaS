@@ -289,6 +289,31 @@
         LIMIT 1
     </select>
 
+    <select id="selectPendingWriteActionsByIds" resultMap="PendingWriteActionMap">
+        SELECT id,
+               organization_id,
+               member_id,
+               user_id,
+               conversation_id,
+               tool_name,
+               title,
+               summary,
+               risk_level,
+               arguments_json,
+               preview_json,
+               status,
+               result_summary,
+               created_at,
+               decided_at,
+               expires_at
+        FROM agent_pending_write_action
+        WHERE organization_id = #{organizationId}
+          AND id IN
+          <foreach collection="ids" item="actionId" open="(" separator="," close=")">
+              #{actionId}
+          </foreach>
+    </select>
+
     <update id="decidePendingWriteAction">
         UPDATE agent_pending_write_action
         SET status = #{status},

@@ -89,6 +89,10 @@ public interface AssistantConversationMapper {
 			@Param("organizationId") UUID organizationId,
 			@Param("id") UUID id);
 
+	List<AgentPendingWriteActionRow> selectPendingWriteActionsByIds(
+			@Param("organizationId") UUID organizationId,
+			@Param("ids") List<UUID> ids);
+
 	int decidePendingWriteAction(
 			@Param("organizationId") UUID organizationId,
 			@Param("id") UUID id,

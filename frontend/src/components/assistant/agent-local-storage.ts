@@ -122,6 +122,78 @@ export function deleteLocalAgentConversation(scope: string | undefined, conversa
   return listLocalAgentConversations(scope)
 }
 
+/**
+ * 当人工批准/拒绝写入操作，或从服务端拉取到最新写入操作状态时，同步刷新本地会话快照，
+ * 避免切换本地会话时继续渲染过时的 PENDING 状态。
+ */
+export function syncLocalAgentWriteAction(updated: {
+  id: string
+  status: string
+  resultSummary?: string | null
+  decidedAt?: string | null
+  expiresAt?: string | null
+}) {
+  const storage = safeLocalStorage()
+  if (!storage || !updated?.id) return
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i)
+      if (!key || !key.startsWith(STORAGE_PREFIX)) continue
+      const raw = storage.getItem(key)
+      if (!raw) continue
+      const parsed = JSON.parse(raw)
+      if (!Array.isArray(parsed)) continue
+      let fileChanged = false
+      const nextRecords = parsed.map((record: LocalAgentConversationRecord) => {
+        if (!record || !Array.isArray(record.messages)) return record
+        let recordChanged = false
+        const nextMessages = record.messages.map((message) => {
+          const actions = message?.data?.pendingWriteActions
+          if (!Array.isArray(actions) || actions.length === 0) return message
+          let msgChanged = false
+          const nextActions = actions.map((item) => {
+            if (!item || typeof item !== 'object') return item
+            const actionRecord = item as Record<string, unknown>
+            if (actionRecord.id !== updated.id) return item
+            if (
+              actionRecord.status === updated.status &&
+              (actionRecord.resultSummary ?? null) === (updated.resultSummary ?? null) &&
+              (actionRecord.decidedAt ?? null) === (updated.decidedAt ?? null)
+            ) {
+              return item
+            }
+            msgChanged = true
+            return {
+              ...actionRecord,
+              status: updated.status,
+              resultSummary: updated.resultSummary ?? null,
+              decidedAt: updated.decidedAt ?? actionRecord.decidedAt ?? null,
+              expiresAt: updated.expiresAt ?? actionRecord.expiresAt ?? null,
+            }
+          })
+          if (!msgChanged) return message
+          recordChanged = true
+          return {
+            ...message,
+            data: {
+              ...message.data,
+              pendingWriteActions: nextActions,
+            },
+          }
+        })
+        if (!recordChanged) return record
+        fileChanged = true
+        return { ...record, messages: nextMessages }
+      })
+      if (fileChanged) {
+        storage.setItem(key, JSON.stringify(nextRecords))
+      }
+    }
+  } catch {
+    // 静默兜底，不阻断页面交互。
+  }
+}
+
 export function readPreferredAgentStorageMode(scope?: string): AssistantStorageMode {
   const storage = safeLocalStorage()
   if (!storage) return 'CLOUD'

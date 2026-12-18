@@ -47,6 +47,7 @@ import com.yourcompany.salesagent.assistant.application.AssistantChatService;
 import com.yourcompany.salesagent.assistant.infrastructure.AgentPendingWriteActionRow;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper;
 import com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationRow;
+import com.yourcompany.salesagent.assistant.infrastructure.AssistantMessageRow;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.commercial.api.CommercialResponses;
 import com.yourcompany.salesagent.commercial.application.CatalogService;
@@ -362,5 +363,52 @@ class AssistantAgentToolsAndWriteGateTests {
 		var toolNames = toolsCaptor.getValue().stream().map(t -> String.valueOf(t.get("name"))).toList();
 		assertThat(toolNames).contains("product.list", "catalog_settings.get", "lead.create", "lead.convert", "customer.update", "opportunity.update_stage", "quote.create", "follow_up.complete");
 		assertThat(toolNames).doesNotContain("product.batch_create", "product.update", "price_book.create");
+	}
+
+	@Test
+	void findMessagesHydratesLatestPendingWriteActionStatusFromDatabase() {
+		var actor = principal("OWNER");
+		when(mapper.selectOrganizationPlanCode(actor.organizationId())).thenReturn("SVIP");
+
+		var conversationId = UUID.randomUUID();
+		var approvedId = UUID.randomUUID();
+		var expiredId = UUID.randomUUID();
+
+		when(mapper.selectConversation(actor.organizationId(), conversationId)).thenReturn(new AssistantConversationRow(
+				conversationId, actor.organizationId(), actor.userId(), actor.memberId(),
+				"产品目录批量写入", "WEB", "AGENT", "OPEN", NOW, null, NOW, NOW, 1));
+
+		var msgData = Map.<String, Object>of(
+				"assistantMode", "AGENT",
+				"pendingWriteActions", List.of(
+						Map.of("id", approvedId.toString(), "title", "批量新增产品（共 5 项）", "status", "PENDING"),
+						Map.of("id", expiredId.toString(), "title", "创建商机", "status", "PENDING")));
+		var msgRow = new AssistantMessageRow(
+				UUID.randomUUID(), actor.organizationId(), conversationId, "ASSISTANT",
+				"已为您准备好写入操作", "摘要", "[]", msgData, NOW);
+		var msgPage = new Page<AssistantMessageRow>(1, 50);
+		msgPage.setTotal(1);
+		msgPage.setRecords(List.of(msgRow));
+		when(mapper.selectMessages(any(), eq(actor.organizationId()), eq(conversationId))).thenReturn(msgPage);
+
+		when(mapper.selectPendingWriteActionsByIds(eq(actor.organizationId()), anyList())).thenReturn(List.of(
+				new AgentPendingWriteActionRow(
+						approvedId, actor.organizationId(), actor.memberId(), actor.userId(), conversationId,
+						"product.batch_create", "批量新增产品（共 5 项）", "拟写入 5 项", "HIGH",
+						Map.of(), Map.of(), "APPROVED", "已批量新增 5 项产品", NOW.minusSeconds(120), NOW.minusSeconds(60), NOW.plusSeconds(3600)),
+				new AgentPendingWriteActionRow(
+						expiredId, actor.organizationId(), actor.memberId(), actor.userId(), conversationId,
+						"opportunity.create", "创建商机", "拟创建商机", "MEDIUM",
+						Map.of(), Map.of(), "PENDING", null, NOW.minusSeconds(90000), null, NOW.minusSeconds(10))));
+
+		var result = service.findMessages(actor, conversationId, 0, 50);
+		assertThat(result.getRecords()).hasSize(1);
+		@SuppressWarnings("unchecked")
+		var hydratedActions = (List<Map<String, Object>>) result.getRecords().get(0).data().get("pendingWriteActions");
+		assertThat(hydratedActions).hasSize(2);
+		assertThat(hydratedActions.get(0).get("status")).isEqualTo("APPROVED");
+		assertThat(hydratedActions.get(0).get("resultSummary")).isEqualTo("已批量新增 5 项产品");
+		assertThat(hydratedActions.get(1).get("status")).isEqualTo("FAILED");
+		assertThat(String.valueOf(hydratedActions.get(1).get("resultSummary"))).contains("已过期");
 	}
 }

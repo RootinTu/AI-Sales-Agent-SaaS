@@ -65,6 +65,9 @@ function mountAgentWorkspace() {
 describe('AgentWorkspacePage', () => {
   beforeEach(() => {
     window.localStorage.clear()
+    vi.mocked(getAgentWriteAction).mockReset()
+    vi.mocked(approveAgentWriteAction).mockReset()
+    vi.mocked(rejectAgentWriteAction).mockReset()
     vi.mocked(isDesktopClient).mockReturnValue(false)
     vi.mocked(getMcpCapabilities).mockResolvedValue({
       planCode: 'STARTER',
@@ -598,5 +601,99 @@ describe('AgentWorkspacePage', () => {
 
     await waitFor(() => expect(approveAgentWriteAction).toHaveBeenCalledWith('write-act-1'))
     expect(await screen.findByText('已人工批准并写入')).toBeInTheDocument()
+  })
+
+  it('跨端打开包含旧 PENDING 快照的历史会话时，在全局 staleTime 下仍会校验服务端最新状态且不重复弹窗', async () => {
+    vi.mocked(isDesktopClient).mockReturnValue(true)
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'SVIP',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'AGENT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['全模块只读', '写入人工审核'],
+    })
+    const staleSnapshotAction = {
+      id: 'write-act-history-1',
+      toolName: 'product.batch_create',
+      title: '批量新增产品（共 5 项）',
+      summary: '拟向系统产品目录写入 5 项产品',
+      riskLevel: 'HIGH',
+      preview: { 操作类型: '批量新增产品目录', 新增数量: '5 项' },
+      status: 'PENDING' as const,
+      resultSummary: null,
+      createdAt: new Date().toISOString(),
+    }
+    vi.mocked(getMcpConversations).mockResolvedValue({
+      content: [{
+        id: 'conv-history-write',
+        title: '批量新增产品目录',
+        channel: 'WEB',
+        mode: 'AGENT',
+        status: 'OPEN',
+        lastMessageAt: new Date().toISOString(),
+        expiresAt: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        storageMode: 'CLOUD',
+      }],
+      page: 0,
+      size: 30,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+    vi.mocked(getMcpMessages).mockResolvedValue({
+      content: [{
+        id: 'msg-history-1',
+        conversationId: 'conv-history-write',
+        role: 'assistant',
+        content: '已为您准备好写入操作「批量新增产品（共 5 项）」，但尚未修改系统数据。',
+        reasoningSummary: null,
+        toolTraces: [],
+        data: { assistantMode: 'AGENT', pendingWriteActions: [staleSnapshotAction] },
+        createdAt: new Date().toISOString(),
+      }],
+      page: 0,
+      size: 100,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+    vi.mocked(getAgentWriteAction).mockResolvedValue({
+      ...staleSnapshotAction,
+      status: 'APPROVED',
+      resultSummary: '已批量新增 5 项产品',
+    })
+
+    const user = userEvent.setup()
+    const prodLikeQueryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false },
+        mutations: { retry: false },
+      },
+    })
+    render(
+      <MemoryRouter initialEntries={['/app/agent']}>
+        <QueryClientProvider client={prodLikeQueryClient}>
+          <Routes>
+            <Route path="/app/agent" element={<AgentWorkspacePage />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: '展开或收起 Agent 会话' }))
+    await user.click(await screen.findByText('批量新增产品目录'))
+
+    await waitFor(() => expect(getAgentWriteAction).toHaveBeenCalledWith('write-act-history-1'))
+    expect(await screen.findByText('已人工批准并写入')).toBeInTheDocument()
+    expect(screen.getByText('已批量新增 5 项产品')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '自主 Agent 写入操作人工审核' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '确认并写入系统' })).not.toBeInTheDocument()
   })
 })
