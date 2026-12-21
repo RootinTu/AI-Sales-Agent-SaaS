@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /welcome
+Allow: /download
+Allow: /login
+Allow: /llms.txt
+Disallow: /app/
+Disallow: /api/v1/
+
+Sitemap: https://ai.likeasuka.icu/sitemap.xml

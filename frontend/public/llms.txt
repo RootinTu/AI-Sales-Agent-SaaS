@@ -1,0 +1,23 @@
+# AI Sales Agent
+
+> Enterprise AI sales follow-up CRM and desktop-cloud collaborative workspace, offering a browser workspace and a Windows desktop client (Tauri).
+
+AI Sales Agent unifies lead, customer, opportunity, quote, contract, and follow-up management with 33+ AI read/write tools gated by human-in-the-loop approval, omnichannel customer service (Email, Feishu, Telegram, WeCom), enterprise knowledge retrieval, and full audit logging. Starting with v2.1.0, the Windows desktop client adds an `open-computer-use` Sidecar for local browser/Excel automation, a native Rust `.docx` template engine that previews outputs in Microsoft Word, a stateless Pause & Resume protocol, and three-layer local safety guardrails (`desktop-guard`).
+
+## Core Pages
+
+- [Product Overview & Download Landing](https://ai.likeasuka.icu/): Main web landing page introducing core CRM, AI agent, and Windows desktop capabilities with one-click installer downloads.
+- [Welcome Page](https://ai.likeasuka.icu/welcome): Direct route to the product overview, Web vs Desktop capability comparison, and v2.1.0 highlights.
+- [Windows Desktop Download](https://ai.likeasuka.icu/download): Direct entry to the multi-channel Windows x64 NSIS installer download section.
+- [Workspace Login & Guest Demo](https://ai.likeasuka.icu/login): Enterprise account sign-in and read-only guest preview entry into the sales workspace.
+
+## Desktop Releases & Public API
+
+- [Latest Desktop Release API](https://ai.likeasuka.icu/api/public/desktop/latest): Public cached JSON endpoint returning the latest desktop version, release notes, and multi-mirror Windows installer URLs.
+- [GitHub Releases](https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases): Official release history and signed Windows NSIS installers.
+- [Tauri Updater Manifest](https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/latest/download/latest.json): Minisign-signed auto-updater manifest used by the desktop client.
+
+## Optional
+
+- [Source Repository](https://github.com/RootinTu/AI-Sales-Agent-SaaS): Project codebase, deployment scripts, and architecture documentation.
+- [Desktop 2.1.0 Release Notes](https://github.com/RootinTu/AI-Sales-Agent-SaaS/blob/main/docs/releases/2.1.0.md): Detailed release notes for the 2.1.0 desktop computer-use sidecar and native Word engine.
