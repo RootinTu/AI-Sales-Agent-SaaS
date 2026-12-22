@@ -696,4 +696,210 @@ describe('AgentWorkspacePage', () => {
     expect(screen.queryByRole('dialog', { name: '自主 Agent 写入操作人工审核' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '确认并写入系统' })).not.toBeInTheDocument()
   })
+
+  it('InlineWriteAction 中 React Query 旧 PENDING 缓存不会覆盖服务器返回的终态', async () => {
+    vi.mocked(isDesktopClient).mockReturnValue(true)
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'SVIP',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'AGENT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['写入人工审核'],
+    })
+    const staleCachedPending = {
+      id: 'write-act-cache-override-1',
+      toolName: 'customer.create',
+      title: '新建客户：星辰制造',
+      summary: '拟新建客户档案',
+      riskLevel: 'MEDIUM',
+      preview: { 客户名称: '星辰制造' },
+      status: 'PENDING' as const,
+      resultSummary: null,
+      createdAt: new Date().toISOString(),
+    }
+    const serverTerminalApproved = {
+      ...staleCachedPending,
+      status: 'APPROVED' as const,
+      resultSummary: '已由其他终端批准并创建客户「星辰制造」',
+    }
+    vi.mocked(getMcpConversations).mockResolvedValue({
+      content: [{
+        id: 'conv-cache-override',
+        title: '新建客户：星辰制造',
+        channel: 'WEB',
+        mode: 'AGENT',
+        status: 'OPEN',
+        lastMessageAt: new Date().toISOString(),
+        expiresAt: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        storageMode: 'CLOUD',
+      }],
+      page: 0,
+      size: 30,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+    vi.mocked(getMcpMessages).mockResolvedValue({
+      content: [{
+        id: 'msg-cache-override-1',
+        conversationId: 'conv-cache-override',
+        role: 'assistant',
+        content: '写入任务状态已更新。',
+        reasoningSummary: null,
+        toolTraces: [],
+        data: { assistantMode: 'AGENT', pendingWriteActions: [serverTerminalApproved] },
+        createdAt: new Date().toISOString(),
+      }],
+      page: 0,
+      size: 100,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+
+    const user = userEvent.setup()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
+    })
+    // 预先写入旧的 PENDING 缓存，验证不会覆盖服务端回填的 APPROVED 终态
+    queryClient.setQueryData(['agent-write-action', staleCachedPending.id], staleCachedPending)
+
+    render(
+      <MemoryRouter initialEntries={['/app/agent']}>
+        <QueryClientProvider client={queryClient}>
+          <Routes>
+            <Route path="/app/agent" element={<AgentWorkspacePage />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: '展开或收起 Agent 会话' }))
+    await user.click(await screen.findByText('新建客户：星辰制造'))
+
+    expect(await screen.findByText('已人工批准并写入')).toBeInTheDocument()
+    expect(screen.getByText('已由其他终端批准并创建客户「星辰制造」')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /确认并写入系统/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '自主 Agent 写入操作人工审核' })).not.toBeInTheDocument()
+    expect(getAgentWriteAction).not.toHaveBeenCalled()
+  })
+
+  it('InlineWriteAction 在旧 PENDING 缓存重新核验期间禁用按钮，并在核验失败时展示错误与重试按钮', async () => {
+    vi.mocked(isDesktopClient).mockReturnValue(true)
+    vi.mocked(getMcpCapabilities).mockResolvedValue({
+      planCode: 'SVIP',
+      svip: true,
+      desktopClient: true,
+      agentModeAvailable: true,
+      defaultMode: 'AGENT',
+      availableModes: ['LIGHT', 'AGENT'],
+      unavailableReason: null,
+      agentCapabilities: ['写入人工审核'],
+    })
+    const cachedPending = {
+      id: 'write-act-verify-err-1',
+      toolName: 'quote.create',
+      title: '创建报价单：智能阀门',
+      summary: '拟生成报价单',
+      riskLevel: 'HIGH',
+      preview: { 金额: '¥99000' },
+      status: 'PENDING' as const,
+      resultSummary: null,
+      createdAt: new Date().toISOString(),
+    }
+    vi.mocked(getMcpConversations).mockResolvedValue({
+      content: [{
+        id: 'conv-verify-err',
+        title: '创建报价单',
+        channel: 'WEB',
+        mode: 'AGENT',
+        status: 'OPEN',
+        lastMessageAt: new Date().toISOString(),
+        expiresAt: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        storageMode: 'CLOUD',
+      }],
+      page: 0,
+      size: 30,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+    vi.mocked(getMcpMessages).mockResolvedValue({
+      content: [{
+        id: 'msg-verify-err-1',
+        conversationId: 'conv-verify-err',
+        role: 'assistant',
+        content: '等待核验报价写入状态。',
+        reasoningSummary: null,
+        toolTraces: [],
+        data: { assistantMode: 'AGENT', pendingWriteActions: [cachedPending] },
+        createdAt: new Date().toISOString(),
+      }],
+      page: 0,
+      size: 100,
+      totalElements: 1,
+      totalPages: 1,
+      first: true,
+      last: true,
+    })
+
+    let rejectVerify!: (err: Error) => void
+    vi.mocked(getAgentWriteAction).mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        rejectVerify = reject
+      }),
+    )
+
+    const user = userEvent.setup()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
+    })
+    queryClient.setQueryData(['agent-write-action', cachedPending.id], cachedPending)
+
+    render(
+      <MemoryRouter initialEntries={['/app/agent']}>
+        <QueryClientProvider client={queryClient}>
+          <Routes>
+            <Route path="/app/agent" element={<AgentWorkspacePage />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: '展开或收起 Agent 会话' }))
+    await user.click(await screen.findByText('创建报价单'))
+
+    // 重新核验进行中：即使命中旧缓存，操作按钮仍禁用且不自动弹窗
+    const verifyingBtn = await screen.findByRole('button', { name: /核验状态中/ })
+    expect(verifyingBtn).toBeDisabled()
+    expect(screen.getByRole('button', { name: /拒绝写入/ })).toBeDisabled()
+    expect(screen.queryByRole('dialog', { name: '自主 Agent 写入操作人工审核' })).not.toBeInTheDocument()
+
+    // 核验失败：展示错误告警、禁用审批按钮、提供重新核验入口，且不自动弹窗
+    rejectVerify(new Error('服务端状态核验超时'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('状态核验失败：服务端状态核验超时')
+    expect(screen.getByRole('button', { name: /确认并写入系统/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /拒绝写入/ })).toBeDisabled()
+    expect(screen.queryByRole('dialog', { name: '自主 Agent 写入操作人工审核' })).not.toBeInTheDocument()
+
+    // 点击重新核验，返回终态后正确收敛
+    vi.mocked(getAgentWriteAction).mockResolvedValueOnce({
+      ...cachedPending,
+      status: 'REJECTED',
+      resultSummary: '已由审批人拒绝',
+    })
+    await user.click(screen.getByRole('button', { name: '重新核验状态' }))
+    expect(await screen.findByText('已人工拒绝写入')).toBeInTheDocument()
+    expect(screen.getByText('已由审批人拒绝')).toBeInTheDocument()
+  })
 })

@@ -18,6 +18,7 @@ export interface DesktopToolExecutionRequest {
   toolName: string
   arguments: Record<string, unknown>
   approved?: boolean
+  expiresAt?: string
 }
 
 export interface DesktopToolExecutionResult {

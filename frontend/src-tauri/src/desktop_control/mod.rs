@@ -42,6 +42,8 @@ pub struct DesktopToolExecutionRequest {
     pub arguments: Value,
     #[serde(default)]
     pub approved: bool,
+    #[serde(default)]
+    pub expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +96,6 @@ pub struct DesktopAuditEntry {
 
 #[derive(Default)]
 pub struct DesktopControlState {
-    pub sidecar: Arc<Mutex<sidecar::OcuSidecarManager>>,
+    pub sidecar: Arc<sidecar::OcuSidecarManager>,
     pub policy_lock: Arc<Mutex<()>>,
 }

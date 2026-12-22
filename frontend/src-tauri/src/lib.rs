@@ -40,8 +40,7 @@ pub fn run() {
                     let state = window.state::<desktop_control::DesktopControlState>();
                     let sidecar = state.sidecar.clone();
                     tauri::async_runtime::spawn(async move {
-                        let mut mgr = sidecar.lock().await;
-                        mgr.emergency_stop().await;
+                        sidecar.emergency_stop().await;
                     });
                 }
             }

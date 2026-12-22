@@ -772,20 +772,44 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
     placeholderData: initialAction,
     staleTime: 0,
     refetchOnMount: 'always',
+    retry: false,
     enabled: needsLiveVerification,
   })
-  const action = query.data ?? initialAction
-  const verifyingStatus = needsLiveVerification && query.isFetching && query.isPlaceholderData
+  const cachedOrLive = query.isPlaceholderData ? undefined : query.data
+  // 终态优先：服务端已回填的终态（APPROVED/REJECTED/FAILED）绝不被 React Query 旧 PENDING 缓存覆盖。
+  const action =
+    cachedOrLive && cachedOrLive.status !== 'PENDING'
+      ? cachedOrLive
+      : initialAction.status !== 'PENDING'
+        ? initialAction
+        : (cachedOrLive ?? initialAction)
   const pending = action.status === 'PENDING'
+  const verifyingStatus = needsLiveVerification && pending && query.isFetching
+  const verificationFailed = needsLiveVerification && pending && !query.isFetching && query.isError
+  const verificationError = verificationFailed
+    ? (query.error instanceof Error && query.error.message.trim()
+      ? query.error.message
+      : '写入操作状态核验失败，请重新核验后再操作。')
+    : null
   const [canAutoOpen] = useState(() => !isGuest && !autoPromptedWriteActionIds.has(initialAction.id))
   const [modalOverride, setModalOverride] = useState<'open' | 'closed' | null>(null)
   const autoOpenActive =
     modalOverride === null &&
     canAutoOpen &&
     !verifyingStatus &&
+    !verificationFailed &&
     pending &&
     isFreshWriteAction(action)
-  const modalOpen = pending && (modalOverride === 'open' || autoOpenActive)
+  const modalOpen = pending && !verificationFailed && (modalOverride === 'open' || autoOpenActive)
+
+  useEffect(() => {
+    if (initialAction.status !== 'PENDING') {
+      queryClient.setQueryData<AgentPendingWriteAction>(
+        ['agent-write-action', initialAction.id],
+        (prev) => (prev && prev.status !== 'PENDING' ? prev : initialAction),
+      )
+    }
+  }, [initialAction, queryClient])
 
   useEffect(() => {
     if (autoOpenActive) {
@@ -834,7 +858,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
   }
 
   const busy = approveMutation.isPending || rejectMutation.isPending
-  const actionsDisabled = isGuest || busy || verifyingStatus
+  const actionsDisabled = isGuest || busy || verifyingStatus || verificationFailed
   const mutationError = approveMutation.error ?? rejectMutation.error
   const rawEntries = Object.entries(action.preview ?? {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
   const scalarEntries = rawEntries.filter(([, v]) => !Array.isArray(v))
@@ -871,6 +895,11 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
         ))}
         {pending ? (
           <div className="mcp-inline-approval-actions">
+            {verificationFailed ? (
+              <button type="button" className="button button-secondary" disabled={verifyingStatus} onClick={() => void query.refetch()}>
+                重新核验状态
+              </button>
+            ) : null}
             <button type="button" className="button button-secondary" disabled={actionsDisabled} onClick={() => setModalOverride('open')}>
               弹窗核对详情
             </button>
@@ -879,7 +908,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
             </button>
             <button type="button" className="button button-primary" disabled={actionsDisabled} onClick={() => approveMutation.mutate()}>
               {approveMutation.isPending ? <CircleNotch size={15} className="mcp-spin" /> : <Check size={15} />}
-              确认并写入系统
+              {verifyingStatus ? '核验状态中…' : '确认并写入系统'}
             </button>
           </div>
         ) : (
@@ -887,6 +916,7 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
             {action.resultSummary || (action.status === 'APPROVED' ? '已人工批准并写入系统。' : '已拒绝，未修改系统数据。')}
           </p>
         )}
+        {verificationError ? <p className="mcp-inline-approval-error" role="alert">状态核验失败：{verificationError}</p> : null}
         {mutationError ? <p className="mcp-inline-approval-error" role="alert">{mutationError.message}</p> : null}
       </section>
 
@@ -930,10 +960,10 @@ function InlineWriteAction({ initialAction }: { initialAction: AgentPendingWrite
               {mutationError ? <p className="admin-form-error" role="alert">{mutationError.message}</p> : null}
             </div>
             <footer className="agent-write-review-footer">
-              <button type="button" className="button button-secondary" disabled={busy} onClick={() => rejectMutation.mutate()}>
+              <button type="button" className="button button-secondary" disabled={actionsDisabled} onClick={() => rejectMutation.mutate()}>
                 <X size={15} />拒绝写入
               </button>
-              <button type="button" className="button button-primary" disabled={busy} onClick={() => approveMutation.mutate()}>
+              <button type="button" className="button button-primary" disabled={actionsDisabled} onClick={() => approveMutation.mutate()}>
                 {approveMutation.isPending ? <CircleNotch size={15} className="mcp-spin" /> : <Check size={15} />}
                 确认并写入系统
               </button>

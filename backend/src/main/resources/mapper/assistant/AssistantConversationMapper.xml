@@ -373,7 +373,8 @@
     <update id="claimDesktopRun">
         UPDATE agent_desktop_run
         SET status = 'RUNNING',
-            updated_at = #{now}
+            updated_at = #{now},
+            expires_at = #{leaseExpiresAt}
         WHERE organization_id = #{organizationId}
           AND id = #{id}
           AND pending_call_id = #{callId}
@@ -406,8 +407,10 @@
 
     <delete id="deleteExpiredDesktopRuns">
         DELETE FROM agent_desktop_run
-        WHERE status IN ('WAITING_CLIENT', 'COMPLETED', 'ABORTED', 'EXPIRED')
-          AND expires_at &lt;= #{now}
+        WHERE (status IN ('WAITING_CLIENT', 'COMPLETED', 'ABORTED', 'EXPIRED')
+               AND expires_at &lt;= #{now})
+           OR (status = 'RUNNING'
+               AND (expires_at &lt;= #{now} OR updated_at &lt;= #{runningStaleBefore}))
     </delete>
 
 </mapper>

@@ -321,7 +321,16 @@ pub fn resolve_docx_output_path(
         }
     };
 
-    if candidate.to_string_lossy().eq_ignore_ascii_case(&source_path.to_string_lossy()) {
+    let same_as_source = candidate
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&source_path.to_string_lossy())
+        || (candidate.exists()
+            && fs::canonicalize(&candidate)
+                .ok()
+                .zip(fs::canonicalize(source_path).ok())
+                .map(|(a, b)| normalize_path_for_prefix(&a) == normalize_path_for_prefix(&b))
+                .unwrap_or(false));
+    if same_as_source {
         return Err("安全策略禁止覆盖原始 Word 文档，请使用另存新路径。".to_string());
     }
     Ok(candidate)

@@ -35,5 +35,13 @@ class AssistantConversationMapperXmlTests {
 				.getConstructorResultMappings()).hasSize(9);
 		assertThat(configuration.getResultMap("com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper.DesktopRunMap")
 				.getConstructorResultMappings()).hasSize(15);
+
+		var claimSql = configuration.getMappedStatement("com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper.claimDesktopRun")
+				.getBoundSql(java.util.Map.of()).getSql();
+		assertThat(claimSql).contains("expires_at = ?");
+
+		var deleteRunsSql = configuration.getMappedStatement("com.yourcompany.salesagent.assistant.infrastructure.AssistantConversationMapper.deleteExpiredDesktopRuns")
+				.getBoundSql(java.util.Map.of()).getSql();
+		assertThat(deleteRunsSql).contains("status = 'RUNNING'").contains("updated_at <=");
 	}
 }

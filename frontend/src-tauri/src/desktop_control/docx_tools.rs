@@ -1,11 +1,13 @@
+use chrono::Local;
 use quick_xml::escape::{escape, unescape};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Write};
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -49,47 +51,121 @@ fn read_document_xml(source_path: &Path) -> Result<String, String> {
     Ok(xml)
 }
 
-fn write_updated_docx(source_path: &Path, output_path: &Path, new_document_xml: &str) -> Result<(), String> {
-    let src_file = File::open(source_path).map_err(|err| format!("打开源 Word 文档失败：{err}"))?;
-    let mut archive = ZipArchive::new(src_file).map_err(|err| format!("读取源 .docx 失败：{err}"))?;
+fn next_conflict_candidate(preferred_path: &Path, stamp: &str, attempt: usize) -> PathBuf {
+    let parent = preferred_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = preferred_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("document");
+    let ext = preferred_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("docx");
+    if attempt == 0 {
+        parent.join(format!("{stem}_{stamp}.{ext}"))
+    } else {
+        parent.join(format!("{stem}_{stamp}_{attempt}.{ext}"))
+    }
+}
 
-    let out_file = File::create(output_path).map_err(|err| format!("创建目标 Word 文档失败：{err}"))?;
-    let mut writer = ZipWriter::new(out_file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+fn create_new_docx_file(preferred_path: &Path) -> Result<(File, PathBuf), String> {
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(preferred_path)
+    {
+        Ok(file) => return Ok((file, preferred_path.to_path_buf())),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(format!("创建目标 Word 文档失败：{err}")),
+    }
 
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|err| format!("遍历 .docx 条目失败：{err}"))?;
-        let name = entry.name().to_string();
-        if entry.is_dir() {
-            writer
-                .add_directory(&name, options)
-                .map_err(|err| format!("写入目录条目失败：{err}"))?;
-            continue;
-        }
-        writer
-            .start_file(&name, options)
-            .map_err(|err| format!("写入文件条目失败：{err}"))?;
-        if name == "word/document.xml" {
-            writer
-                .write_all(new_document_xml.as_bytes())
-                .map_err(|err| format!("写入新 document.xml 失败：{err}"))?;
-        } else {
-            let mut buf = Vec::new();
-            entry
-                .read_to_end(&mut buf)
-                .map_err(|err| format!("复制 .docx 资源条目失败：{err}"))?;
-            writer
-                .write_all(&buf)
-                .map_err(|err| format!("写入 .docx 资源条目失败：{err}"))?;
+    let stamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
+    for attempt in 0..1024 {
+        let candidate = next_conflict_candidate(preferred_path, &stamp, attempt);
+        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => return Ok((file, candidate)),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("创建目标 Word 文档失败：{err}")),
         }
     }
 
-    writer
-        .finish()
-        .map_err(|err| format!("封存 .docx 文件失败：{err}"))?;
-    Ok(())
+    let parent = preferred_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = preferred_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("document");
+    let ext = preferred_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("docx");
+    let unique = Uuid::new_v4().simple().to_string();
+    let fallback = parent.join(format!("{stem}_{stamp}_{}.{ext}", &unique[..8]));
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&fallback)
+        .map_err(|err| format!("创建目标 Word 文档失败：{err}"))?;
+    Ok((file, fallback))
+}
+
+fn write_updated_docx(
+    source_path: &Path,
+    output_path: &Path,
+    new_document_xml: &str,
+) -> Result<PathBuf, String> {
+    let src_file = File::open(source_path).map_err(|err| format!("打开源 Word 文档失败：{err}"))?;
+    let mut archive = ZipArchive::new(src_file).map_err(|err| format!("读取源 .docx 失败：{err}"))?;
+
+    let (out_file, actual_path) = create_new_docx_file(output_path)?;
+    let write_res = (|| -> Result<(), String> {
+        let mut writer = ZipWriter::new(out_file);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|err| format!("遍历 .docx 条目失败：{err}"))?;
+            let name = entry.name().to_string();
+            if entry.is_dir() {
+                writer
+                    .add_directory(&name, options)
+                    .map_err(|err| format!("写入目录条目失败：{err}"))?;
+                continue;
+            }
+            writer
+                .start_file(&name, options)
+                .map_err(|err| format!("写入文件条目失败：{err}"))?;
+            if name == "word/document.xml" {
+                writer
+                    .write_all(new_document_xml.as_bytes())
+                    .map_err(|err| format!("写入新 document.xml 失败：{err}"))?;
+            } else {
+                let mut buf = Vec::new();
+                entry
+                    .read_to_end(&mut buf)
+                    .map_err(|err| format!("复制 .docx 资源条目失败：{err}"))?;
+                writer
+                    .write_all(&buf)
+                    .map_err(|err| format!("写入 .docx 资源条目失败：{err}"))?;
+            }
+        }
+
+        writer
+            .finish()
+            .map_err(|err| format!("封存 .docx 文件失败：{err}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&actual_path);
+        return Err(err);
+    }
+
+    Ok(actual_path)
 }
 
 /// 读取 `.docx` 中的全部段落与表格，输出结构化文本（表格转为 Markdown）。
@@ -329,29 +405,90 @@ fn replace_across_paragraphs(xml: &str, replacements: &HashMap<String, String>) 
     (result, total_replaced)
 }
 
+fn ensure_xml_space_preserve(open_tag: &str) -> String {
+    if open_tag.contains("xml:space") {
+        open_tag.to_string()
+    } else if let Some(prefix) = open_tag.strip_suffix('>') {
+        format!(r#"{prefix} xml:space="preserve">"#)
+    } else {
+        open_tag.to_string()
+    }
+}
+
+/// 在每个 `<w:p>` 内支持跨 `<w:r>` 匹配替换，但仅改写命中占位符所跨越的 `<w:t>`，
+/// 完整保留同段落中所有未命中 Run 及边界未命中前后缀的原始 `<w:rPr>` 格式。
 fn replace_inside_paragraph(para_xml: &str, replacements: &HashMap<String, String>) -> (String, usize) {
     let t_spans = find_tag_ranges(para_xml, "<w:t", "</w:t>");
     if t_spans.is_empty() {
         return (para_xml.to_string(), 0);
     }
 
-    let mut combined = String::new();
-    for span in &t_spans {
-        let raw_inner = &para_xml[span.open_end..span.close_start];
-        let plain = unescape(raw_inner).map(|c| c.into_owned()).unwrap_or_else(|_| raw_inner.to_string());
-        combined.push_str(&plain);
-    }
+    let original_segments: Vec<String> = t_spans
+        .iter()
+        .map(|span| {
+            let raw_inner = &para_xml[span.open_end..span.close_start];
+            unescape(raw_inner)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| raw_inner.to_string())
+        })
+        .collect();
+    let mut segments = original_segments.clone();
 
-    let mut replaced_text = combined.clone();
+    let mut ordered_rules: Vec<(&String, &String)> = replacements
+        .iter()
+        .filter(|(needle, _)| !needle.is_empty())
+        .collect();
+    ordered_rules.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(b.0)));
+
     let mut hits = 0usize;
-    for (needle, val) in replacements {
-        if needle.is_empty() {
-            continue;
-        }
-        let matches = replaced_text.matches(needle).count();
-        if matches > 0 {
-            replaced_text = replaced_text.replace(needle, val);
-            hits += matches;
+    for (needle, val) in ordered_rules {
+        let mut search_from = 0usize;
+        loop {
+            let mut combined = String::new();
+            let mut offsets: Vec<(usize, usize)> = Vec::with_capacity(segments.len());
+            for seg in &segments {
+                let start = combined.len();
+                combined.push_str(seg);
+                let end = combined.len();
+                offsets.push((start, end));
+            }
+            if search_from >= combined.len() {
+                break;
+            }
+            let Some(rel) = combined[search_from..].find(needle.as_str()) else {
+                break;
+            };
+            let match_start = search_from + rel;
+            let match_end = match_start + needle.len();
+
+            let Some(start_idx) = offsets
+                .iter()
+                .position(|&(s, e)| s <= match_start && match_start < e)
+            else {
+                break;
+            };
+            let Some(end_idx) = offsets
+                .iter()
+                .position(|&(s, e)| s < match_end && match_end <= e)
+            else {
+                break;
+            };
+
+            let prefix = segments[start_idx][..(match_start - offsets[start_idx].0)].to_string();
+            let suffix = segments[end_idx][(match_end - offsets[end_idx].0)..].to_string();
+
+            if start_idx == end_idx {
+                segments[start_idx] = format!("{prefix}{val}{suffix}");
+            } else {
+                segments[start_idx] = format!("{prefix}{val}");
+                for seg in &mut segments[(start_idx + 1)..end_idx] {
+                    seg.clear();
+                }
+                segments[end_idx] = suffix;
+            }
+
+            hits += 1;
+            search_from = match_start + val.len();
         }
     }
 
@@ -359,38 +496,24 @@ fn replace_inside_paragraph(para_xml: &str, replacements: &HashMap<String, Strin
         return (para_xml.to_string(), 0);
     }
 
-    let first = t_spans[0];
-    let mut out = String::with_capacity(para_xml.len() + replaced_text.len());
-    let first_open_tag = &para_xml[first.open_start..first.open_end];
-    out.push_str(&para_xml[..first.open_start]);
-    if first_open_tag.contains("xml:space") {
-        out.push_str(first_open_tag);
-    } else {
-        out.push_str(r#"<w:t xml:space="preserve">"#);
-    }
-    out.push_str(&escape(&replaced_text));
-    out.push_str(&para_xml[first.close_start..]);
-
-    // 将同段内其余 <w:t> 节点内容清空（从后往前避免偏移变化）
-    if t_spans.len() > 1 {
-        let mut rebuilt = para_xml[..first.open_start].to_string();
-        if first_open_tag.contains("xml:space") {
-            rebuilt.push_str(first_open_tag);
+    let mut rebuilt = String::with_capacity(para_xml.len() + 64);
+    let mut prev = 0usize;
+    for (idx, span) in t_spans.iter().enumerate() {
+        if segments[idx] == original_segments[idx] {
+            continue;
+        }
+        rebuilt.push_str(&para_xml[prev..span.open_start]);
+        let open_tag = &para_xml[span.open_start..span.open_end];
+        if segments[idx].is_empty() {
+            rebuilt.push_str(open_tag);
         } else {
-            rebuilt.push_str(r#"<w:t xml:space="preserve">"#);
+            rebuilt.push_str(&ensure_xml_space_preserve(open_tag));
+            rebuilt.push_str(&escape(&segments[idx]));
         }
-        rebuilt.push_str(&escape(&replaced_text));
-
-        let mut prev = first.close_start;
-        for span in &t_spans[1..] {
-            rebuilt.push_str(&para_xml[prev..span.open_end]);
-            prev = span.close_start;
-        }
-        rebuilt.push_str(&para_xml[prev..]);
-        return (rebuilt, hits);
+        prev = span.close_start;
     }
-
-    (out, hits)
+    rebuilt.push_str(&para_xml[prev..]);
+    (rebuilt, hits)
 }
 
 fn append_rows_to_table(xml: &str, rows: &[Vec<String>], table_index: Option<usize>) -> Result<(String, usize), String> {
@@ -518,11 +641,11 @@ pub fn fill_docx_template(
     let xml = read_document_xml(source_path)?;
     let (after_replace, replaced_count) = replace_across_paragraphs(&xml, replacements);
     let (after_rows, appended_rows) = append_rows_to_table(&after_replace, append_table_rows, table_index)?;
-    write_updated_docx(source_path, output_path, &after_rows)?;
+    let actual_output = write_updated_docx(source_path, output_path, &after_rows)?;
 
     Ok(DocxWriteResult {
         source_path: source_path.to_string_lossy().to_string(),
-        output_path: output_path.to_string_lossy().to_string(),
+        output_path: actual_output.to_string_lossy().to_string(),
         replaced_count,
         appended_rows,
         appended_paragraphs: 0,
@@ -538,11 +661,11 @@ pub fn edit_docx(
     let xml = read_document_xml(source_path)?;
     let (after_replace, replaced_count) = replace_across_paragraphs(&xml, replacements);
     let (after_append, appended_paragraphs) = append_paragraphs_to_body(&after_replace, append_paragraphs)?;
-    write_updated_docx(source_path, output_path, &after_append)?;
+    let actual_output = write_updated_docx(source_path, output_path, &after_append)?;
 
     Ok(DocxWriteResult {
         source_path: source_path.to_string_lossy().to_string(),
-        output_path: output_path.to_string_lossy().to_string(),
+        output_path: actual_output.to_string_lossy().to_string(),
         replaced_count,
         appended_rows: 0,
         appended_paragraphs,
@@ -638,5 +761,83 @@ mod tests {
         assert!(after_edit.content.contains("备注：含税报价有效期 30 天。"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_docx_output_never_truncates_existing_or_source_under_name_and_concurrent_conflicts() {
+        let dir = temp_dir("atomic-conflict");
+        let src = dir.join("template.docx");
+        let existing = dir.join("filled.docx");
+        make_sample_docx(&src);
+        let original_src_bytes = fs::read(&src).unwrap();
+        fs::write(&existing, b"existing-file-must-stay-intact").unwrap();
+
+        let mut map = HashMap::new();
+        map.insert("{{customer_name}}".to_string(), "和成科技".to_string());
+
+        // 同名冲突：指向已有目标文件，不能截断已有文件，而是原子生成新文件
+        let single_res = fill_docx_template(&src, &existing, &map, &[], None).unwrap();
+        assert_ne!(PathBuf::from(&single_res.output_path), existing);
+        assert_eq!(fs::read(&existing).unwrap(), b"existing-file-must-stay-intact");
+        assert_eq!(fs::read(&src).unwrap(), original_src_bytes);
+        assert!(read_docx(Path::new(&single_res.output_path), 10_000)
+            .unwrap()
+            .content
+            .contains("客户名称：和成科技"));
+
+        // 即使直接传入源文件路径，也不能截断源文件
+        let same_src_res = fill_docx_template(&src, &src, &map, &[], None).unwrap();
+        assert_ne!(PathBuf::from(&same_src_res.output_path), src);
+        assert_eq!(fs::read(&src).unwrap(), original_src_bytes);
+
+        // 并发冲突：8 个线程同时写入同一首选输出路径，均成功且产出互不覆盖的独立文档
+        let concurrent_target = dir.join("concurrent.docx");
+        let handles: Vec<_> = (0..8)
+            .map(|idx| {
+                let src_c = src.clone();
+                let target_c = concurrent_target.clone();
+                std::thread::spawn(move || {
+                    let mut m = HashMap::new();
+                    m.insert("{{customer_name}}".to_string(), format!("并发客户{idx}"));
+                    fill_docx_template(&src_c, &target_c, &m, &[], None).unwrap()
+                })
+            })
+            .collect();
+
+        let mut unique_paths = std::collections::HashSet::new();
+        for handle in handles {
+            let res = handle.join().unwrap();
+            assert!(unique_paths.insert(res.output_path.clone()));
+            let read_back = read_docx(Path::new(&res.output_path), 10_000).unwrap();
+            assert!(read_back.content.contains("并发客户"));
+        }
+        assert_eq!(unique_paths.len(), 8);
+        assert_eq!(fs::read(&src).unwrap(), original_src_bytes);
+        assert_eq!(fs::read(&existing).unwrap(), b"existing-file-must-stay-intact");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cross_run_replacement_preserves_unmatched_run_formatting() {
+        let para = concat!(
+            r#"<w:p>"#,
+            r#"<w:r><w:rPr><w:b/></w:rPr><w:t>客户名称：</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t>甲方：{{customer_</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>name}}（保密）</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:i/></w:rPr><w:t>——最终版</w:t></w:r>"#,
+            r#"</w:p>"#
+        );
+        let mut map = HashMap::new();
+        map.insert("{{customer_name}}".to_string(), "和成科技".to_string());
+
+        let (updated, hits) = replace_across_paragraphs(para, &map);
+        assert_eq!(hits, 1);
+        // 未命中的首尾 Run 格式与内容完全原样保留
+        assert!(updated.contains(r#"<w:r><w:rPr><w:b/></w:rPr><w:t>客户名称：</w:t></w:r>"#));
+        assert!(updated.contains(r#"<w:r><w:rPr><w:i/></w:rPr><w:t>——最终版</w:t></w:r>"#));
+        // 命中占位符落入起始 Run 并保留其红色格式，末尾 Run 保留未命中后缀及下划线格式
+        assert!(updated.contains(r#"<w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">甲方：和成科技</w:t></w:r>"#));
+        assert!(updated.contains(r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">（保密）</w:t></w:r>"#));
     }
 }

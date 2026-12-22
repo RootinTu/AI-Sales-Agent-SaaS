@@ -111,6 +111,7 @@ public class AssistantChatService {
 	private static final int MAX_AGENT_STEPS = 5;
 	private static final int MAX_DESKTOP_AGENT_STEPS = 20;
 	private static final Duration DESKTOP_RUN_TTL = Duration.ofMinutes(15);
+	public static final Duration DESKTOP_RUN_LEASE = Duration.ofMinutes(12);
 	private static final int HISTORY_LIMIT = 12;
 	private static final Duration MCP_CONVERSATION_TTL = Duration.ofDays(7);
 	private static final TypeReference<List<AssistantToolTrace>> TOOL_TRACE_LIST_TYPE = new TypeReference<>() {
@@ -203,6 +204,7 @@ public class AssistantChatService {
 	private CatalogService catalogService;
 	private ContractService contractService;
 	private LeadService leadService;
+	private LocalDesktopRunStore localDesktopRuns = new LocalDesktopRunStore();
 
 	@Autowired(required = false)
 	void setPlatformAccessService(PlatformAccessService platformAccessService) {
@@ -222,6 +224,13 @@ public class AssistantChatService {
 	@Autowired(required = false)
 	void setLeadService(LeadService leadService) {
 		this.leadService = leadService;
+	}
+
+	@Autowired(required = false)
+	public void setLocalDesktopRunStore(LocalDesktopRunStore localDesktopRunStore) {
+		if (localDesktopRunStore != null) {
+			this.localDesktopRuns = localDesktopRunStore;
+		}
 	}
 
 	public AssistantChatService(
@@ -428,19 +437,34 @@ public class AssistantChatService {
 			throw new AccessDeniedException("仅桌面客户端允许恢复本机操作任务");
 		}
 		requireModeAuthorized(principal, "AGENT", true);
-		var run = conversationMapper.selectDesktopRun(principal.organizationId(), runId);
-		if (run == null || !Objects.equals(run.memberId(), principal.memberId())) {
-			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的本机操作任务");
-		}
 		var now = clock.instant();
-		int claimed = transactions.execute(status ->
-				conversationMapper.claimDesktopRun(principal.organizationId(), runId, request.callId(), now));
-		if (claimed == 0) {
-			throw new ResponseStatusException(HttpStatus.CONFLICT, "该桌面操作步骤已处理或已过期，请重新发起任务。");
+		var leaseExpiresAt = now.plus(DESKTOP_RUN_LEASE);
+		boolean inMemoryLocalRun = false;
+		AgentDesktopRunRow run;
+		if (localDesktopRuns.contains(runId)) {
+			run = localDesktopRuns.findOwned(principal.organizationId(), principal.memberId(), runId);
+			if (run == null) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的本机操作任务");
+			}
+			if (!localDesktopRuns.claim(principal.organizationId(), principal.memberId(), runId, request.callId(), now, leaseExpiresAt)) {
+				throw new ResponseStatusException(HttpStatus.CONFLICT, "该桌面操作步骤已处理或已过期，请重新发起任务。");
+			}
+			inMemoryLocalRun = true;
+		}
+		else {
+			run = conversationMapper.selectDesktopRun(principal.organizationId(), runId);
+			if (run == null || !Objects.equals(run.memberId(), principal.memberId())) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到对应的本机操作任务");
+			}
+			int claimed = transactions.execute(status ->
+					conversationMapper.claimDesktopRun(principal.organizationId(), runId, request.callId(), now, leaseExpiresAt));
+			if (claimed == 0) {
+				throw new ResponseStatusException(HttpStatus.CONFLICT, "该桌面操作步骤已处理或已过期，请重新发起任务。");
+			}
 		}
 
 		events.accept("meta", Map.of("conversationId", run.conversationId()));
-		var traces = createTraceList(events);
+		var traces = createTraceList(events, restoreDesktopTraces(run));
 		var storageMode = "LOCAL".equalsIgnoreCase(run.storageMode()) ? "LOCAL" : "CLOUD";
 		var localStorage = "LOCAL".equals(storageMode);
 		Map<String, Object> data = new LinkedHashMap<>();
@@ -467,9 +491,14 @@ public class AssistantChatService {
 		try {
 			if ("ABORTED".equals(resultStatus)) {
 				state.accumulatedData().put("desktopAborted", true);
-				var abortedSnapshot = serializeDesktopRunSnapshot(state, null);
-				transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
-						principal.organizationId(), runId, "ABORTED", abortedSnapshot, clock.instant()));
+				if (inMemoryLocalRun) {
+					localDesktopRuns.remove(principal.organizationId(), runId);
+				}
+				else {
+					var abortedSnapshot = serializeDesktopRunSnapshot(state, null);
+					transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
+							principal.organizationId(), runId, "ABORTED", abortedSnapshot, clock.instant()));
+				}
 				var abortedResult = buildAgentResult(
 						"已收到您的紧急停止指令，本机桌面操控已立即中断。当前已完成步骤和本地文档状态已保留。",
 						state);
@@ -499,30 +528,54 @@ public class AssistantChatService {
 			if (result == null) {
 				return;
 			}
-			var doneSnapshot = serializeDesktopRunSnapshot(state, null);
-			transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
-					principal.organizationId(), runId, "COMPLETED", doneSnapshot, clock.instant()));
+			if (inMemoryLocalRun) {
+				localDesktopRuns.remove(principal.organizationId(), runId);
+			}
+			else {
+				var doneSnapshot = serializeDesktopRunSnapshot(state, null);
+				transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
+						principal.organizationId(), runId, "COMPLETED", doneSnapshot, clock.instant()));
+			}
 			finalizeStreamReply(
 					principal, run.conversationId(), run.userMessage(), "AGENT", run.requestedModel(),
 					localStorage, state.history(), traces, data, result, false, events);
 		}
 		catch (RuntimeException exception) {
-			var failSnapshot = serializeDesktopRunSnapshot(state, null);
-			transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
-					principal.organizationId(), runId, "ABORTED", failSnapshot, clock.instant()));
+			if (inMemoryLocalRun) {
+				localDesktopRuns.remove(principal.organizationId(), runId);
+			}
+			else {
+				var failSnapshot = serializeDesktopRunSnapshot(state, null);
+				transactions.executeWithoutResult(tx -> conversationMapper.finishDesktopRun(
+						principal.organizationId(), runId, "ABORTED", failSnapshot, clock.instant()));
+			}
 			handleStreamFailure(principal, run.conversationId(), "AGENT", localStorage, traces, data, exception, events);
 		}
 	}
 
 	private static List<AssistantToolTrace> createTraceList(BiConsumer<String, Object> events) {
-		return new ArrayList<>() {
+		return createTraceList(events, List.of());
+	}
+
+	private static List<AssistantToolTrace> createTraceList(
+			BiConsumer<String, Object> events,
+			List<AssistantToolTrace> restoredTraces) {
+		var list = new ArrayList<AssistantToolTrace>() {
 			@Override
 			public boolean add(AssistantToolTrace trace) {
 				events.accept("tool", trace);
 				removeIf(previous -> previous.name().equals(trace.name()) && previous.status().equals("RUNNING"));
 				return super.add(trace);
 			}
+
+			void seedRestored(List<AssistantToolTrace> initial) {
+				if (initial != null && !initial.isEmpty()) {
+					super.addAll(initial);
+				}
+			}
 		};
+		list.seedRestored(restoredTraces);
+		return list;
 	}
 
 	private void finalizeStreamReply(
@@ -705,7 +758,7 @@ public class AssistantChatService {
 				? (localStorage ? sanitizeLocalHistory(request.history()) : loadConversationHistory(principal, conversationId, message))
 				: List.<Map<String, Object>>of();
 		var response = "AGENT".equals(mode)
-				? routeAgent(principal, conversationId, message, request.model(), "CLOUD", new ArrayList<>(), attachments, history, null, (event, payload) -> {})
+				? routeAgent(principal, conversationId, message, request.model(), localStorage ? "LOCAL" : "CLOUD", new ArrayList<>(), attachments, history, null, (event, payload) -> {})
 				: route(principal, conversationId, message, attachments);
 		var data = new LinkedHashMap<>(response.data());
 		data.put("assistantMode", mode);
@@ -1024,7 +1077,40 @@ public class AssistantChatService {
 				var now = clock.instant();
 				var expiresAt = now.plus(DESKTOP_RUN_TTL);
 				var snapshot = serializeDesktopRunSnapshot(state, arguments);
-				if (existingRunId == null) {
+				if ("LOCAL".equalsIgnoreCase(storageMode)) {
+					if (existingRunId == null) {
+						localDesktopRuns.putWaiting(
+								new AgentDesktopRunRow(
+										runId,
+										principal.organizationId(),
+										principal.memberId(),
+										principal.userId(),
+										conversationId,
+										"LOCAL",
+										requestedModel,
+										message,
+										snapshot,
+										callId,
+										clientToolName,
+										"WAITING_CLIENT",
+										now,
+										now,
+										expiresAt),
+								now,
+								now.minus(DESKTOP_RUN_LEASE));
+					}
+					else {
+						localDesktopRuns.pause(
+								principal.organizationId(),
+								runId,
+								snapshot,
+								callId,
+								clientToolName,
+								now,
+								expiresAt);
+					}
+				}
+				else if (existingRunId == null) {
 					transactions.executeWithoutResult(tx -> conversationMapper.insertDesktopRun(
 							runId,
 							principal.organizationId(),
@@ -3873,6 +3959,10 @@ public class AssistantChatService {
 		snapshot.put("attachmentIds", state.attachmentIds().stream().map(UUID::toString).toList());
 		snapshot.put("observations", state.observations());
 		snapshot.put("agentSteps", state.agentSteps());
+		snapshot.put("traces", state.traces().stream()
+				.filter(trace -> trace != null && !"RUNNING".equals(trace.status()))
+				.map(trace -> compactMap("name", trace.name(), "status", trace.status(), "summary", trace.summary()))
+				.toList());
 		snapshot.put("accumulatedData", state.accumulatedData());
 		snapshot.put("collectedApprovals", state.collectedApprovals());
 		snapshot.put("collectedWriteActions", state.collectedWriteActions());
@@ -3882,6 +3972,25 @@ public class AssistantChatService {
 		snapshot.put("desktopEnabled", state.desktopEnabled());
 		snapshot.put("pendingArguments", pendingArgs == null ? Map.of() : pendingArgs);
 		return snapshot;
+	}
+
+	private static List<AssistantToolTrace> restoreDesktopTraces(AgentDesktopRunRow run) {
+		var snapshot = run.snapshot() == null ? Map.<String, Object>of() : run.snapshot();
+		var rawTraces = castMapList(snapshot.get("traces"));
+		var restored = new ArrayList<AssistantToolTrace>(rawTraces.size());
+		for (var item : rawTraces) {
+			var name = item.get("name") == null ? "" : String.valueOf(item.get("name"));
+			if (!StringUtils.hasText(name)) {
+				continue;
+			}
+			var status = item.get("status") == null ? "SUCCEEDED" : String.valueOf(item.get("status"));
+			if ("RUNNING".equals(status)) {
+				continue;
+			}
+			var summary = item.get("summary") == null ? "" : String.valueOf(item.get("summary"));
+			restored.add(new AssistantToolTrace(name, status, summary));
+		}
+		return restored;
 	}
 
 	@SuppressWarnings("unchecked")

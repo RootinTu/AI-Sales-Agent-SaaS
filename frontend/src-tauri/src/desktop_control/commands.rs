@@ -10,6 +10,7 @@ use crate::desktop_control::{
     DesktopAuditEntry, DesktopControlPolicy, DesktopControlState, DesktopGuardStatus,
     DesktopHealthInfo, DesktopToolExecutionRequest, DesktopToolExecutionResult,
 };
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -163,10 +164,7 @@ pub async fn desktop_control_health(
     let dir = app_data_dir(&app)?;
     let policy = load_policy(&dir)?;
     let sidecar_path = resolve_sidecar_path();
-    let sidecar_running = {
-        let mut mgr = state.sidecar.lock().await;
-        mgr.is_running()
-    };
+    let sidecar_running = state.sidecar.is_running();
     Ok(DesktopHealthInfo {
         sidecar_available: sidecar_path.is_some(),
         sidecar_path: sidecar_path.map(|p| p.to_string_lossy().to_string()),
@@ -182,10 +180,7 @@ pub async fn desktop_control_health(
 pub async fn desktop_control_list_running_apps(
     state: State<'_, DesktopControlState>,
 ) -> Result<Vec<String>, String> {
-    let call_res = {
-        let mut mgr = state.sidecar.lock().await;
-        mgr.call_tool("list_apps", json!({})).await?
-    };
+    let call_res = state.sidecar.call_tool("list_apps", json!({})).await?;
     if call_res.is_error {
         return Err(call_res.text);
     }
@@ -225,10 +220,7 @@ pub async fn desktop_control_emergency_stop(
     app: AppHandle,
     state: State<'_, DesktopControlState>,
 ) -> Result<(), String> {
-    {
-        let mut mgr = state.sidecar.lock().await;
-        mgr.emergency_stop().await;
-    }
+    state.sidecar.emergency_stop().await;
     if let Some(guard_win) = app.get_webview_window("desktop-guard") {
         let _ = guard_win.hide();
     }
@@ -255,6 +247,15 @@ pub async fn desktop_control_get_audit_logs(
     Ok(read_recent_audits(&dir, limit.unwrap_or(50).min(200)))
 }
 
+fn is_request_expired(expires_at: Option<&str>, now: DateTime<Utc>) -> bool {
+    let Some(raw) = expires_at.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&Utc) <= now)
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 pub async fn desktop_control_execute(
     app: AppHandle,
@@ -270,6 +271,19 @@ pub async fn desktop_control_execute(
             status: "FAILED".to_string(),
             summary: "本机电脑操作尚未开启，请先在桌面端设置中开启开关并配置白名单。".to_string(),
             output: json!({ "error": "desktop_control_disabled" }),
+            requires_approval: false,
+            approval_preview: None,
+            opened_path: None,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            state_invalidated: false,
+        });
+    }
+
+    if is_request_expired(request.expires_at.as_deref(), Utc::now()) {
+        return Ok(DesktopToolExecutionResult {
+            status: "FAILED".to_string(),
+            summary: "该本机操作请求已超过有效期，已拒绝执行。".to_string(),
+            output: json!({ "error": "desktop_request_expired" }),
             requires_approval: false,
             approval_preview: None,
             opened_path: None,
@@ -405,7 +419,8 @@ fn execute_docx_fill(
         .unwrap_or(true);
 
     let write_res = fill_docx_template(&source, &output, &replacements, &append_rows, table_index)?;
-    let (opened_path, open_error) = maybe_open_local_file(app, &output, open_after_save);
+    let actual_output = PathBuf::from(&write_res.output_path);
+    let (opened_path, open_error) = maybe_open_local_file(app, &actual_output, open_after_save);
     let mut output_json = serde_json::to_value(&write_res).unwrap_or(Value::Null);
     if let Some(obj) = output_json.as_object_mut() {
         obj.insert("openedInLocalApp".to_string(), Value::Bool(opened_path.is_some()));
@@ -415,7 +430,7 @@ fn execute_docx_fill(
     }
     let summary = format!(
         "已基于模板生成 Word 文档 {}（替换 {} 处，追加 {} 行{}）",
-        output.file_name().and_then(|s| s.to_str()).unwrap_or("新文档"),
+        actual_output.file_name().and_then(|s| s.to_str()).unwrap_or("新文档"),
         write_res.replaced_count,
         write_res.appended_rows,
         if opened_path.is_some() { "，已在本机 Word 打开" } else { "" }
@@ -452,7 +467,8 @@ fn execute_docx_edit(
         .unwrap_or(true);
 
     let write_res = edit_docx(&source, &output, &replacements, &append_paragraphs)?;
-    let (opened_path, open_error) = maybe_open_local_file(app, &output, open_after_save);
+    let actual_output = PathBuf::from(&write_res.output_path);
+    let (opened_path, open_error) = maybe_open_local_file(app, &actual_output, open_after_save);
     let mut output_json = serde_json::to_value(&write_res).unwrap_or(Value::Null);
     if let Some(obj) = output_json.as_object_mut() {
         obj.insert("openedInLocalApp".to_string(), Value::Bool(opened_path.is_some()));
@@ -462,7 +478,7 @@ fn execute_docx_edit(
     }
     let summary = format!(
         "已另存编辑后的 Word 文档 {}（替换 {} 处，追加 {} 段{}）",
-        output.file_name().and_then(|s| s.to_str()).unwrap_or("新文档"),
+        actual_output.file_name().and_then(|s| s.to_str()).unwrap_or("新文档"),
         write_res.replaced_count,
         write_res.appended_paragraphs,
         if opened_path.is_some() { "，已在本机 Word 打开" } else { "" }
@@ -542,27 +558,26 @@ async fn execute_ocu_tool(
         }
     }
 
-    let (call_res, was_invalidated) = {
-        let mut mgr = state.sidecar.lock().await;
-        if let Some(app) = &app_name {
-            if ocu_tool != "get_app_state" && mgr.is_app_invalidated(app) {
-                return Err(format!(
-                    "应用「{app}」上次动作失败导致状态缓存失效，请先重新调用 desktop.get_app_state。"
-                ));
-            }
+    if let Some(app) = &app_name {
+        if ocu_tool != "get_app_state" && state.sidecar.is_app_invalidated(app) {
+            return Err(format!(
+                "应用「{app}」上次动作失败导致状态缓存失效，请先重新调用 desktop.get_app_state。"
+            ));
         }
-        let res = mgr.call_tool(ocu_tool, Value::Object(forward_args)).await?;
-        let mut invalidated = false;
-        if let Some(app) = &app_name {
-            if res.is_error {
-                mgr.mark_app_invalidated(app);
-                invalidated = true;
-            } else if ocu_tool == "get_app_state" {
-                mgr.clear_app_invalidated(app);
-            }
+    }
+    let call_res = state
+        .sidecar
+        .call_tool(ocu_tool, Value::Object(forward_args))
+        .await?;
+    let mut was_invalidated = false;
+    if let Some(app) = &app_name {
+        if call_res.is_error {
+            state.sidecar.mark_app_invalidated(app);
+            was_invalidated = true;
+        } else if ocu_tool == "get_app_state" {
+            state.sidecar.clear_app_invalidated(app);
         }
-        (res, invalidated)
-    };
+    }
 
     if call_res.is_error {
         return Ok(DesktopToolExecutionResult {
@@ -632,4 +647,20 @@ async fn execute_ocu_tool(
         elapsed_ms: 0,
         state_invalidated: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_expired_desktop_requests() {
+        let now = DateTime::parse_from_rfc3339("2026-12-22T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(is_request_expired(Some("2026-12-22T11:59:59Z"), now));
+        assert!(is_request_expired(Some("2026-12-22T12:00:00Z"), now));
+        assert!(!is_request_expired(Some("2026-12-22T12:00:01Z"), now));
+        assert!(!is_request_expired(None, now));
+    }
 }

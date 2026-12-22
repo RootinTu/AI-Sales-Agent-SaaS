@@ -123,7 +123,8 @@ public interface AssistantConversationMapper {
 			@Param("organizationId") UUID organizationId,
 			@Param("id") UUID id,
 			@Param("callId") UUID callId,
-			@Param("now") Instant now);
+			@Param("now") Instant now,
+			@Param("leaseExpiresAt") Instant leaseExpiresAt);
 
 	int pauseDesktopRun(
 			@Param("organizationId") UUID organizationId,
@@ -141,5 +142,7 @@ public interface AssistantConversationMapper {
 			@Param("snapshot") Map<String, Object> snapshot,
 			@Param("updatedAt") Instant updatedAt);
 
-	int deleteExpiredDesktopRuns(@Param("now") Instant now);
+	int deleteExpiredDesktopRuns(
+			@Param("now") Instant now,
+			@Param("runningStaleBefore") Instant runningStaleBefore);
 }

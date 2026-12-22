@@ -65,12 +65,28 @@ export interface AssistantToolGuide {
   result: string
 }
 
+export type DesktopApprovalDecision = {
+  action: 'approve' | 'trust_app' | 'reject' | 'expired'
+  reason?: string
+}
+
 export interface PendingDesktopApproval {
   request: DesktopClientToolRequest
   preview: Record<string, unknown>
   targetLabel: string
   canTrustTarget: boolean
-  resolve: (decision: { action: 'approve' | 'trust_app' | 'reject'; reason?: string }) => void
+  resolve: (decision: DesktopApprovalDecision) => void
+}
+
+export function parseDesktopExpiresAtMs(expiresAt?: string | null): number | null {
+  if (!expiresAt) return null
+  const parsed = Date.parse(expiresAt)
+  return Number.isNaN(parsed) ? null : parsed
+}
+
+export function isDesktopRequestExpired(expiresAt?: string | null, nowMs = Date.now()): boolean {
+  const expiresMs = parseDesktopExpiresAtMs(expiresAt)
+  return expiresMs !== null && nowMs >= expiresMs
 }
 
 interface UseAssistantSessionOptions {
@@ -249,6 +265,12 @@ export function useAssistantChatSession({
             continue
           }
 
+          if (isDesktopRequestExpired(req.expiresAt)) {
+            const expiredMessage = '本机操作请求已超时过期，已取消本机执行，请重新发起任务。'
+            pushTrace({ name: req.toolName, status: 'FAILED', summary: expiredMessage })
+            throw new Error(expiredMessage)
+          }
+
           const targetKey = targetLabel.toLowerCase()
           const canTrustTarget = desktopPolicy.approvalMode === 'SESSION_APP' && Boolean(req.arguments.app)
           let approved = canTrustTarget && trustedTargets.has(targetKey)
@@ -258,17 +280,40 @@ export function useAssistantChatSession({
             toolName: req.toolName,
             arguments: req.arguments,
             approved,
+            expiresAt: req.expiresAt,
           })
 
           if (execResult.status === 'NEED_APPROVAL') {
             pushProgress(`等待人工确认本机操作：${req.toolName}（${targetLabel}）`)
-            const decision = await new Promise<{ action: 'approve' | 'trust_app' | 'reject'; reason?: string }>((resolve) => {
+            const decision = await new Promise<DesktopApprovalDecision>((resolve) => {
+              const expiresMs = parseDesktopExpiresAtMs(req.expiresAt)
+              if (expiresMs !== null && Date.now() >= expiresMs) {
+                resolve({ action: 'expired', reason: '等待人工确认已超过任务有效期' })
+                return
+              }
+              let settled = false
+              let expiryTimer: number | undefined
+              const settle = (value: DesktopApprovalDecision) => {
+                if (settled) return
+                settled = true
+                if (expiryTimer !== undefined) {
+                  window.clearTimeout(expiryTimer)
+                }
+                resolve(value)
+              }
+              if (expiresMs !== null) {
+                const remainingMs = Math.max(0, Math.min(expiresMs - Date.now(), 2_147_483_647))
+                expiryTimer = window.setTimeout(() => {
+                  setPendingDesktopApproval((current) => (current?.request.callId === req.callId ? null : current))
+                  settle({ action: 'expired', reason: '等待人工确认已超过任务有效期' })
+                }, remainingMs)
+              }
               setPendingDesktopApproval({
                 request: req,
                 preview: execResult.approvalPreview ?? {},
                 targetLabel,
                 canTrustTarget,
-                resolve,
+                resolve: settle,
               })
             })
             setPendingDesktopApproval(null)
@@ -281,6 +326,12 @@ export function useAssistantChatSession({
                 streamController.current?.signal,
               )
               continue
+            }
+
+            if (decision.action === 'expired' || isDesktopRequestExpired(req.expiresAt)) {
+              const expiredMessage = '本机操作确认已超时过期，未执行本机操作，请重新发起任务。'
+              pushTrace({ name: req.toolName, status: 'FAILED', summary: expiredMessage })
+              throw new Error(expiredMessage)
             }
 
             if (decision.action === 'reject') {
@@ -305,6 +356,7 @@ export function useAssistantChatSession({
               toolName: req.toolName,
               arguments: req.arguments,
               approved: true,
+              expiresAt: req.expiresAt,
             })
           }
 
@@ -507,7 +559,13 @@ export function useAssistantChatSession({
 
   function approveDesktopAction(trustTarget = false) {
     setPendingDesktopApproval((current) => {
-      current?.resolve({ action: trustTarget ? 'trust_app' : 'approve' })
+      if (current) {
+        if (isDesktopRequestExpired(current.request.expiresAt)) {
+          current.resolve({ action: 'expired', reason: '等待人工确认已超过任务有效期' })
+        } else {
+          current.resolve({ action: trustTarget ? 'trust_app' : 'approve' })
+        }
+      }
       return null
     })
   }

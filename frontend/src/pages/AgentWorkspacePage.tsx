@@ -398,7 +398,7 @@ function AgentAuthorizedWorkspace({
             </div>
             <p className="agent-storage-hint">
               {storageMode === 'LOCAL'
-                ? '仅存本机，不写入云端会话表'
+                ? '仅存本机，不写入云端会话表；本机操控断点仅内存暂存，结束即清除'
                 : '云端独立保存，不随 MCP 清除'}
             </p>
             {chat.conversations.length === 0 ? (
@@ -554,6 +554,9 @@ function AgentAuthorizedWorkspace({
                 <h2>本机电脑操作人工审核</h2>
                 <p>
                   第 {chat.pendingDesktopApproval.request.step}/{chat.pendingDesktopApproval.request.maxSteps} 步 · 所有本机写入或文档生成均需您确认后才执行
+                  {chat.pendingDesktopApproval.request.expiresAt
+                    ? ` · 有效期至 ${formatTime(chat.pendingDesktopApproval.request.expiresAt)}`
+                    : ''}
                 </p>
               </div>
               <button
