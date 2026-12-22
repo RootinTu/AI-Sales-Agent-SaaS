@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.1.0"
+        default: "desktop-v2.1.1"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -85,13 +85,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.1.0。
+            AI Sales Agent 2.1.1。
 
-            - 桌面端接入 `open-computer-use@1.1.6`（MIT）独立 Windows Sidecar 引擎，并在 Rust 侧实现原生 Word（`.docx`）读写与模板填充引擎，形成“浏览器 / Excel 走 UI 操控 + Word 走原生读写并自动在本机 Word 打开预览”的双轨本地协同能力。
-            - 后端新增 `agent_desktop_run` 断点快照（`V38`）与 `POST /api/v1/mcp/desktop-runs/{runId}/resume` 无状态 Pause & Resume 接力协议，支持 13 项 `desktop.*` 工具与最大 20 步规划而不阻塞 SSE 并发线程。
-            - 新增本机三层风控：默认关闭总开关、应用白名单、不可绕过的高危进程/热键黑名单、授权目录沙箱（Word 强制另存新文件不覆盖原件）、Excel 超大 UI 树智能裁剪、分级人工确认弹窗与置顶悬浮急停条（`desktop-guard`）。
+            - P0 加固：桌面急停控制与普通 Sidecar RPC 锁彻底解耦，长时间阻塞操作时仍可在 1 秒内立即中止并强杀进程树；Word（`.docx`）输出改为原子创建新文件并处理同名及并发冲突，绝不截断源文件或其他已有文件。
+            - P1 加固：`LOCAL` 本地隐私模式下的桌面操控断点仅暂存于内存（结束即清除），不再写入云端 `agent_desktop_run` 表；修复写入审批卡片旧 `PENDING` 缓存覆盖终态、核验期按钮态及核验失败重试；新增桌面审批 `expiresAt` 超时与执行前双层校验；新增 `RUNNING` 残留任务执行租约与超时回收机制。
+            - P2 完善：Word 跨 Run 占位符替换完整保留未命中文本原始格式；Desktop Run 断点快照保存并静默恢复完整工具 traces（避免多次暂停恢复丢轨迹或重复推送 SSE）；补齐 `/api/v1/mcp/desktop-runs/{runId}/resume` 的 Nginx SSE 无缓冲代理配置。
 
-            完整发布说明见仓库 docs/releases/2.1.0.md。
+            完整发布说明见仓库 docs/releases/2.1.1.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。

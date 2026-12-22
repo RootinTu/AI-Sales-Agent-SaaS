@@ -22,7 +22,7 @@ export interface DesktopReleaseInfo {
   checkedAt: string
 }
 
-const DEFAULT_FALLBACK_VERSION = (import.meta.env.VITE_APP_VERSION || '2.1.0').trim() || '2.1.0'
+const DEFAULT_FALLBACK_VERSION = (import.meta.env.VITE_APP_VERSION || '2.1.1').trim() || '2.1.1'
 const DEFAULT_TAG = `desktop-v${DEFAULT_FALLBACK_VERSION}`
 const DEFAULT_INSTALLER = `AI.Sales.Agent_${DEFAULT_FALLBACK_VERSION}_x64-setup.exe`
 const DEFAULT_GITHUB_URL = `https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/download/${DEFAULT_TAG}/${DEFAULT_INSTALLER}`
