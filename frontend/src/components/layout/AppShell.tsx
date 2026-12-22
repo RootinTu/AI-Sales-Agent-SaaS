@@ -376,12 +376,23 @@ export function AppShell() {
   const switchWorkspaceMutation = useMutation({
     mutationFn: (targetOrganizationId: string) => authApi.switchWorkspace(targetOrganizationId),
     onSuccess: async (nextSession) => {
-      queryClient.setQueryData(['auth-session'], nextSession)
-      await queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] !== 'auth-session',
+      await queryClient.cancelQueries()
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== 'auth-session' && query.queryKey[0] !== 'auth-workspaces',
       })
+      queryClient.setQueryData(['auth-session'], nextSession)
+      try {
+        sessionStorage.removeItem('sales-agent:last-business-path')
+      } catch {
+        // 忽略受限存储异常。
+      }
+      setSearch('')
+      setAgentNotice('')
       const nextIsAdmin = nextSession.role === 'OWNER' || nextSession.role === 'ADMIN'
       if (!nextIsAdmin && (location.pathname.startsWith('/app/admin') || location.pathname.startsWith('/app/audit-logs'))) {
+        navigate('/app/today', { replace: true })
+      }
+      if (!nextSession.platformAdmin && location.pathname.startsWith('/app/platform')) {
         navigate('/app/today', { replace: true })
       }
       setSidebarOpen(false)
@@ -393,7 +404,12 @@ export function AppShell() {
   const logoutMutation = useMutation({
     mutationFn: logout,
     onSettled: () => {
-      queryClient.removeQueries({ queryKey: ['auth-session'] })
+      queryClient.clear()
+      try {
+        sessionStorage.removeItem('sales-agent:last-business-path')
+      } catch {
+        // 忽略受限存储异常。
+      }
       navigate('/login', { replace: true })
     },
   })

@@ -2,6 +2,7 @@ import { ClockCounterClockwise, DownloadSimple, MagnifyingGlass, ShieldCheck, Wa
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { getAuditEvents, type AuditEvent } from '../api/audit-logs-api'
+import { useIsGuest } from '../auth/use-auth'
 import { SelectField } from '../components/forms/SelectField'
 import { DemoPageHeader } from '../components/layout/DemoPageHeader'
 
@@ -60,6 +61,7 @@ const targetLabels: Record<string, string> = {
 }
 
 export function AuditLogsPage() {
+  const isGuest = useIsGuest()
   const [keyword, setKeyword] = useState('')
   const [action, setAction] = useState('')
   const [targetType, setTargetType] = useState('')
@@ -80,6 +82,7 @@ export function AuditLogsPage() {
   return (
     <section className="module-page audit-page">
       <DemoPageHeader
+        source={isGuest ? 'DEMO' : 'LIVE'}
         title="日志管理"
         description="追踪成员在系统中的新增、修改、导入、审批和配置操作。"
         actions={(
@@ -141,8 +144,13 @@ export function AuditLogsPage() {
             </tbody>
           </table>
           {query.isPending ? <AuditState text="正在读取操作日志…" /> : null}
-          {query.isError ? <AuditState tone="error" text="日志读取失败，请稍后重试。" /> : null}
-          {data && data.content.length === 0 ? <AuditState text="暂无符合条件的操作日志。" /> : null}
+          {query.isError ? (
+            <div className="audit-state is-error" role="alert">
+              <strong>日志读取失败：{query.error instanceof Error ? query.error.message : '请稍后重试。'}</strong>
+              <button className="button button-secondary" type="button" onClick={() => void query.refetch()}>重新加载</button>
+            </div>
+          ) : null}
+          {!query.isError && data && data.content.length === 0 ? <AuditState text="暂无符合条件的操作日志。" /> : null}
         </div>
 
         <div className="table-pagination">

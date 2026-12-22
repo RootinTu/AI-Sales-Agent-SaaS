@@ -46,9 +46,10 @@ export function ProtectedApp() {
   }
 
   if (sessionQuery.data) {
+    const scopeKey = `${sessionQuery.data.organizationId}:${sessionQuery.data.memberId}:${sessionQuery.data.role}`
     return (
       <AuthProvider session={sessionQuery.data}>
-        <AppShell />
+        <AppShell key={scopeKey} />
       </AuthProvider>
     )
   }

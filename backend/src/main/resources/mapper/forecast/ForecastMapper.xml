@@ -1,0 +1,429 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.forecast.infrastructure.ForecastMapper">
+
+    <resultMap id="ForecastAggregateMap" type="com.yourcompany.salesagent.forecast.infrastructure.ForecastAggregateRow">
+        <constructor>
+            <arg column="won_amount" javaType="java.math.BigDecimal" />
+            <arg column="commit_amount" javaType="java.math.BigDecimal" />
+            <arg column="best_case_amount" javaType="java.math.BigDecimal" />
+            <arg column="open_pipeline_amount" javaType="java.math.BigDecimal" />
+            <arg column="weighted_pipeline_amount" javaType="java.math.BigDecimal" />
+            <arg column="lost_amount" javaType="java.math.BigDecimal" />
+            <arg column="missing_close_date_open_count" javaType="_int" />
+            <arg column="missing_won_date_count" javaType="_int" />
+            <arg column="missing_currency_count" javaType="_int" />
+            <arg column="excluded_other_currency_count" javaType="_int" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="ForecastOwnerAggregateMap" type="com.yourcompany.salesagent.forecast.infrastructure.ForecastOwnerAggregateRow">
+        <constructor>
+            <arg column="owner_member_id" javaType="java.util.UUID" />
+            <arg column="owner_name" javaType="java.lang.String" />
+            <arg column="won_amount" javaType="java.math.BigDecimal" />
+            <arg column="commit_amount" javaType="java.math.BigDecimal" />
+            <arg column="best_case_amount" javaType="java.math.BigDecimal" />
+            <arg column="open_pipeline_amount" javaType="java.math.BigDecimal" />
+            <arg column="weighted_pipeline_amount" javaType="java.math.BigDecimal" />
+            <arg column="opportunity_count" javaType="_int" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="ForecastOpportunityMap" type="com.yourcompany.salesagent.forecast.infrastructure.ForecastOpportunityRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="customer_id" javaType="java.util.UUID" />
+            <arg column="company" javaType="java.lang.String" />
+            <arg column="name" javaType="java.lang.String" />
+            <arg column="owner_member_id" javaType="java.util.UUID" />
+            <arg column="owner_name" javaType="java.lang.String" />
+            <arg column="stage" javaType="java.lang.String" />
+            <arg column="status" javaType="java.lang.String" />
+            <arg column="forecast_category" javaType="java.lang.String" />
+            <arg column="amount" javaType="java.math.BigDecimal" />
+            <arg column="currency" javaType="java.lang.String" />
+            <arg column="probability" javaType="java.lang.Integer" />
+            <arg column="expected_close_date" javaType="java.time.LocalDate" />
+            <arg column="effective_closed_at" javaType="java.time.Instant" />
+            <arg column="next_step" javaType="java.lang.String" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="SalesTargetMap" type="com.yourcompany.salesagent.forecast.infrastructure.SalesTargetRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="organization_id" javaType="java.util.UUID" />
+            <arg column="scope_type" javaType="java.lang.String" />
+            <arg column="owner_member_id" javaType="java.util.UUID" />
+            <arg column="owner_name" javaType="java.lang.String" />
+            <arg column="period_type" javaType="java.lang.String" />
+            <arg column="period_key" javaType="java.lang.String" />
+            <arg column="period_start" javaType="java.time.LocalDate" />
+            <arg column="period_end" javaType="java.time.LocalDate" />
+            <arg column="target_amount" javaType="java.math.BigDecimal" />
+            <arg column="currency" javaType="java.lang.String" />
+            <arg column="created_at" javaType="java.time.Instant" />
+            <arg column="updated_at" javaType="java.time.Instant" />
+            <arg column="version" javaType="_long" />
+        </constructor>
+    </resultMap>
+
+    <sql id="ScopedOpportunitiesCte">
+        WITH scoped_opp AS (
+            SELECT o.id,
+                   o.customer_id,
+                   c.name AS company,
+                   o.name,
+                   o.owner_member_id,
+                   COALESCE(u.display_name, '未分配') AS owner_name,
+                   o.stage,
+                   o.status,
+                   COALESCE(o.attributes -&gt;&gt; 'forecastCategory', 'PIPELINE') AS forecast_category,
+                   COALESCE(o.amount, 0) AS amount,
+                   o.currency AS raw_currency,
+                   UPPER(COALESCE(NULLIF(BTRIM(o.currency), ''), 'CNY')) AS effective_currency,
+                   COALESCE(o.probability, 0) AS probability,
+                   o.expected_close_date,
+                   COALESCE(o.closed_at, won_evt.won_at) AS effective_closed_at,
+                   o.attributes -&gt;&gt; 'nextStep' AS next_step
+            FROM opportunity o
+            JOIN customer c
+              ON c.organization_id = o.organization_id
+             AND c.id = o.customer_id
+             AND c.deleted_at IS NULL
+            LEFT JOIN organization_member m
+              ON m.organization_id = o.organization_id
+             AND m.id = o.owner_member_id
+            LEFT JOIN app_user u ON u.id = m.user_id
+            LEFT JOIN LATERAL (
+                SELECT e.created_at AS won_at
+                FROM opportunity_event e
+                WHERE e.organization_id = o.organization_id
+                  AND e.opportunity_id = o.id
+                  AND e.to_stage = 'WON'
+                ORDER BY e.created_at DESC
+                LIMIT 1
+            ) won_evt ON o.status = 'WON' AND o.closed_at IS NULL
+            WHERE o.organization_id = #{organizationId}
+              AND o.deleted_at IS NULL
+            <if test="ownerId != null">
+              AND o.owner_member_id = #{ownerId}
+            </if>
+        )
+    </sql>
+
+    <select id="selectOrganizationTimezone" resultType="java.lang.String">
+        SELECT timezone FROM organization WHERE id = #{organizationId} LIMIT 1
+    </select>
+
+    <select id="countActiveMember" resultType="int">
+        SELECT COUNT(*) FROM organization_member
+        WHERE organization_id = #{organizationId}
+          AND id = #{memberId}
+          AND status = 'ACTIVE'
+    </select>
+
+    <select id="selectAvailableCurrencies" resultType="java.lang.String">
+        SELECT DISTINCT UPPER(COALESCE(NULLIF(BTRIM(o.currency), ''), 'CNY')) AS currency
+        FROM opportunity o
+        JOIN customer c ON c.organization_id = o.organization_id AND c.id = o.customer_id AND c.deleted_at IS NULL
+        WHERE o.organization_id = #{organizationId}
+          AND o.deleted_at IS NULL
+        <if test="ownerId != null">
+          AND o.owner_member_id = #{ownerId}
+        </if>
+        ORDER BY currency
+    </select>
+
+    <select id="selectSummary" resultMap="ForecastAggregateMap">
+        <include refid="ScopedOpportunitiesCte" />
+        SELECT
+            COALESCE(SUM(amount) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'WON'
+                  AND effective_closed_at IS NOT NULL
+                  AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                  AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            ), 0) AS won_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                  AND forecast_category = 'COMMIT'
+            ), 0) AS commit_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                  AND forecast_category IN ('COMMIT', 'BEST_CASE')
+            ), 0) AS best_case_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+            ), 0) AS open_pipeline_amount,
+            COALESCE(SUM(amount * probability / 100.0) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+            ), 0) AS weighted_pipeline_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'LOST'
+                  AND effective_closed_at IS NOT NULL
+                  AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                  AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            ), 0) AS lost_amount,
+            COUNT(*) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'OPEN'
+                  AND expected_close_date IS NULL
+            )::int AS missing_close_date_open_count,
+            COUNT(*) FILTER (
+                WHERE effective_currency = #{currency}
+                  AND status = 'WON'
+                  AND effective_closed_at IS NULL
+            )::int AS missing_won_date_count,
+            COUNT(*) FILTER (
+                WHERE raw_currency IS NULL OR BTRIM(raw_currency) = ''
+            )::int AS missing_currency_count,
+            COUNT(*) FILTER (
+                WHERE effective_currency &lt;&gt; #{currency}
+                  AND status IN ('OPEN', 'WON')
+            )::int AS excluded_other_currency_count
+        FROM scoped_opp
+    </select>
+
+    <select id="selectOwnerAggregates" resultMap="ForecastOwnerAggregateMap">
+        <include refid="ScopedOpportunitiesCte" />
+        SELECT
+            owner_member_id,
+            owner_name,
+            COALESCE(SUM(amount) FILTER (
+                WHERE status = 'WON'
+                  AND effective_closed_at IS NOT NULL
+                  AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                  AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            ), 0) AS won_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                  AND forecast_category = 'COMMIT'
+            ), 0) AS commit_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                  AND forecast_category IN ('COMMIT', 'BEST_CASE')
+            ), 0) AS best_case_amount,
+            COALESCE(SUM(amount) FILTER (
+                WHERE status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+            ), 0) AS open_pipeline_amount,
+            COALESCE(SUM(amount * probability / 100.0) FILTER (
+                WHERE status = 'OPEN'
+                  AND expected_close_date IS NOT NULL
+                  AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+            ), 0) AS weighted_pipeline_amount,
+            COUNT(*) FILTER (
+                WHERE (status = 'WON' AND effective_closed_at IS NOT NULL
+                       AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                       AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz))
+                   OR (status = 'OPEN' AND expected_close_date IS NOT NULL
+                       AND expected_close_date BETWEEN #{startDate} AND #{endDate})
+            )::int AS opportunity_count
+        FROM scoped_opp
+        WHERE effective_currency = #{currency}
+        GROUP BY owner_member_id, owner_name
+        HAVING COUNT(*) FILTER (
+                WHERE (status = 'WON' AND effective_closed_at IS NOT NULL
+                       AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                       AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz))
+                   OR (status = 'OPEN' AND expected_close_date IS NOT NULL
+                       AND expected_close_date BETWEEN #{startDate} AND #{endDate})
+            ) &gt; 0
+        ORDER BY won_amount DESC, commit_amount DESC, owner_name ASC
+    </select>
+
+    <sql id="BucketCondition">
+        <choose>
+            <when test="bucket == 'WON'">
+                AND status = 'WON'
+                AND effective_closed_at IS NOT NULL
+                AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            </when>
+            <when test="bucket == 'COMMIT'">
+                AND status = 'OPEN'
+                AND expected_close_date IS NOT NULL
+                AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                AND forecast_category = 'COMMIT'
+            </when>
+            <when test="bucket == 'BEST_CASE'">
+                AND status = 'OPEN'
+                AND expected_close_date IS NOT NULL
+                AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                AND forecast_category IN ('COMMIT', 'BEST_CASE')
+            </when>
+            <when test="bucket == 'PIPELINE'">
+                AND status = 'OPEN'
+                AND expected_close_date IS NOT NULL
+                AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+                AND forecast_category = 'PIPELINE'
+            </when>
+            <when test="bucket == 'OPEN'">
+                AND status = 'OPEN'
+                AND expected_close_date IS NOT NULL
+                AND expected_close_date BETWEEN #{startDate} AND #{endDate}
+            </when>
+            <when test="bucket == 'LOST'">
+                AND status = 'LOST'
+                AND effective_closed_at IS NOT NULL
+                AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            </when>
+            <otherwise>
+                AND (
+                    (status = 'WON'
+                     AND effective_closed_at IS NOT NULL
+                     AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+                     AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz))
+                    OR (status = 'OPEN'
+                        AND expected_close_date IS NOT NULL
+                        AND expected_close_date BETWEEN #{startDate} AND #{endDate})
+                )
+            </otherwise>
+        </choose>
+    </sql>
+
+    <select id="selectOpportunities" resultMap="ForecastOpportunityMap">
+        <include refid="ScopedOpportunitiesCte" />
+        SELECT id, customer_id, company, name, owner_member_id, owner_name,
+               stage, status, forecast_category, amount, effective_currency AS currency,
+               probability, expected_close_date, effective_closed_at, next_step
+        FROM scoped_opp
+        WHERE effective_currency = #{currency}
+        <include refid="BucketCondition" />
+        ORDER BY (amount * probability) DESC, amount DESC, id ASC
+    </select>
+
+    <select id="selectOpportunitiesForExport" resultMap="ForecastOpportunityMap">
+        <include refid="ScopedOpportunitiesCte" />
+        SELECT id, customer_id, company, name, owner_member_id, owner_name,
+               stage, status, forecast_category, amount, effective_currency AS currency,
+               probability, expected_close_date, effective_closed_at, next_step
+        FROM scoped_opp
+        WHERE effective_currency = #{currency}
+        <include refid="BucketCondition" />
+        ORDER BY (amount * probability) DESC, amount DESC, id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countOpportunitiesForExport" resultType="_long">
+        <include refid="ScopedOpportunitiesCte" />
+        SELECT COUNT(*)
+        FROM scoped_opp
+        WHERE effective_currency = #{currency}
+        <include refid="BucketCondition" />
+    </select>
+
+    <select id="selectTargets" resultMap="SalesTargetMap">
+        SELECT t.id,
+               t.organization_id,
+               t.scope_type,
+               t.owner_member_id,
+               u.display_name AS owner_name,
+               t.period_type,
+               t.period_key,
+               t.period_start,
+               t.period_end,
+               t.target_amount,
+               t.currency,
+               t.created_at,
+               t.updated_at,
+               t.version
+        FROM sales_target t
+        LEFT JOIN organization_member m
+          ON m.organization_id = t.organization_id
+         AND m.id = t.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE t.organization_id = #{organizationId}
+          AND t.period_type = #{periodType}
+          AND t.period_key = #{periodKey}
+          AND t.currency = #{currency}
+        ORDER BY CASE WHEN t.scope_type = 'TEAM' THEN 0 ELSE 1 END, u.display_name ASC
+    </select>
+
+    <select id="selectTargetByUniqueKey" resultMap="SalesTargetMap">
+        SELECT t.id,
+               t.organization_id,
+               t.scope_type,
+               t.owner_member_id,
+               u.display_name AS owner_name,
+               t.period_type,
+               t.period_key,
+               t.period_start,
+               t.period_end,
+               t.target_amount,
+               t.currency,
+               t.created_at,
+               t.updated_at,
+               t.version
+        FROM sales_target t
+        LEFT JOIN organization_member m
+          ON m.organization_id = t.organization_id
+         AND m.id = t.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        WHERE t.organization_id = #{organizationId}
+          AND t.scope_type = #{scopeType}
+          AND t.period_type = #{periodType}
+          AND t.period_key = #{periodKey}
+          AND t.currency = #{currency}
+        <choose>
+            <when test="scopeType == 'TEAM'">
+              AND t.owner_member_id IS NULL
+            </when>
+            <otherwise>
+              AND t.owner_member_id = #{ownerMemberId}
+            </otherwise>
+        </choose>
+        LIMIT 1
+    </select>
+
+    <insert id="insertTarget">
+        INSERT INTO sales_target (
+            id, organization_id, scope_type, owner_member_id,
+            period_type, period_key, period_start, period_end,
+            target_amount, currency,
+            created_by_member_id, updated_by_member_id,
+            created_at, updated_at, version
+        ) VALUES (
+            #{id}, #{organizationId}, #{scopeType}, #{ownerMemberId},
+            #{periodType}, #{periodKey}, #{periodStart}, #{periodEnd},
+            #{targetAmount}, #{currency},
+            #{actorMemberId}, #{actorMemberId},
+            #{now}, #{now}, 0
+        )
+    </insert>
+
+    <update id="updateTarget">
+        UPDATE sales_target
+        SET target_amount = #{targetAmount},
+            updated_by_member_id = #{actorMemberId},
+            updated_at = #{now},
+            version = version + 1
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+          AND version = #{expectedVersion}
+    </update>
+
+</mapper>

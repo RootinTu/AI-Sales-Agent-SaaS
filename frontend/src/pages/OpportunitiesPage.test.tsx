@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OpportunitiesPage } from './OpportunitiesPage'
 import { changeOpportunityStage, createOpportunity, getOpportunities, getOpportunity, getOpportunityHistory, getOpportunityMetrics, updateOpportunity, type Opportunity, type OpportunityPage } from '../api/opportunities-api'
 import { getCustomers, getCustomerOwners } from '../api/customers-api'
 
-const auth = vi.hoisted(() => ({ guest: false }))
-vi.mock('../auth/use-auth', () => ({ useIsGuest: () => auth.guest, useAuth: () => ({ role: auth.guest ? 'GUEST' : 'VIEWER', memberId: 'member-1' }) }))
+const auth = vi.hoisted(() => ({ guest: false, role: 'SALES' }))
+vi.mock('../auth/use-auth', () => ({ useIsGuest: () => auth.guest, useAuth: () => ({ role: auth.guest ? 'GUEST' : auth.role, memberId: 'member-1' }) }))
 vi.mock('../api/opportunities-api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../api/opportunities-api')>(),
   getOpportunities: vi.fn(), getOpportunity: vi.fn(), getOpportunityMetrics: vi.fn(), getOpportunityHistory: vi.fn(),
@@ -25,13 +26,20 @@ function page(content: Opportunity[]): OpportunityPage {
   return { content, page: 0, size: 50, totalElements: content.length, totalPages: content.length ? 1 : 0, first: true, last: true }
 }
 function renderPage() {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><OpportunitiesPage /></QueryClientProvider>)
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <OpportunitiesPage />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
 }
 
 describe('OpportunitiesPage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     auth.guest = false
+    auth.role = 'SALES'
     vi.mocked(getOpportunities).mockResolvedValue(page([opportunity]))
     vi.mocked(getOpportunity).mockResolvedValue(opportunity)
     vi.mocked(getOpportunityHistory).mockResolvedValue([])
@@ -48,15 +56,35 @@ describe('OpportunitiesPage', () => {
     expect(screen.queryByText('演示数据')).not.toBeInTheDocument()
   })
 
-  it('falls back to read-only demos only when the team has no opportunities', async () => {
+  it('shows real empty state for authenticated team with no opportunities and keeps demo data only in guest mode', async () => {
     vi.mocked(getOpportunities).mockResolvedValue(page([]))
-    const user = userEvent.setup(); renderPage()
+    vi.mocked(getOpportunityMetrics).mockResolvedValue({ activeCount: 0, pipelineAmount: 0, weightedAmount: 0, stalledCount: 0 })
+    renderPage()
+    expect(await screen.findByText('没有符合条件的商机')).toBeInTheDocument()
+    expect(screen.queryByText('演示数据')).not.toBeInTheDocument()
+    expect(screen.queryByText('集团销售数字化一期')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新建商机' })).toBeEnabled()
+
+    cleanup()
+    auth.guest = true
+    const user = userEvent.setup()
+    renderPage()
     expect(await screen.findByText('集团销售数字化一期')).toBeInTheDocument()
     expect(screen.getByText('演示数据')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /恒川智造/ }))
     expect(screen.getByRole('button', { name: '变更阶段' })).toBeDisabled()
-    expect(getOpportunity).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: '新建商机' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '新建商机' })).toBeDisabled()
+  })
+
+  it('disables creating and editing opportunities for read-only VIEWER role', async () => {
+    auth.role = 'VIEWER'
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('销售平台采购')
+    expect(screen.getByRole('button', { name: '新建商机' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: /销售平台采购/ }))
+    expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '变更阶段' })).toBeDisabled()
   })
 
   it('does not substitute demos when a search returns no results', async () => {

@@ -48,6 +48,7 @@ export function AgentRunsPage() {
   return (
     <section className="module-page">
       <DemoPageHeader
+        source={isGuest ? 'DEMO' : 'LIVE'}
         title="工作流"
         description="追踪每次工作流运行的输入、步骤、模型分析与业务结果。"
         actions={(
@@ -71,10 +72,17 @@ export function AgentRunsPage() {
       </div>
 
       {createMutation.isError ? <div className="audit-state is-error">{createMutation.error.message}</div> : null}
+      {runsQuery.isError ? (
+        <div className="audit-state is-error" role="alert">
+          <strong>工作流运行记录加载失败</strong>
+          <span>{runsQuery.error instanceof Error ? runsQuery.error.message : '请稍后重试'}</span>
+          <button className="button button-secondary" type="button" onClick={() => void runsQuery.refetch()}>重试</button>
+        </div>
+      ) : null}
 
       <div className="runs-layout">
         <section className="surface run-history-panel">
-          <div className="module-toolbar"><div><h2>运行历史</h2><span>{runsQuery.isPending ? '正在读取运行记录…' : `最近 ${runs.length} 条真实记录`}</span></div></div>
+          <div className="module-toolbar"><div><h2>运行历史</h2><span>{runsQuery.isPending ? '正在读取运行记录…' : runsQuery.isError ? '读取失败' : `最近 ${runs.length} 条${isGuest ? '演示' : '真实'}记录`}</span></div></div>
           <div className="run-history-list">
             {runs.map((run) => (
               <button className={selectedRun?.id === run.id ? 'run-history-item is-selected' : 'run-history-item'} type="button" key={run.id} onClick={() => setSelectedId(run.id)}>

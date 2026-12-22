@@ -1,4 +1,5 @@
-import { getJson, requestJson } from './axios-client'
+import { apiClient, getJson, requestJson } from './axios-client'
+import { downloadAuthenticatedFile } from './file-download'
 
 export type CustomerStage = 'LEAD' | 'QUALIFIED' | 'DISCOVERY' | 'DEMO' | 'PROPOSAL' | 'NEGOTIATION' | 'WON' | 'LOST'
 export type CustomerStatus = 'ACTIVE' | 'ARCHIVED'
@@ -118,4 +119,139 @@ export function updateCustomer(customerId: string, input: CustomerUpsertInput) {
 
 export function deleteCustomer(customerId: string, version: number) {
   return requestJson<void>(`/api/v1/customers/${customerId}?version=${version}`, { method: 'DELETE' })
+}
+
+export interface CustomerImportMatchedSummary {
+  id: string
+  name: string
+  stage: string | null
+  ownerName: string | null
+  primaryContactEmail: string | null
+  primaryContactPhone: string | null
+  matchReason: string
+}
+
+export interface CustomerImportFieldDiff {
+  field: string
+  label: string
+  beforeValue: string
+  afterValue: string
+}
+
+export interface CustomerImportPreviewRow {
+  lineNumber: number
+  status: 'VALID' | 'EXACT_DUPLICATE' | 'SUSPECTED_DUPLICATE' | 'ERROR' | string
+  customerName: string | null
+  industry: string | null
+  stage: string | null
+  ownerName: string | null
+  primaryContactName: string | null
+  primaryContactEmail: string | null
+  primaryContactPhone: string | null
+  errorField: string | null
+  errorReason: string | null
+  matchedCustomers: CustomerImportMatchedSummary[]
+  fieldDiffs?: CustomerImportFieldDiff[]
+}
+
+export interface CustomerImportPreviewRowPage {
+  content: CustomerImportPreviewRow[]
+  page: number
+  size: number
+  totalElements: number
+  totalPages: number
+  first: boolean
+  last: boolean
+}
+
+export interface CustomerImportPreview {
+  jobId: string
+  filename: string
+  fileSha256: string
+  status: string
+  totalRows: number
+  validRows: number
+  exactDuplicateRows: number
+  suspectedDuplicateRows: number
+  errorRows: number
+  previewLimit: number
+  expiresAt: string
+  rows: CustomerImportPreviewRow[]
+}
+
+export interface CustomerImportConfirmInput {
+  jobId: string
+  idempotencyKey?: string
+  importSuspectedRowNumbers?: number[]
+  updateExisting?: boolean
+  updateRowNumbers?: number[]
+}
+
+export interface CustomerImportJob {
+  jobId: string
+  filename: string
+  fileSha256: string
+  status: string
+  totalRows: number
+  validRows: number
+  exactDuplicateRows: number
+  suspectedDuplicateRows: number
+  errorRows: number
+  importedCount: number
+  updatedCount: number
+  skippedCount: number
+  failedCount: number
+  message: string
+  createdAt: string
+  confirmedAt: string | null
+  completedAt: string | null
+  expiresAt: string
+}
+
+export function downloadCustomerImportTemplate(format: 'xlsx' | 'csv' = 'xlsx') {
+  return downloadAuthenticatedFile(`/api/v1/customers/import/template?format=${format}`, `客户导入模板.${format}`)
+}
+
+export async function previewCustomerImport(file: File): Promise<CustomerImportPreview> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await apiClient.post<CustomerImportPreview>('/api/v1/customers/import/preview', formData, {
+    headers: { 'Content-Type': undefined },
+  })
+  return response.data
+}
+
+export function confirmCustomerImport(input: CustomerImportConfirmInput) {
+  return requestJson<CustomerImportJob>('/api/v1/customers/import/confirm', {
+    method: 'POST',
+    data: input,
+  })
+}
+
+export function getCustomerImportJob(jobId: string) {
+  return getJson<CustomerImportJob>(`/api/v1/customers/import/${jobId}`)
+}
+
+export function listCustomerImportRows(
+  jobId: string,
+  options: { status?: string; page?: number; size?: number } = {},
+) {
+  const params = new URLSearchParams({
+    status: options.status ?? 'ALL',
+    page: String(options.page ?? 0),
+    size: String(options.size ?? 50),
+  })
+  return getJson<CustomerImportPreviewRowPage>(`/api/v1/customers/import/${jobId}/rows?${params.toString()}`)
+}
+
+export function downloadCustomerImportErrors(jobId: string, format: 'xlsx' | 'csv' = 'xlsx') {
+  return downloadAuthenticatedFile(`/api/v1/customers/import/${jobId}/errors?format=${format}`, `客户导入错误明细.${format}`)
+}
+
+export function exportCustomers(filters: { query?: string; stage?: CustomerStage; status?: CustomerStatus }, format: 'xlsx' | 'csv' = 'xlsx') {
+  const params = new URLSearchParams({ format })
+  if (filters.query) params.set('query', filters.query)
+  if (filters.stage) params.set('stage', filters.stage)
+  if (filters.status) params.set('status', filters.status)
+  return downloadAuthenticatedFile(`/api/v1/customers/export?${params.toString()}`, `客户列表.${format}`)
 }

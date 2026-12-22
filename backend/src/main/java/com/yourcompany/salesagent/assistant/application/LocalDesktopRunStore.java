@@ -1,6 +1,7 @@
 package com.yourcompany.salesagent.assistant.application;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -9,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.yourcompany.salesagent.assistant.infrastructure.AgentDesktopRunRow;
@@ -16,16 +19,49 @@ import com.yourcompany.salesagent.assistant.infrastructure.AgentDesktopRunRow;
 /**
  * LOCAL 模式专用的内存暂存桌面任务断点仓库。
  * 确保 LOCAL 模式下用户消息、历史对话和工具执行数据绝不落盘到 PostgreSQL 的 agent_desktop_run 表；
- * 仅在单次交互进行中暂存于内存，任务完成、中止或过期后立即清除。
+ * 仅在单次交互进行中暂存于内存，任务完成、中止或过期后立即清除，并受容量上限保护防止内存无限增长。
  */
 @Component
 public class LocalDesktopRunStore {
 
-	private final ConcurrentHashMap<UUID, AgentDesktopRunRow> runs = new ConcurrentHashMap<>();
+	public static final int DEFAULT_MAX_ENTRIES = 1000;
 
-	public void putWaiting(AgentDesktopRunRow row, Instant now, Instant runningStaleBefore) {
+	private final ConcurrentHashMap<UUID, AgentDesktopRunRow> runs = new ConcurrentHashMap<>();
+	private final int maxEntries;
+
+	public LocalDesktopRunStore() {
+		this(DEFAULT_MAX_ENTRIES);
+	}
+
+	@Autowired
+	public LocalDesktopRunStore(
+			@Value("${app.assistant.local-desktop-run-max-entries:1000}") int maxEntries) {
+		this.maxEntries = Math.max(1, maxEntries);
+	}
+
+	public synchronized void putWaiting(AgentDesktopRunRow row, Instant now, Instant runningStaleBefore) {
 		purgeExpired(now, runningStaleBefore);
+		while (runs.size() >= maxEntries && !runs.containsKey(row.id())) {
+			UUID evictId = selectEvictionCandidate();
+			if (evictId == null) {
+				break;
+			}
+			runs.remove(evictId);
+		}
 		runs.put(row.id(), row);
+	}
+
+	public int maxEntries() {
+		return maxEntries;
+	}
+
+	private UUID selectEvictionCandidate() {
+		return runs.values().stream()
+				.min(Comparator
+						.comparingInt((AgentDesktopRunRow r) -> "WAITING_CLIENT".equals(r.status()) ? 0 : 1)
+						.thenComparing(r -> r.updatedAt() == null ? Instant.EPOCH : r.updatedAt()))
+				.map(AgentDesktopRunRow::id)
+				.orElse(null);
 	}
 
 	public boolean contains(UUID runId) {

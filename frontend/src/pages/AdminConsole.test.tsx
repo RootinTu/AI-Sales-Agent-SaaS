@@ -24,6 +24,7 @@ import { AuditLogsPage } from './AuditLogsPage'
 
 vi.mock('../auth/use-auth', () => ({
   useAuth: () => ({ role: 'OWNER', memberId: 'owner-1', displayName: '团队所有者' }),
+  useIsGuest: () => false,
 }))
 
 vi.mock('../api/admin-api', () => ({

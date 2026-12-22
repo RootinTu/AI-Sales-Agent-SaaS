@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const bridgeMocks = vi.hoisted(() => ({
   getPolicy: vi.fn(),
@@ -35,6 +35,8 @@ function renderWithQuery() {
 }
 
 describe('DesktopControlSettings', () => {
+  afterEach(cleanup)
+
   beforeEach(() => {
     delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
     bridgeMocks.getPolicy.mockReset()
@@ -91,5 +93,31 @@ describe('DesktopControlSettings', () => {
       })
     })
     expect(screen.getByText('本机操控策略已保存并即时生效。')).toBeInTheDocument()
+  })
+
+  it('locks desktop control settings and hides real local state in guest mode', async () => {
+    ;(window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    const { AuthProvider } = await import('../auth/AuthProvider')
+    const { guestSession } = await import('../auth/guest-session')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AuthProvider session={guestSession}>
+          <DesktopControlSettings />
+        </AuthProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getAllByText('游客只读').length).toBeGreaterThan(0)
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes.length).toBeGreaterThan(0)
+    checkboxes.forEach((checkbox) => expect(checkbox).toBeDisabled())
+    expect(screen.getByRole('combobox', { name: '人工审核确认策略' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '保存本机操控策略' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '扫描当前运行应用' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '查看最近本地审计日志' })).toBeDisabled()
+    expect(bridgeMocks.getPolicy).not.toHaveBeenCalled()
+    expect(bridgeMocks.getHealth).not.toHaveBeenCalled()
+    expect(bridgeMocks.getAudits).not.toHaveBeenCalled()
   })
 })

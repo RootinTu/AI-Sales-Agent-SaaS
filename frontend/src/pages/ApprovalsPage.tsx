@@ -35,14 +35,21 @@ export function ApprovalsPage() {
 
   return (
     <section className="module-page">
-      <DemoPageHeader title="审批" description="审核 Agent 生成的客户跟进建议和高风险动作。" />
+      <DemoPageHeader source={isGuest ? 'DEMO' : 'LIVE'} title="审批" description="审核 Agent 生成的客户跟进建议和高风险动作。" />
 
       <div className="approval-layout">
         <section className="surface module-panel">
           <div className="module-toolbar">
-            <div><h2>待审批队列</h2><span>{query.isPending ? '正在读取审批项…' : `${pending.length} 项等待人工确认`}</span></div>
+            <div><h2>待审批队列</h2><span>{query.isPending ? '正在读取审批项…' : query.isError ? '审批队列读取失败' : `${pending.length} 项等待人工确认`}</span></div>
             <span className="count-label">{pending.length}</span>
           </div>
+          {query.isError ? (
+            <div className="audit-state is-error" role="alert">
+              <strong>审批队列加载失败</strong>
+              <span>{query.error instanceof Error ? query.error.message : '请稍后重试'}</span>
+              <button className="button button-secondary" type="button" onClick={() => void query.refetch()}>重试</button>
+            </div>
+          ) : null}
           {(approveMutation.isError || rejectMutation.isError) ? <div className="audit-state is-error">{(approveMutation.error ?? rejectMutation.error)?.message}</div> : null}
           {decisionResult ? <div className={`approval-decision-result is-${decisionResult.tone}`} role="status">{decisionResult.message}</div> : null}
           <div className="approval-list">

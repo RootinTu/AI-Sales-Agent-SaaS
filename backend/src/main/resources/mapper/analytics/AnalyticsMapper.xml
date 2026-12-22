@@ -1,0 +1,756 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsMapper">
+
+    <resultMap id="SalesMetricsMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsSalesRow">
+        <constructor>
+            <arg column="new_leads_count" javaType="_long" />
+            <arg column="new_customers_count" javaType="_long" />
+            <arg column="new_opportunities_count" javaType="_long" />
+            <arg column="won_amount" javaType="java.math.BigDecimal" />
+            <arg column="excluded_other_currency_won_count" javaType="_int" />
+            <arg column="lost_count" javaType="_long" />
+            <arg column="signed_contract_amount" javaType="java.math.BigDecimal" />
+            <arg column="received_amount" javaType="java.math.BigDecimal" />
+            <arg column="overdue_receivable_amount" javaType="java.math.BigDecimal" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="AiMetricsMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsAiRow">
+        <constructor>
+            <arg column="agent_run_count" javaType="_long" />
+            <arg column="agent_succeeded_count" javaType="_long" />
+            <arg column="agent_failed_count" javaType="_long" />
+            <arg column="tool_call_count" javaType="_long" />
+            <arg column="approval_requested_count" javaType="_long" />
+            <arg column="approval_approved_count" javaType="_long" />
+            <arg column="approval_rejected_count" javaType="_long" />
+            <arg column="total_tokens" javaType="_long" />
+            <arg column="input_tokens" javaType="_long" />
+            <arg column="output_tokens" javaType="_long" />
+            <arg column="avg_run_duration_ms" javaType="java.lang.Long" />
+            <arg column="model_cost_amount" javaType="java.math.BigDecimal" />
+            <arg column="cost_currency" javaType="java.lang.String" />
+            <arg column="cost_currency_count" javaType="_int" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="CurrencyCostMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsCurrencyCostRow">
+        <constructor>
+            <arg column="currency" javaType="java.lang.String" />
+            <arg column="amount" javaType="java.math.BigDecimal" />
+            <arg column="call_count" javaType="_long" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="OutreachMetricsMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsOutreachRow">
+        <constructor>
+            <arg column="follow_up_created_count" javaType="_long" />
+            <arg column="follow_up_completed_count" javaType="_long" />
+            <arg column="successful_outreach_count" javaType="_long" />
+            <arg column="replied_outreach_count" javaType="_long" />
+            <arg column="valid_reply_count" javaType="_long" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="FunnelCountsMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsFunnelCountsRow">
+        <constructor>
+            <arg column="opportunities_identified" javaType="_long" />
+            <arg column="suggestions_created" javaType="_long" />
+            <arg column="approvals_approved" javaType="_long" />
+            <arg column="outreach_sent" javaType="_long" />
+            <arg column="customer_replied" javaType="_long" />
+            <arg column="excluded_unlinked_outreach" javaType="_long" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="FunnelDetailMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsFunnelDetailRow">
+        <constructor>
+            <arg column="run_id" javaType="java.util.UUID" />
+            <arg column="customer_id" javaType="java.util.UUID" />
+            <arg column="customer_name" javaType="java.lang.String" />
+            <arg column="owner_member_id" javaType="java.util.UUID" />
+            <arg column="owner_name" javaType="java.lang.String" />
+            <arg column="action_request_id" javaType="java.util.UUID" />
+            <arg column="action_type" javaType="java.lang.String" />
+            <arg column="approval_id" javaType="java.util.UUID" />
+            <arg column="approval_status" javaType="java.lang.String" />
+            <arg column="approved_at" javaType="java.time.Instant" />
+            <arg column="mail_message_id" javaType="java.util.UUID" />
+            <arg column="mail_subject" javaType="java.lang.String" />
+            <arg column="sent_at" javaType="java.time.Instant" />
+            <arg column="replied_at" javaType="java.time.Instant" />
+            <arg column="occurred_at" javaType="java.time.Instant" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="TrendMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsTrendRow">
+        <constructor>
+            <arg column="bucket_date" javaType="java.time.LocalDate" />
+            <arg column="outreach_sent_count" javaType="_long" />
+            <arg column="valid_reply_count" javaType="_long" />
+            <arg column="agent_run_count" javaType="_long" />
+            <arg column="won_amount" javaType="java.math.BigDecimal" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="ModelUsageMap" type="com.yourcompany.salesagent.analytics.infrastructure.AnalyticsModelUsageRow">
+        <constructor>
+            <arg column="provider" javaType="java.lang.String" />
+            <arg column="model" javaType="java.lang.String" />
+            <arg column="cost_currency" javaType="java.lang.String" />
+            <arg column="call_count" javaType="_long" />
+            <arg column="total_tokens" javaType="_long" />
+            <arg column="avg_latency_ms" javaType="java.lang.Long" />
+            <arg column="estimated_cost" javaType="java.math.BigDecimal" />
+        </constructor>
+    </resultMap>
+
+    <select id="selectOrganizationTimezone" resultType="java.lang.String">
+        SELECT timezone FROM organization WHERE id = #{organizationId} LIMIT 1
+    </select>
+
+    <select id="countActiveMember" resultType="_int">
+        SELECT COUNT(*) FROM organization_member
+        WHERE organization_id = #{organizationId}
+          AND id = #{memberId}
+          AND status = 'ACTIVE'
+    </select>
+
+    <select id="selectAvailableCurrencies" resultType="java.lang.String">
+        SELECT DISTINCT UPPER(COALESCE(NULLIF(BTRIM(o.currency), ''), 'CNY')) AS currency
+        FROM opportunity o
+        JOIN customer c
+          ON c.organization_id = o.organization_id
+         AND c.id = o.customer_id
+         AND c.deleted_at IS NULL
+        WHERE o.organization_id = #{organizationId}
+          AND o.deleted_at IS NULL
+        <if test="ownerId != null">
+          AND o.owner_member_id = #{ownerId}
+        </if>
+        ORDER BY currency
+    </select>
+
+    <select id="selectSalesMetrics" resultMap="SalesMetricsMap">
+        WITH opp_scope AS (
+            SELECT o.id,
+                   o.status,
+                   COALESCE(o.amount, 0) AS amount,
+                   UPPER(COALESCE(NULLIF(BTRIM(o.currency), ''), 'CNY')) AS effective_currency,
+                   o.created_at,
+                   COALESCE(o.closed_at, close_evt.closed_at) AS effective_closed_at
+            FROM opportunity o
+            JOIN customer c
+              ON c.organization_id = o.organization_id
+             AND c.id = o.customer_id
+             AND c.deleted_at IS NULL
+            LEFT JOIN LATERAL (
+                SELECT e.created_at AS closed_at
+                FROM opportunity_event e
+                WHERE e.organization_id = o.organization_id
+                  AND e.opportunity_id = o.id
+                  AND e.to_stage = o.status
+                ORDER BY e.created_at DESC
+                LIMIT 1
+            ) close_evt ON o.status IN ('WON', 'LOST') AND o.closed_at IS NULL
+            WHERE o.organization_id = #{organizationId}
+              AND o.deleted_at IS NULL
+            <if test="ownerId != null">
+              AND o.owner_member_id = #{ownerId}
+            </if>
+        ),
+        plan_balance AS (
+            SELECT p.id,
+                   p.due_on,
+                   GREATEST(p.amount - COALESCE(SUM(r.amount), 0), 0) AS remaining_amount
+            FROM sales_payment_plan p
+            JOIN sales_contract sc
+              ON sc.organization_id = p.organization_id
+             AND sc.id = p.contract_id
+             AND sc.status IN ('SIGNED', 'COMPLETED')
+            JOIN opportunity o
+              ON o.organization_id = sc.organization_id
+             AND o.id = sc.opportunity_id
+             AND o.deleted_at IS NULL
+            LEFT JOIN sales_receipt r
+              ON r.organization_id = p.organization_id
+             AND r.plan_id = p.id
+            WHERE p.organization_id = #{organizationId}
+            <if test="ownerId != null">
+              AND o.owner_member_id = #{ownerId}
+            </if>
+            GROUP BY p.id, p.due_on, p.amount
+        )
+        SELECT
+            (SELECT COUNT(*)
+             FROM customer c
+             WHERE c.organization_id = #{organizationId}
+               AND c.deleted_at IS NULL
+               AND (c.stage = 'LEAD' OR c.attributes -&gt;&gt; 'leadOrigin' = 'true')
+               AND c.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND c.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND c.owner_member_id = #{ownerId}</if>
+            ) AS new_leads_count,
+            (SELECT COUNT(*)
+             FROM customer c
+             WHERE c.organization_id = #{organizationId}
+               AND c.deleted_at IS NULL
+               AND c.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND c.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND c.owner_member_id = #{ownerId}</if>
+            ) AS new_customers_count,
+            (SELECT COUNT(*)
+             FROM opp_scope
+             WHERE created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND created_at &lt; CAST(#{endInstant} AS timestamptz)
+            ) AS new_opportunities_count,
+            (SELECT COALESCE(SUM(amount), 0)
+             FROM opp_scope
+             WHERE status = 'WON'
+               AND effective_currency = #{currency}
+               AND effective_closed_at IS NOT NULL
+               AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            ) AS won_amount,
+            (SELECT COUNT(*)::int
+             FROM opp_scope
+             WHERE status = 'WON'
+               AND effective_currency &lt;&gt; #{currency}
+               AND effective_closed_at IS NOT NULL
+               AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            ) AS excluded_other_currency_won_count,
+            (SELECT COUNT(*)
+             FROM opp_scope
+             WHERE status = 'LOST'
+               AND effective_closed_at IS NOT NULL
+               AND effective_closed_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND effective_closed_at &lt; CAST(#{endInstant} AS timestamptz)
+            ) AS lost_count,
+            (SELECT COALESCE(SUM(sc.total), 0)
+             FROM sales_contract sc
+             JOIN opportunity o
+               ON o.organization_id = sc.organization_id
+              AND o.id = sc.opportunity_id
+              AND o.deleted_at IS NULL
+             WHERE sc.organization_id = #{organizationId}
+               AND sc.status IN ('SIGNED', 'COMPLETED')
+               AND sc.signed_on BETWEEN #{startDate} AND #{endDate}
+               <if test="ownerId != null">AND o.owner_member_id = #{ownerId}</if>
+            ) AS signed_contract_amount,
+            (SELECT COALESCE(SUM(r.amount), 0)
+             FROM sales_receipt r
+             JOIN sales_contract sc
+               ON sc.organization_id = r.organization_id
+              AND sc.id = r.contract_id
+             JOIN opportunity o
+               ON o.organization_id = sc.organization_id
+              AND o.id = sc.opportunity_id
+              AND o.deleted_at IS NULL
+             WHERE r.organization_id = #{organizationId}
+               AND r.received_on BETWEEN #{startDate} AND #{endDate}
+               <if test="ownerId != null">AND o.owner_member_id = #{ownerId}</if>
+            ) AS received_amount,
+            (SELECT COALESCE(SUM(remaining_amount), 0)
+             FROM plan_balance
+             WHERE due_on &lt; #{today}
+               AND remaining_amount &gt; 0
+            ) AS overdue_receivable_amount
+    </select>
+
+    <select id="selectAiMetrics" resultMap="AiMetricsMap">
+        WITH cost_scope AS (
+            SELECT mc.estimated_cost,
+                   UPPER(NULLIF(BTRIM(mc.cost_currency), '')) AS cost_currency
+            FROM model_call mc
+            WHERE mc.organization_id = #{organizationId}
+              AND mc.status = 'SUCCEEDED'
+              AND mc.estimated_cost IS NOT NULL
+              AND mc.started_at &gt;= CAST(#{startInstant} AS timestamptz)
+              AND mc.started_at &lt; CAST(#{endInstant} AS timestamptz)
+              <if test="ownerId != null">AND mc.member_id = #{ownerId}</if>
+        ),
+        cost_summary AS (
+            SELECT COUNT(DISTINCT COALESCE(cost_currency, 'UNKNOWN'))::int AS currency_cnt,
+                   CASE WHEN COUNT(DISTINCT COALESCE(cost_currency, 'UNKNOWN')) = 1
+                        THEN SUM(estimated_cost)
+                        ELSE NULL
+                   END AS single_currency_cost,
+                   CASE WHEN COUNT(DISTINCT COALESCE(cost_currency, 'UNKNOWN')) = 1
+                        THEN MIN(cost_currency)
+                        ELSE NULL
+                   END AS single_currency_code
+            FROM cost_scope
+        )
+        SELECT
+            (SELECT COUNT(*)
+             FROM agent_run r
+             WHERE r.organization_id = #{organizationId}
+               AND r.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND r.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND r.initiated_by_member_id = #{ownerId}</if>
+            ) AS agent_run_count,
+            (SELECT COUNT(*)
+             FROM agent_run r
+             WHERE r.organization_id = #{organizationId}
+               AND r.status IN ('COMPLETED', 'PARTIALLY_COMPLETED')
+               AND r.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND r.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND r.initiated_by_member_id = #{ownerId}</if>
+            ) AS agent_succeeded_count,
+            (SELECT COUNT(*)
+             FROM agent_run r
+             WHERE r.organization_id = #{organizationId}
+               AND r.status = 'FAILED'
+               AND r.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND r.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND r.initiated_by_member_id = #{ownerId}</if>
+            ) AS agent_failed_count,
+            (SELECT COUNT(*)
+             FROM tool_invocation ti
+             LEFT JOIN agent_run r ON r.organization_id = ti.organization_id AND r.id = ti.run_id
+             WHERE ti.organization_id = #{organizationId}
+               AND ti.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND ti.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND r.initiated_by_member_id = #{ownerId}</if>
+            ) AS tool_call_count,
+            (SELECT COUNT(*)
+             FROM approval a
+             JOIN action_request ar ON ar.organization_id = a.organization_id AND ar.id = a.action_request_id
+             JOIN customer c ON c.organization_id = ar.organization_id AND c.id = ar.customer_id
+             WHERE a.organization_id = #{organizationId}
+               AND a.requested_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND a.requested_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND (a.requested_by_member_id = #{ownerId} OR c.owner_member_id = #{ownerId})</if>
+            ) AS approval_requested_count,
+            (SELECT COUNT(*)
+             FROM approval a
+             JOIN action_request ar ON ar.organization_id = a.organization_id AND ar.id = a.action_request_id
+             JOIN customer c ON c.organization_id = ar.organization_id AND c.id = ar.customer_id
+             WHERE a.organization_id = #{organizationId}
+               AND a.status = 'APPROVED'
+               AND a.requested_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND a.requested_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND (a.requested_by_member_id = #{ownerId} OR c.owner_member_id = #{ownerId})</if>
+            ) AS approval_approved_count,
+            (SELECT COUNT(*)
+             FROM approval a
+             JOIN action_request ar ON ar.organization_id = a.organization_id AND ar.id = a.action_request_id
+             JOIN customer c ON c.organization_id = ar.organization_id AND c.id = ar.customer_id
+             WHERE a.organization_id = #{organizationId}
+               AND a.status = 'REJECTED'
+               AND a.requested_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND a.requested_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND (a.requested_by_member_id = #{ownerId} OR c.owner_member_id = #{ownerId})</if>
+            ) AS approval_rejected_count,
+            (SELECT COALESCE(SUM(COALESCE(mc.input_tokens, 0) + COALESCE(mc.output_tokens, 0)), 0)
+             FROM model_call mc
+             WHERE mc.organization_id = #{organizationId}
+               AND mc.status = 'SUCCEEDED'
+               AND mc.started_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND mc.started_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND mc.member_id = #{ownerId}</if>
+            ) AS total_tokens,
+            (SELECT COALESCE(SUM(COALESCE(mc.input_tokens, 0)), 0)
+             FROM model_call mc
+             WHERE mc.organization_id = #{organizationId}
+               AND mc.status = 'SUCCEEDED'
+               AND mc.started_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND mc.started_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND mc.member_id = #{ownerId}</if>
+            ) AS input_tokens,
+            (SELECT COALESCE(SUM(COALESCE(mc.output_tokens, 0)), 0)
+             FROM model_call mc
+             WHERE mc.organization_id = #{organizationId}
+               AND mc.status = 'SUCCEEDED'
+               AND mc.started_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND mc.started_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND mc.member_id = #{ownerId}</if>
+            ) AS output_tokens,
+            (SELECT ROUND(AVG(EXTRACT(EPOCH FROM (r.completed_at - r.started_at)) * 1000))::bigint
+             FROM agent_run r
+             WHERE r.organization_id = #{organizationId}
+               AND r.started_at IS NOT NULL
+               AND r.completed_at IS NOT NULL
+               AND r.completed_at &gt;= r.started_at
+               AND r.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND r.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND r.initiated_by_member_id = #{ownerId}</if>
+            ) AS avg_run_duration_ms,
+            (SELECT single_currency_cost FROM cost_summary) AS model_cost_amount,
+            (SELECT single_currency_code FROM cost_summary) AS cost_currency,
+            (SELECT COALESCE(currency_cnt, 0) FROM cost_summary) AS cost_currency_count
+    </select>
+
+    <select id="selectModelCostByCurrency" resultMap="CurrencyCostMap">
+        SELECT COALESCE(UPPER(NULLIF(BTRIM(mc.cost_currency), '')), 'UNKNOWN') AS currency,
+               SUM(mc.estimated_cost) AS amount,
+               COUNT(*) AS call_count
+        FROM model_call mc
+        WHERE mc.organization_id = #{organizationId}
+          AND mc.status = 'SUCCEEDED'
+          AND mc.estimated_cost IS NOT NULL
+          AND mc.started_at &gt;= CAST(#{startInstant} AS timestamptz)
+          AND mc.started_at &lt; CAST(#{endInstant} AS timestamptz)
+          <if test="ownerId != null">AND mc.member_id = #{ownerId}</if>
+        GROUP BY 1
+        ORDER BY 1 ASC
+    </select>
+
+    <select id="selectOutreachMetrics" resultMap="OutreachMetricsMap">
+        WITH sent_cohort AS (
+            SELECT m.id,
+                   m.thread_id,
+                   m.occurred_at
+            FROM mail_message m
+            WHERE m.organization_id = #{organizationId}
+              AND m.direction = 'OUTBOUND'
+              AND m.status = 'SENT'
+              AND m.occurred_at &gt;= CAST(#{startInstant} AS timestamptz)
+              AND m.occurred_at &lt; CAST(#{endInstant} AS timestamptz)
+              <if test="ownerId != null">AND m.owner_member_id = #{ownerId}</if>
+        )
+        SELECT
+            (SELECT COUNT(*)
+             FROM follow_up f
+             WHERE f.organization_id = #{organizationId}
+               AND f.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND f.created_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND f.owner_member_id = #{ownerId}</if>
+            ) AS follow_up_created_count,
+            (SELECT COUNT(*)
+             FROM follow_up f
+             WHERE f.organization_id = #{organizationId}
+               AND f.status = 'COMPLETED'
+               AND f.completed_at IS NOT NULL
+               AND f.completed_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND f.completed_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND f.owner_member_id = #{ownerId}</if>
+            ) AS follow_up_completed_count,
+            (SELECT COUNT(*) FROM sent_cohort) AS successful_outreach_count,
+            (SELECT COUNT(DISTINCT sc.id)
+             FROM sent_cohort sc
+             WHERE EXISTS (
+                 SELECT 1
+                 FROM mail_message inbound
+                 WHERE inbound.organization_id = #{organizationId}
+                   AND inbound.thread_id = sc.thread_id
+                   AND inbound.direction = 'INBOUND'
+                   AND inbound.status IN ('RECEIVED', 'HANDLED', 'REPLIED')
+                   AND inbound.occurred_at &gt; sc.occurred_at
+             )
+            ) AS replied_outreach_count,
+            (SELECT COUNT(DISTINCT inbound.id)
+             FROM mail_message inbound
+             WHERE inbound.organization_id = #{organizationId}
+               AND inbound.direction = 'INBOUND'
+               AND inbound.status IN ('RECEIVED', 'HANDLED', 'REPLIED')
+               AND inbound.occurred_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND inbound.occurred_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND inbound.owner_member_id = #{ownerId}</if>
+               AND EXISTS (
+                   SELECT 1
+                   FROM mail_message outbound
+                   WHERE outbound.organization_id = inbound.organization_id
+                     AND outbound.thread_id = inbound.thread_id
+                     AND outbound.direction = 'OUTBOUND'
+                     AND outbound.status = 'SENT'
+                     AND outbound.occurred_at &lt;= inbound.occurred_at
+               )
+            ) AS valid_reply_count
+    </select>
+
+    <!--
+        统一可追溯漏斗队列（Cohort）：
+        以区间内合法权限范围的 (run_id, customer_id) 去重实体作为漏斗统计对象，
+        绝不直接拿 agent_run.processed_count 替代去重后的机会数，确保 5 个阶段单调递减且权限范围完全一致。
+    -->
+    <sql id="FunnelCohortCte">
+        WITH scoped_runs AS (
+            SELECT r.id, r.created_at
+            FROM agent_run r
+            WHERE r.organization_id = #{organizationId}
+              AND r.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+              AND r.created_at &lt; CAST(#{endInstant} AS timestamptz)
+            <if test="ownerId != null">
+              AND r.initiated_by_member_id = #{ownerId}
+            </if>
+        ),
+        identified_targets AS (
+            SELECT src.run_id,
+                   src.customer_id,
+                   MIN(src.occurred_at) AS identified_at
+            FROM (
+                SELECT f.source_run_id AS run_id,
+                       f.customer_id,
+                       f.created_at AS occurred_at
+                FROM follow_up f
+                JOIN scoped_runs sr ON sr.id = f.source_run_id
+                JOIN customer c
+                  ON c.organization_id = f.organization_id
+                 AND c.id = f.customer_id
+                 AND c.deleted_at IS NULL
+                WHERE f.organization_id = #{organizationId}
+                <if test="ownerId != null">
+                  AND (f.owner_member_id = #{ownerId} OR c.owner_member_id = #{ownerId})
+                </if>
+                UNION ALL
+                SELECT ar.run_id,
+                       ar.customer_id,
+                       ar.created_at AS occurred_at
+                FROM action_request ar
+                JOIN scoped_runs sr ON sr.id = ar.run_id
+                JOIN customer c
+                  ON c.organization_id = ar.organization_id
+                 AND c.id = ar.customer_id
+                 AND c.deleted_at IS NULL
+                WHERE ar.organization_id = #{organizationId}
+                <if test="ownerId != null">
+                  AND (ar.requested_by_member_id = #{ownerId} OR c.owner_member_id = #{ownerId})
+                </if>
+            ) src
+            GROUP BY src.run_id, src.customer_id
+        ),
+        cohort AS (
+            SELECT it.run_id,
+                   it.customer_id,
+                   c.name AS customer_name,
+                   c.owner_member_id,
+                   COALESCE(u.display_name, '未分配') AS owner_name,
+                   it.identified_at,
+                   act.action_request_id,
+                   act.action_type,
+                   act.approval_id,
+                   act.approval_status,
+                   act.approved_at,
+                   act.mail_message_id,
+                   act.mail_subject,
+                   act.sent_at,
+                   act.replied_at
+            FROM identified_targets it
+            JOIN customer c
+              ON c.organization_id = #{organizationId}
+             AND c.id = it.customer_id
+             AND c.deleted_at IS NULL
+            LEFT JOIN organization_member om
+              ON om.organization_id = c.organization_id
+             AND om.id = c.owner_member_id
+            LEFT JOIN app_user u ON u.id = om.user_id
+            LEFT JOIN LATERAL (
+                SELECT ar.id AS action_request_id,
+                       ar.action_type,
+                       app.id AS approval_id,
+                       app.status AS approval_status,
+                       app.decided_at AS approved_at,
+                       sent_mail.id AS mail_message_id,
+                       sent_mail.subject AS mail_subject,
+                       sent_mail.occurred_at AS sent_at,
+                       reply_mail.occurred_at AS replied_at
+                FROM action_request ar
+                LEFT JOIN approval app
+                  ON app.organization_id = ar.organization_id
+                 AND app.action_request_id = ar.id
+                LEFT JOIN LATERAL (
+                    SELECT m.id, m.subject, m.thread_id, m.occurred_at
+                    FROM mail_message m
+                    WHERE m.organization_id = ar.organization_id
+                      AND m.action_request_id = ar.id
+                      AND m.direction = 'OUTBOUND'
+                      AND m.status = 'SENT'
+                    ORDER BY m.occurred_at ASC
+                    LIMIT 1
+                ) sent_mail ON ar.status = 'SUCCEEDED' AND app.status = 'APPROVED'
+                LEFT JOIN LATERAL (
+                    SELECT inbound.occurred_at
+                    FROM mail_message inbound
+                    WHERE inbound.organization_id = ar.organization_id
+                      AND inbound.thread_id = sent_mail.thread_id
+                      AND inbound.direction = 'INBOUND'
+                      AND inbound.status IN ('RECEIVED', 'HANDLED', 'REPLIED')
+                      AND inbound.occurred_at &gt; sent_mail.occurred_at
+                    ORDER BY inbound.occurred_at ASC
+                    LIMIT 1
+                ) reply_mail ON sent_mail.id IS NOT NULL
+                WHERE ar.organization_id = #{organizationId}
+                  AND ar.run_id = it.run_id
+                  AND ar.customer_id = it.customer_id
+                ORDER BY (reply_mail.occurred_at IS NOT NULL) DESC,
+                         (sent_mail.id IS NOT NULL) DESC,
+                         (app.status = 'APPROVED') DESC,
+                         ar.created_at DESC
+                LIMIT 1
+            ) act ON true
+        )
+    </sql>
+
+    <select id="selectFunnelCounts" resultMap="FunnelCountsMap">
+        <include refid="FunnelCohortCte" />
+        SELECT
+            (SELECT COUNT(*) FROM cohort) AS opportunities_identified,
+            (SELECT COUNT(*) FROM cohort WHERE action_request_id IS NOT NULL) AS suggestions_created,
+            (SELECT COUNT(*) FROM cohort WHERE approval_status = 'APPROVED') AS approvals_approved,
+            (SELECT COUNT(*) FROM cohort WHERE approval_status = 'APPROVED' AND sent_at IS NOT NULL) AS outreach_sent,
+            (SELECT COUNT(*) FROM cohort WHERE approval_status = 'APPROVED' AND sent_at IS NOT NULL AND replied_at IS NOT NULL) AS customer_replied,
+            (SELECT COUNT(*)
+             FROM mail_message m
+             WHERE m.organization_id = #{organizationId}
+               AND m.direction = 'OUTBOUND'
+               AND m.status = 'SENT'
+               AND m.action_request_id IS NULL
+               AND m.occurred_at &gt;= CAST(#{startInstant} AS timestamptz)
+               AND m.occurred_at &lt; CAST(#{endInstant} AS timestamptz)
+               <if test="ownerId != null">AND m.owner_member_id = #{ownerId}</if>
+            ) AS excluded_unlinked_outreach
+    </select>
+
+    <select id="selectFunnelDetails" resultMap="FunnelDetailMap">
+        <include refid="FunnelCohortCte" />
+        SELECT run_id,
+               customer_id,
+               customer_name,
+               owner_member_id,
+               owner_name,
+               action_request_id,
+               action_type,
+               approval_id,
+               approval_status,
+               approved_at,
+               mail_message_id,
+               mail_subject,
+               sent_at,
+               replied_at,
+               COALESCE(replied_at, sent_at, approved_at, identified_at) AS occurred_at
+        FROM cohort
+        WHERE 1 = 1
+        <choose>
+            <when test="stage == 'SUGGESTED'">
+              AND action_request_id IS NOT NULL
+            </when>
+            <when test="stage == 'APPROVED'">
+              AND approval_status = 'APPROVED'
+            </when>
+            <when test="stage == 'SENT'">
+              AND approval_status = 'APPROVED'
+              AND sent_at IS NOT NULL
+            </when>
+            <when test="stage == 'REPLIED'">
+              AND approval_status = 'APPROVED'
+              AND sent_at IS NOT NULL
+              AND replied_at IS NOT NULL
+            </when>
+            <otherwise>
+              AND customer_id IS NOT NULL
+            </otherwise>
+        </choose>
+        ORDER BY occurred_at DESC, customer_name ASC
+    </select>
+
+    <select id="selectDailyTrends" resultMap="TrendMap">
+        WITH days AS (
+            SELECT generate_series(CAST(#{startDate} AS date), CAST(#{endDate} AS date), INTERVAL '1 day')::date AS bucket_date
+        ),
+        outreach_by_day AS (
+            SELECT (m.occurred_at AT TIME ZONE #{timezone})::date AS bucket_date,
+                   COUNT(*) AS cnt
+            FROM mail_message m
+            WHERE m.organization_id = #{organizationId}
+              AND m.direction = 'OUTBOUND'
+              AND m.status = 'SENT'
+              AND m.occurred_at &gt;= CAST(#{startInstant} AS timestamptz)
+              AND m.occurred_at &lt; CAST(#{endInstant} AS timestamptz)
+              <if test="ownerId != null">AND m.owner_member_id = #{ownerId}</if>
+            GROUP BY 1
+        ),
+        reply_by_day AS (
+            SELECT (inbound.occurred_at AT TIME ZONE #{timezone})::date AS bucket_date,
+                   COUNT(DISTINCT inbound.id) AS cnt
+            FROM mail_message inbound
+            WHERE inbound.organization_id = #{organizationId}
+              AND inbound.direction = 'INBOUND'
+              AND inbound.status IN ('RECEIVED', 'HANDLED', 'REPLIED')
+              AND inbound.occurred_at &gt;= CAST(#{startInstant} AS timestamptz)
+              AND inbound.occurred_at &lt; CAST(#{endInstant} AS timestamptz)
+              <if test="ownerId != null">AND inbound.owner_member_id = #{ownerId}</if>
+              AND EXISTS (
+                  SELECT 1
+                  FROM mail_message outbound
+                  WHERE outbound.organization_id = inbound.organization_id
+                    AND outbound.thread_id = inbound.thread_id
+                    AND outbound.direction = 'OUTBOUND'
+                    AND outbound.status = 'SENT'
+                    AND outbound.occurred_at &lt;= inbound.occurred_at
+              )
+            GROUP BY 1
+        ),
+        runs_by_day AS (
+            SELECT (r.created_at AT TIME ZONE #{timezone})::date AS bucket_date,
+                   COUNT(*) AS cnt
+            FROM agent_run r
+            WHERE r.organization_id = #{organizationId}
+              AND r.created_at &gt;= CAST(#{startInstant} AS timestamptz)
+              AND r.created_at &lt; CAST(#{endInstant} AS timestamptz)
+              <if test="ownerId != null">AND r.initiated_by_member_id = #{ownerId}</if>
+            GROUP BY 1
+        ),
+        won_by_day AS (
+            SELECT (COALESCE(o.closed_at, won_evt.won_at) AT TIME ZONE #{timezone})::date AS bucket_date,
+                   COALESCE(SUM(o.amount), 0) AS amt
+            FROM opportunity o
+            JOIN customer c
+              ON c.organization_id = o.organization_id
+             AND c.id = o.customer_id
+             AND c.deleted_at IS NULL
+            LEFT JOIN LATERAL (
+                SELECT e.created_at AS won_at
+                FROM opportunity_event e
+                WHERE e.organization_id = o.organization_id
+                  AND e.opportunity_id = o.id
+                  AND e.to_stage = 'WON'
+                ORDER BY e.created_at DESC
+                LIMIT 1
+            ) won_evt ON o.closed_at IS NULL
+            WHERE o.organization_id = #{organizationId}
+              AND o.deleted_at IS NULL
+              AND o.status = 'WON'
+              AND UPPER(COALESCE(NULLIF(BTRIM(o.currency), ''), 'CNY')) = #{currency}
+              AND COALESCE(o.closed_at, won_evt.won_at) IS NOT NULL
+              AND COALESCE(o.closed_at, won_evt.won_at) &gt;= CAST(#{startInstant} AS timestamptz)
+              AND COALESCE(o.closed_at, won_evt.won_at) &lt; CAST(#{endInstant} AS timestamptz)
+              <if test="ownerId != null">AND o.owner_member_id = #{ownerId}</if>
+            GROUP BY 1
+        )
+        SELECT d.bucket_date,
+               COALESCE(ob.cnt, 0) AS outreach_sent_count,
+               COALESCE(rb.cnt, 0) AS valid_reply_count,
+               COALESCE(ab.cnt, 0) AS agent_run_count,
+               COALESCE(wb.amt, 0) AS won_amount
+        FROM days d
+        LEFT JOIN outreach_by_day ob ON ob.bucket_date = d.bucket_date
+        LEFT JOIN reply_by_day rb ON rb.bucket_date = d.bucket_date
+        LEFT JOIN runs_by_day ab ON ab.bucket_date = d.bucket_date
+        LEFT JOIN won_by_day wb ON wb.bucket_date = d.bucket_date
+        ORDER BY d.bucket_date ASC
+    </select>
+
+    <select id="selectModelUsageBreakdown" resultMap="ModelUsageMap">
+        SELECT mc.provider,
+               mc.model,
+               UPPER(NULLIF(BTRIM(mc.cost_currency), '')) AS cost_currency,
+               COUNT(*) AS call_count,
+               COALESCE(SUM(COALESCE(mc.input_tokens, 0) + COALESCE(mc.output_tokens, 0)), 0) AS total_tokens,
+               ROUND(AVG(mc.latency_ms))::bigint AS avg_latency_ms,
+               SUM(mc.estimated_cost) AS estimated_cost
+        FROM model_call mc
+        WHERE mc.organization_id = #{organizationId}
+          AND mc.status = 'SUCCEEDED'
+          AND mc.started_at &gt;= CAST(#{startInstant} AS timestamptz)
+          AND mc.started_at &lt; CAST(#{endInstant} AS timestamptz)
+          <if test="ownerId != null">AND mc.member_id = #{ownerId}</if>
+        GROUP BY mc.provider, mc.model, UPPER(NULLIF(BTRIM(mc.cost_currency), ''))
+        ORDER BY total_tokens DESC, call_count DESC
+    </select>
+
+</mapper>

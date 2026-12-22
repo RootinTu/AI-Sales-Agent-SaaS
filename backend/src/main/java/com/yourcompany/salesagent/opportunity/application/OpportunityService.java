@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.auth.security.BusinessAccess;
 import com.yourcompany.salesagent.opportunity.api.*;
 import com.yourcompany.salesagent.opportunity.domain.OpportunityStage;
 import com.yourcompany.salesagent.opportunity.infrastructure.*;
@@ -32,6 +33,7 @@ public class OpportunityService {
 	}
 	@Transactional
 	public OpportunityResponse create(AuthPrincipal actor, OpportunityUpsertRequest input) {
+		BusinessAccess.requireWriter(actor);
 		validateReferences(actor, input);
 		var id = UUID.randomUUID();
 		var now = clock.instant();
@@ -41,6 +43,7 @@ public class OpportunityService {
 	}
 	@Transactional
 	public OpportunityResponse update(AuthPrincipal actor, UUID id, OpportunityUpsertRequest input) {
+		BusinessAccess.requireWriter(actor);
 		var row = require(actor, id);
 		requireOpen(row);
 		if (!row.getCustomerId().equals(input.customerId())) throw new OpportunityWorkflowException("商机关联客户不能更换");
@@ -54,6 +57,7 @@ public class OpportunityService {
 	}
 	@Transactional
 	public OpportunityResponse changeStage(AuthPrincipal actor, UUID id, OpportunityStageRequest input) {
+		BusinessAccess.requireWriter(actor);
 		var row = require(actor, id);
 		requireOpen(row);
 		if (row.getStage() == input.stage()) throw new OpportunityWorkflowException("商机已经处于该阶段");

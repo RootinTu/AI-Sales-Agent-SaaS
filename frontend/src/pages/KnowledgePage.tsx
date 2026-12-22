@@ -86,7 +86,7 @@ export function KnowledgePage() {
   const hasPendingVectors = docs.some((doc) => doc.status === 'READY' && doc.enabled && doc.chunkCount > 0 && (doc.embeddedChunkCount ?? 0) < doc.chunkCount)
 
   return <section className="module-page knowledge-page">
-    <DemoPageHeader demo={guest} title="企业知识库" description="汇集产品资料、销售方法与团队经验。" actions={<button className="button button-primary" disabled={readOnly} onClick={() => { save.reset(); setEditor('new') }}><Plus size={16} />新增资料</button>} />
+    <DemoPageHeader source={guest ? 'DEMO' : 'LIVE'} title="企业知识库" description="汇集产品资料、销售方法与团队经验。" actions={<button className="button button-primary" disabled={readOnly} onClick={() => { save.reset(); setEditor('new') }}><Plus size={16} />新增资料</button>} />
     <div className="knowledge-tabs" role="tablist" aria-label="知识库视图"><button role="tab" aria-selected={tab === 'DOCUMENTS'} onClick={() => setTab('DOCUMENTS')}><BookOpen size={17} />资料库</button><button role="tab" aria-selected={tab === 'ASK'} onClick={() => setTab('ASK')}><MagnifyingGlass size={17} />知识问答</button></div>
     {notice && <div className="crm-inline-notice" role="status">{notice}<button onClick={() => setNotice('')}>关闭</button></div>}
     {tab === 'DOCUMENTS' ? <section className="knowledge-library" aria-label="资料库">

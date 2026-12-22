@@ -199,7 +199,7 @@ export const featureGuides: FeatureGuide[] = [
   },
   {
     id: 'analytics', title: '效果分析与统计口径', heading: '效果分析', path: '/app/analytics', group: 'AI 与协作',
-    summary: '理解触达、回复、建议采纳与时间成本的统计含义。', prerequisite: '当前页面为演示数据，尚未接入完整正式统计。', guestNote: '可浏览指标、趋势、漏斗与计算口径。',
+    summary: '理解触达、回复、建议采纳与时间成本的统计含义。', prerequisite: '登录正式账号后展示当前组织真实统计与漏斗；游客模式展示演示数据。', guestNote: '可浏览指标、趋势、漏斗与计算口径。',
     steps: [
       { title: '阅读整体效果指标', target: '.analytics-stats', description: '查看节省时间、触达量、有效回复率和投入产出比。金额或工时相关指标应结合页面展示的估算口径理解。', result: '知道每个指标试图衡量什么。' },
       { title: '查看触达趋势', target: '.chart-panel', description: '柱状图展示每日客户触达分布，用于比较哪些日期更活跃。当前为预设演示趋势。', result: '识别触达量的时间分布。' },

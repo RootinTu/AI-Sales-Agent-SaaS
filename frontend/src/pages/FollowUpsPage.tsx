@@ -61,7 +61,7 @@ export function FollowUpsPage() {
 
   return (
     <section className="module-page follow-up-page">
-      <DemoPageHeader title="跟进任务" description="安排客户沟通，处理到期待办与主动跟进建议。" demo={isGuest} actions={<>
+      <DemoPageHeader title="跟进任务" description="安排客户沟通，处理到期待办与主动跟进建议。" source={isGuest ? 'DEMO' : 'LIVE'} actions={<>
         <button className="button button-secondary" type="button" onClick={() => setRulesOpen(true)}><GearSix size={16} />自动跟进</button>
         <button className="button button-primary" type="button" disabled={!writable} title={!writable ? '当前账号为只读模式' : undefined} onClick={() => { save.reset(); setEditor('create') }}><Plus size={16} />新建任务</button>
       </>} />

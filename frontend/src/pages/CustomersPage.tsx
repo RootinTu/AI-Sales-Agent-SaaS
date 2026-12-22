@@ -1,6 +1,7 @@
 import {
   CaretLeft,
   CaretRight,
+  DownloadSimple,
   MagnifyingGlass,
   PencilSimple,
   Eye,
@@ -15,6 +16,7 @@ import { useDeferredValue, useState } from 'react'
 import {
   createCustomer,
   deleteCustomer,
+  exportCustomers,
   getCustomer,
   getCustomerMetrics,
   getCustomerOwners,
@@ -25,6 +27,7 @@ import {
   updateCustomer,
 } from '../api/customers-api'
 import { CustomerDrawer } from '../components/customers/CustomerDrawer'
+import { CustomerImportModal } from '../components/customers/CustomerImportModal'
 import { SelectField } from '../components/forms/SelectField'
 import { DemoPageHeader } from '../components/layout/DemoPageHeader'
 import { useAuth, useIsGuest } from '../auth/use-auth'
@@ -83,6 +86,9 @@ export function CustomersPage() {
   const [stage, setStage] = useState('')
   const [page, setPage] = useState(0)
   const [drawer, setDrawer] = useState<DrawerState | null>(null)
+  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
 
   const customersQuery = useQuery({
     queryKey: ['customers', deferredQuery, stage, page],
@@ -141,18 +147,62 @@ export function CustomersPage() {
     setDrawer({ mode: 'edit', customerId: customer.id })
   }
 
+  async function handleExport(format: 'xlsx' | 'csv') {
+    setExportError(null)
+    setExporting(true)
+    try {
+      await exportCustomers({
+        query: deferredQuery,
+        stage: stage ? stage as CustomerStage : undefined,
+        status: 'ACTIVE',
+      }, format)
+    }
+    catch (error) {
+      setExportError(error instanceof Error ? error.message : '导出客户列表失败')
+    }
+    finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <section className="module-page">
       <DemoPageHeader
+        source={isGuest ? 'DEMO' : 'LIVE'}
         title="客户"
         description="统一查看企业、联系人、商机阶段与下一步动作。"
         actions={(
           <>
-            <button className="button button-secondary" type="button" disabled title="将在客户导入迭代开放"><UploadSimple size={16} />导入客户</button>
+            <button
+              className="button button-secondary"
+              type="button"
+              disabled={isGuest || exporting}
+              title={isGuest ? '游客模式不能导出真实客户报表' : '按当前筛选导出全部授权客户'}
+              onClick={() => void handleExport('xlsx')}
+            >
+              <DownloadSimple size={16} />{exporting ? '导出中…' : '导出客户'}
+            </button>
+            <button
+              className="button button-secondary"
+              type="button"
+              disabled={readOnly}
+              title={isGuest ? '游客模式不能批量导入客户' : readOnly ? '只读角色不能导入客户' : '通过 Excel / CSV 批量导入客户'}
+              onClick={() => setImportModalOpen(true)}
+            >
+              <UploadSimple size={16} />导入客户
+            </button>
             <button className="button button-primary" type="button" disabled={readOnly} title={isGuest ? '游客模式不能添加客户' : undefined} onClick={() => { saveMutation.reset(); setDrawer({ mode: 'create' }) }}><Plus size={16} />添加客户</button>
           </>
         )}
       />
+
+      {exportError ? (
+        <div className="customer-query-state is-error">
+          <WarningCircle size={18} />
+          <strong>客户导出失败</strong>
+          <span>{exportError}</span>
+        </div>
+      ) : null}
 
       <div className="module-stat-grid" aria-label="客户指标">
         <div><span>客户总数</span><strong>{metrics?.total ?? '—'}</strong><small>{isGuest ? '来自演示数据' : '来自当前组织的实时数据'}</small></div>
@@ -236,6 +286,20 @@ export function CustomersPage() {
           onDelete={canDelete && selectedCustomerQuery.data ? () => deleteMutation.mutate(selectedCustomerQuery.data!) : undefined}
           deleting={deleteMutation.isPending}
           deleteError={deleteMutation.error?.message}
+        />
+      ) : null}
+
+      {importModalOpen ? (
+        <CustomerImportModal
+          onClose={() => setImportModalOpen(false)}
+          onImported={() => {
+            void Promise.all([
+              queryClient.invalidateQueries({ queryKey: ['customers'] }),
+              queryClient.invalidateQueries({ queryKey: ['customer-metrics'] }),
+              queryClient.invalidateQueries({ queryKey: ['forecast'] }),
+              queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+            ])
+          }}
         />
       ) : null}
     </section>

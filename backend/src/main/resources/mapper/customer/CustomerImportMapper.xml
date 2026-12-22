@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.yourcompany.salesagent.customer.infrastructure.CustomerImportMapper">
+
+    <resultMap id="ImportMemberMap" type="com.yourcompany.salesagent.customer.infrastructure.ImportMemberCandidateRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="display_name" javaType="java.lang.String" />
+            <arg column="email" javaType="java.lang.String" />
+            <arg column="role" javaType="java.lang.String" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="ExistingCustomerMap" type="com.yourcompany.salesagent.customer.infrastructure.ExistingCustomerDuplicateRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="name" javaType="java.lang.String" />
+            <arg column="website" javaType="java.lang.String" />
+            <arg column="industry" javaType="java.lang.String" />
+            <arg column="employee_range" javaType="java.lang.String" />
+            <arg column="stage" javaType="java.lang.String" />
+            <arg column="status" javaType="java.lang.String" />
+            <arg column="source" javaType="java.lang.String" />
+            <arg column="owner_member_id" javaType="java.util.UUID" />
+            <arg column="owner_name" javaType="java.lang.String" />
+            <arg column="score" javaType="java.lang.Integer" />
+            <arg column="estimated_value" javaType="java.math.BigDecimal" />
+            <arg column="next_action" javaType="java.lang.String" />
+            <arg column="next_follow_up_at" javaType="java.time.Instant" />
+            <arg column="version" javaType="_long" />
+            <arg column="primary_contact_name" javaType="java.lang.String" />
+            <arg column="primary_contact_email" javaType="java.lang.String" />
+            <arg column="primary_contact_phone" javaType="java.lang.String" />
+        </constructor>
+    </resultMap>
+
+    <resultMap id="CustomerImportJobMap" type="com.yourcompany.salesagent.customer.infrastructure.CustomerImportJobRow">
+        <constructor>
+            <idArg column="id" javaType="java.util.UUID" />
+            <arg column="organization_id" javaType="java.util.UUID" />
+            <arg column="created_by_member_id" javaType="java.util.UUID" />
+            <arg column="filename" javaType="java.lang.String" />
+            <arg column="file_sha256" javaType="java.lang.String" />
+            <arg column="status" javaType="java.lang.String" />
+            <arg column="total_rows" javaType="_int" />
+            <arg column="valid_rows" javaType="_int" />
+            <arg column="exact_duplicate_rows" javaType="_int" />
+            <arg column="suspected_duplicate_rows" javaType="_int" />
+            <arg column="error_rows" javaType="_int" />
+            <arg column="imported_count" javaType="_int" />
+            <arg column="updated_count" javaType="_int" />
+            <arg column="skipped_count" javaType="_int" />
+            <arg column="failed_count" javaType="_int" />
+            <arg column="preview_payload" javaType="java.util.Map" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler" />
+            <arg column="result_summary" javaType="java.util.Map" typeHandler="com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler" />
+            <arg column="confirm_idempotency_key" javaType="java.lang.String" />
+            <arg column="confirm_request_hash" javaType="java.lang.String" />
+            <arg column="lease_expires_at" javaType="java.time.Instant" />
+            <arg column="created_at" javaType="java.time.Instant" />
+            <arg column="confirmed_at" javaType="java.time.Instant" />
+            <arg column="completed_at" javaType="java.time.Instant" />
+            <arg column="expires_at" javaType="java.time.Instant" />
+            <arg column="version" javaType="_long" />
+        </constructor>
+    </resultMap>
+
+    <select id="selectActiveMembers" resultMap="ImportMemberMap">
+        SELECT m.id,
+               u.display_name,
+               u.email::text AS email,
+               m.role
+        FROM organization_member m
+        JOIN app_user u ON u.id = m.user_id
+        WHERE m.organization_id = #{organizationId}
+          AND m.status = 'ACTIVE'
+          AND u.status = 'ACTIVE'
+        ORDER BY u.display_name ASC
+    </select>
+
+    <!--
+        score / estimatedValue / nextAction 均存储在 customer.attributes JSONB 中（与 CustomerService.apply 保持完全一致），
+        严禁直接引用不存在的 c.score / c.estimated_value / c.next_action 列。
+    -->
+    <select id="selectExistingCustomersForDuplicateCheck" resultMap="ExistingCustomerMap">
+        SELECT c.id,
+               c.name,
+               c.website,
+               c.industry,
+               c.employee_range,
+               c.stage,
+               c.status,
+               c.source,
+               c.owner_member_id,
+               u.display_name AS owner_name,
+               CASE WHEN c.attributes -&gt;&gt; 'score' ~ '^-?[0-9]+$'
+                    THEN (c.attributes -&gt;&gt; 'score')::integer
+                    ELSE NULL
+               END AS score,
+               CASE WHEN c.attributes -&gt;&gt; 'estimatedValue' ~ '^-?[0-9]+(\.[0-9]+)?$'
+                    THEN (c.attributes -&gt;&gt; 'estimatedValue')::numeric
+                    ELSE NULL
+               END AS estimated_value,
+               NULLIF(BTRIM(c.attributes -&gt;&gt; 'nextAction'), '') AS next_action,
+               c.next_follow_up_at,
+               c.version,
+               contact.full_name AS primary_contact_name,
+               contact.email::text AS primary_contact_email,
+               contact.phone AS primary_contact_phone
+        FROM customer c
+        LEFT JOIN organization_member m
+          ON m.organization_id = c.organization_id
+         AND m.id = c.owner_member_id
+        LEFT JOIN app_user u ON u.id = m.user_id
+        LEFT JOIN customer_contact contact
+          ON contact.organization_id = c.organization_id
+         AND contact.customer_id = c.id
+         AND contact.is_primary = true
+         AND contact.deleted_at IS NULL
+        WHERE c.organization_id = #{organizationId}
+          AND c.deleted_at IS NULL
+    </select>
+
+    <!-- 同组织导入事务级咨询锁，串行化并发导入任务的实时查重与写入窗口，防止多任务竞态创建重复客户 -->
+    <select id="lockOrganizationForImport" resultType="java.lang.Integer">
+        SELECT 1
+        FROM (SELECT pg_advisory_xact_lock(hashtext('customer_import:' || CAST(#{organizationId} AS text)))) AS import_org_lock
+    </select>
+
+    <insert id="insertJob">
+        INSERT INTO customer_import_job (
+            id, organization_id, created_by_member_id, filename, file_sha256, status,
+            total_rows, valid_rows, exact_duplicate_rows, suspected_duplicate_rows, error_rows,
+            preview_payload, result_summary, created_at, expires_at, version
+        ) VALUES (
+            #{id}, #{organizationId}, #{createdByMemberId}, #{filename}, #{fileSha256}, 'PREVIEWED',
+            #{totalRows}, #{validRows}, #{exactDuplicateRows}, #{suspectedDuplicateRows}, #{errorRows},
+            CAST(#{previewPayload, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            '{}'::jsonb,
+            #{createdAt}, #{expiresAt}, 0
+        )
+    </insert>
+
+    <select id="selectJob" resultMap="CustomerImportJobMap">
+        SELECT id, organization_id, created_by_member_id, filename, file_sha256, status,
+               total_rows, valid_rows, exact_duplicate_rows, suspected_duplicate_rows, error_rows,
+               imported_count, updated_count, skipped_count, failed_count,
+               preview_payload, result_summary, confirm_idempotency_key,
+               confirm_request_hash, lease_expires_at,
+               created_at, confirmed_at, completed_at, expires_at, version
+        FROM customer_import_job
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+        LIMIT 1
+    </select>
+
+    <select id="selectJobByConfirmKey" resultMap="CustomerImportJobMap">
+        SELECT id, organization_id, created_by_member_id, filename, file_sha256, status,
+               total_rows, valid_rows, exact_duplicate_rows, suspected_duplicate_rows, error_rows,
+               imported_count, updated_count, skipped_count, failed_count,
+               preview_payload, result_summary, confirm_idempotency_key,
+               confirm_request_hash, lease_expires_at,
+               created_at, confirmed_at, completed_at, expires_at, version
+        FROM customer_import_job
+        WHERE organization_id = #{organizationId}
+          AND confirm_idempotency_key = #{confirmIdempotencyKey}
+        LIMIT 1
+    </select>
+
+    <update id="claimJobForConfirm">
+        UPDATE customer_import_job
+        SET status = 'PROCESSING',
+            confirm_idempotency_key = #{confirmIdempotencyKey},
+            confirm_request_hash = #{confirmRequestHash},
+            confirmed_at = #{now},
+            lease_expires_at = #{leaseExpiresAt},
+            version = version + 1
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+          AND status = 'PREVIEWED'
+          AND expires_at &gt; #{now}
+    </update>
+
+    <update id="refreshJobLease">
+        UPDATE customer_import_job
+        SET lease_expires_at = #{leaseExpiresAt}
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+          AND status = 'PROCESSING'
+    </update>
+
+    <update id="finishJob">
+        UPDATE customer_import_job
+        SET status = #{status},
+            imported_count = #{importedCount},
+            updated_count = #{updatedCount},
+            skipped_count = #{skippedCount},
+            failed_count = #{failedCount},
+            result_summary = CAST(#{resultSummary, typeHandler=com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler} AS jsonb),
+            completed_at = #{completedAt},
+            lease_expires_at = NULL,
+            version = version + 1
+        WHERE organization_id = #{organizationId}
+          AND id = #{id}
+          AND status = 'PROCESSING'
+    </update>
+
+    <!-- 仅回收租约已过期的僵尸 PROCESSING 任务（转为 FAILED），绝不删除正在执行的活跃 PROCESSING 任务 -->
+    <update id="reclaimExpiredProcessingJobs">
+        UPDATE customer_import_job
+        SET status = 'FAILED',
+            completed_at = #{now},
+            lease_expires_at = NULL,
+            result_summary = '{"message":"导入执行租约已超时，任务已标记失败并回收"}'::jsonb,
+            version = version + 1
+        WHERE status = 'PROCESSING'
+          AND lease_expires_at IS NOT NULL
+          AND lease_expires_at &lt;= #{now}
+    </update>
+
+    <!-- 严禁直接删除 PROCESSING 任务 -->
+    <delete id="deleteExpiredJobs">
+        DELETE FROM customer_import_job
+        WHERE status IN ('PREVIEWED', 'COMPLETED', 'FAILED', 'EXPIRED')
+          AND expires_at &lt;= #{now}
+    </delete>
+
+</mapper>

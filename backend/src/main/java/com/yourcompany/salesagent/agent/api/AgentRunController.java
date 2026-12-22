@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.yourcompany.salesagent.agent.application.SalesFollowUpAgentService;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
+import com.yourcompany.salesagent.auth.security.BusinessAccess;
 import com.yourcompany.salesagent.shared.api.PageResponse;
 
 import jakarta.validation.Valid;
@@ -60,7 +61,9 @@ public class AgentRunController {
 	public ResponseEntity<AgentRunResponse> run(
 			Authentication authentication,
 			@Valid @RequestBody(required = false) AgentRunCreateRequest request) {
-		var run = agentService.runNow(principal(authentication), request == null ? new AgentRunCreateRequest(null, null, null) : request);
+		var actor = principal(authentication);
+		BusinessAccess.requireWriter(actor);
+		var run = agentService.runNow(actor, request == null ? new AgentRunCreateRequest(null, null, null) : request);
 		return ResponseEntity.created(URI.create("/api/v1/agent-runs/" + run.id())).body(run);
 	}
 

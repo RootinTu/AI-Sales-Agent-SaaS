@@ -1,7 +1,8 @@
 import { CheckCircle, Desktop, FolderOpen, Plus, ShieldCheck, Trash, WarningCircle } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { isDesktopClient } from '../api/mcp-chat-api'
+import { AuthContext } from '../auth/auth-context'
 import {
   DEFAULT_DESKTOP_CONTROL_POLICY,
   getDesktopAuditLogs,
@@ -26,22 +27,27 @@ const PRESET_APPS = [
 
 export function DesktopControlSettings() {
   const desktop = isDesktopClient()
+  const session = useContext(AuthContext)
+  const isGuest = session?.role === 'GUEST'
+  const isViewer = session?.role === 'VIEWER'
+  const readOnly = isGuest || isViewer
+  const canQueryLocal = desktop && !isGuest
   const queryClient = useQueryClient()
 
   const policyQuery = useQuery({
-    queryKey: ['desktop-control-policy'],
+    queryKey: ['desktop-control-policy', session?.memberId ?? 'local'],
     queryFn: getDesktopControlPolicy,
-    enabled: desktop,
+    enabled: canQueryLocal,
   })
   const healthQuery = useQuery({
-    queryKey: ['desktop-control-health'],
+    queryKey: ['desktop-control-health', session?.memberId ?? 'local'],
     queryFn: getDesktopControlHealth,
-    enabled: desktop,
+    enabled: canQueryLocal,
   })
   const auditsQuery = useQuery({
-    queryKey: ['desktop-control-audits'],
+    queryKey: ['desktop-control-audits', session?.memberId ?? 'local'],
     queryFn: () => getDesktopAuditLogs(20),
-    enabled: desktop,
+    enabled: canQueryLocal,
   })
 
   const [editedDraft, setEditedDraft] = useState<DesktopControlPolicy | null>(null)
@@ -58,7 +64,12 @@ export function DesktopControlSettings() {
   }
 
   const saveMutation = useMutation({
-    mutationFn: (policy: DesktopControlPolicy) => saveDesktopControlPolicy(policy),
+    mutationFn: (policy: DesktopControlPolicy) => {
+      if (readOnly) {
+        return Promise.reject(new Error(isGuest ? '游客模式为只读演示，禁止修改本机安全策略。' : '只读成员禁止修改本机安全策略。'))
+      }
+      return saveDesktopControlPolicy(policy)
+    },
     onSuccess: (saved) => {
       setEditedDraft(saved)
       setSaveMessage('本机操控策略已保存并即时生效。')
@@ -71,7 +82,12 @@ export function DesktopControlSettings() {
   })
 
   const scanMutation = useMutation({
-    mutationFn: listRunningDesktopApps,
+    mutationFn: () => {
+      if (readOnly) {
+        return Promise.reject(new Error(isGuest ? '游客模式为只读演示，禁止扫描本机运行应用。' : '只读成员禁止扫描本机运行应用。'))
+      }
+      return listRunningDesktopApps()
+    },
     onSuccess: (items) => {
       setScanError('')
       setScannedApps(items.map((line) => line.split(' -- ')[0]?.trim()).filter(Boolean))
@@ -163,27 +179,39 @@ export function DesktopControlSettings() {
             仅授权白名单内的桌面应用与文件夹可供自主 Agent 操作；所有写入/改文档均受人工审核保护，且支持置顶悬浮急停。
           </p>
         </div>
-        <span className={`status-badge ${draft.enabled ? 'status-success' : 'status-muted'}`}>
-          {draft.enabled ? <CheckCircle size={11} /> : null}
-          {draft.enabled ? '已开启' : '默认关闭'}
+        <span className={`status-badge ${readOnly ? 'status-muted' : draft.enabled ? 'status-success' : 'status-muted'}`}>
+          {!readOnly && draft.enabled ? <CheckCircle size={11} /> : null}
+          {isGuest ? '游客只读' : isViewer ? '只读成员' : draft.enabled ? '已开启' : '默认关闭'}
         </span>
       </div>
 
       <div className="settings-form">
+        {readOnly ? (
+          <div className="entitlement-preview-banner" role="status" style={{ marginBottom: 16 }}>
+            <span className="entitlement-preview-badge">{isGuest ? '游客只读' : '只读权限'}</span>
+            <span>
+              {isGuest
+                ? '游客模式为只读演示态，已阻断读取其他账号本机策略与审计日志，且禁止修改本机安全策略；请登录正式账号后配置。'
+                : '当前账号为只读成员（VIEWER），仅可查看本机操控策略，禁止修改与保存。'}
+            </span>
+          </div>
+        ) : null}
         <div className="settings-hub-meta" style={{ marginBottom: 16 }}>
           <div>
             <span>本地操控引擎（Sidecar）</span>
             <strong>
-              {healthQuery.isPending
-                ? '检测中…'
-                : health?.sidecarAvailable
-                  ? (health.sidecarRunning ? '已内置 · 运行中' : '已内置 · 待命')
-                  : '未找到内置引擎'}
+              {isGuest
+                ? '游客模式已隐藏本机状态'
+                : healthQuery.isPending
+                  ? '检测中…'
+                  : health?.sidecarAvailable
+                    ? (health.sidecarRunning ? '已内置 · 运行中' : '已内置 · 待命')
+                    : '未找到内置引擎'}
             </strong>
           </div>
           <div>
             <span>已授权应用 / 目录</span>
-            <strong>{draft.allowedApps.length} 个应用 · {draft.allowedDirectories.length} 个目录</strong>
+            <strong>{isGuest ? '登录后查看' : `${draft.allowedApps.length} 个应用 · ${draft.allowedDirectories.length} 个目录`}</strong>
           </div>
         </div>
 
@@ -191,7 +219,9 @@ export function DesktopControlSettings() {
           <input
             type="checkbox"
             checked={draft.enabled}
+            disabled={readOnly}
             onChange={(event) => {
+              if (readOnly) return
               updateDraft((prev) => ({ ...prev, enabled: event.target.checked }))
               setSaveMessage('')
             }}
@@ -209,7 +239,9 @@ export function DesktopControlSettings() {
           <select
             id="desktop-approval-mode"
             value={draft.approvalMode}
+            disabled={readOnly}
             onChange={(event) => {
+              if (readOnly) return
               updateDraft((prev) => ({ ...prev, approvalMode: event.target.value as DesktopApprovalMode }))
               setSaveMessage('')
             }}
@@ -225,7 +257,7 @@ export function DesktopControlSettings() {
             <button
               type="button"
               className="button button-secondary"
-              disabled={scanMutation.isPending}
+              disabled={readOnly || scanMutation.isPending}
               onClick={() => scanMutation.mutate()}
             >
               {scanMutation.isPending ? '扫描中…' : '扫描当前运行应用'}
@@ -239,6 +271,7 @@ export function DesktopControlSettings() {
                   key={app.id}
                   type="button"
                   aria-pressed={active}
+                  disabled={readOnly}
                   className={`button ${active ? 'button-primary' : 'button-secondary'}`}
                   onClick={() => toggleApp(app.id)}
                 >
@@ -255,6 +288,7 @@ export function DesktopControlSettings() {
                     key={name}
                     type="button"
                     aria-pressed={active}
+                    disabled={readOnly}
                     className={`button ${active ? 'button-primary' : 'button-secondary'}`}
                     onClick={() => toggleApp(name)}
                   >
@@ -269,9 +303,10 @@ export function DesktopControlSettings() {
               type="text"
               placeholder="手动添加进程名，如 et.exe"
               value={customApp}
+              disabled={readOnly}
               onChange={(event) => setCustomApp(event.target.value)}
             />
-            <button type="button" className="button button-secondary" onClick={handleAddCustomApp}>
+            <button type="button" className="button button-secondary" disabled={readOnly} onClick={handleAddCustomApp}>
               <Plus size={14} /> 添加应用
             </button>
           </div>
@@ -296,9 +331,10 @@ export function DesktopControlSettings() {
               type="text"
               placeholder="输入授权文件夹绝对路径，例如 C:\\Users\\xx\\Documents\\报价模板"
               value={newDir}
+              disabled={readOnly}
               onChange={(event) => setNewDir(event.target.value)}
             />
-            <button type="button" className="button button-secondary" onClick={handleAddDirectory}>
+            <button type="button" className="button button-secondary" disabled={readOnly} onClick={handleAddDirectory}>
               <Plus size={14} /> 添加目录
             </button>
           </div>
@@ -321,6 +357,7 @@ export function DesktopControlSettings() {
                     type="button"
                     className="button button-secondary"
                     aria-label={`移除目录 ${dir}`}
+                    disabled={readOnly}
                     onClick={() => handleRemoveDirectory(dir)}
                   >
                     <Trash size={13} />
@@ -344,7 +381,8 @@ export function DesktopControlSettings() {
           <button
             type="button"
             className="button button-primary"
-            disabled={saveMutation.isPending}
+            disabled={readOnly || saveMutation.isPending}
+            title={isGuest ? '游客模式不能修改本机操控策略' : undefined}
             onClick={() => saveMutation.mutate(draft)}
           >
             {saveMutation.isPending ? '保存中…' : '保存本机操控策略'}
@@ -352,7 +390,10 @@ export function DesktopControlSettings() {
           <button
             type="button"
             className="button button-secondary"
+            disabled={isGuest}
+            title={isGuest ? '游客模式不能查看其他账号本机审计日志' : undefined}
             onClick={() => {
+              if (isGuest) return
               setShowAudits((v) => !v)
               void auditsQuery.refetch()
             }}

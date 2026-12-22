@@ -503,9 +503,9 @@ function SettingsPageView({
   const telegramQuery = useQuery({ queryKey: ['telegram-account'], queryFn: getTelegramAccount, enabled: csAccess.available })
   const feishuQuery = useQuery({ queryKey: ['feishu-account'], queryFn: getFeishuAccount, enabled: csAccess.available })
   const desktopPolicyQuery = useQuery({
-    queryKey: ['desktop-control-policy'],
+    queryKey: ['desktop-control-policy', session.memberId],
     queryFn: getDesktopControlPolicy,
-    enabled: isDesktopClient(),
+    enabled: !isGuest && isDesktopClient(),
   })
 
   const modelStatus = modelQuery.data
@@ -850,19 +850,19 @@ function SettingsPageView({
                       <p>配置桌面应用白名单、Word 授权目录与人工确认/急停规则</p>
                     </div>
                   </div>
-                  <span className={`status-badge ${isDesktopClient() && desktopPolicyQuery.data?.enabled ? 'status-success' : 'status-muted'}`}>
-                    {isDesktopClient() && desktopPolicyQuery.data?.enabled ? <CheckCircle size={11} /> : null}
-                    {!isDesktopClient() ? '仅桌面端' : desktopPolicyQuery.data?.enabled ? '已开启' : '未开启'}
+                  <span className={`status-badge ${!isGuest && isDesktopClient() && desktopPolicyQuery.data?.enabled ? 'status-success' : 'status-muted'}`}>
+                    {!isGuest && isDesktopClient() && desktopPolicyQuery.data?.enabled ? <CheckCircle size={11} /> : null}
+                    {!isDesktopClient() ? '仅桌面端' : isGuest ? '游客只读' : desktopPolicyQuery.data?.enabled ? '已开启' : '未开启'}
                   </span>
                 </div>
                 <div className="settings-hub-meta">
                   <div>
                     <span>应用白名单</span>
-                    <strong>{isDesktopClient() ? `${desktopPolicyQuery.data?.allowedApps.length ?? 0} 个应用` : '需使用桌面端'}</strong>
+                    <strong>{!isDesktopClient() ? '需使用桌面端' : isGuest ? '登录后查看' : `${desktopPolicyQuery.data?.allowedApps.length ?? 0} 个应用`}</strong>
                   </div>
                   <div>
                     <span>Word 授权目录</span>
-                    <strong>{isDesktopClient() ? `${desktopPolicyQuery.data?.allowedDirectories.length ?? 0} 个目录` : '需使用桌面端'}</strong>
+                    <strong>{!isDesktopClient() ? '需使用桌面端' : isGuest ? '登录后查看' : `${desktopPolicyQuery.data?.allowedDirectories.length ?? 0} 个目录`}</strong>
                   </div>
                 </div>
                 <div className="settings-hub-card-foot">

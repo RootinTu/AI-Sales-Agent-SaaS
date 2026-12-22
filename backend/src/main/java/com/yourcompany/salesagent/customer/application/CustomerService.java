@@ -98,13 +98,36 @@ public class CustomerService {
 
 	@Transactional
 	public CustomerResponse updateCustomer(AuthPrincipal actor, UUID customerId, CustomerUpsertRequest request) {
+		return doUpdateCustomer(actor, customerId, null, request);
+	}
+
+	@Transactional
+	public CustomerResponse updateCustomerWithExpectedVersion(
+			AuthPrincipal actor,
+			UUID customerId,
+			long expectedVersion,
+			CustomerUpsertRequest request) {
+		return doUpdateCustomer(actor, customerId, expectedVersion, request);
+	}
+
+	private CustomerResponse doUpdateCustomer(
+			AuthPrincipal actor,
+			UUID customerId,
+			Long expectedVersion,
+			CustomerUpsertRequest request) {
 		BusinessAccess.requireWriter(actor);
 		var organizationId = actor.organizationId();
 		validateOwner(organizationId, request.ownerMemberId());
 		var customer = findEntity(organizationId, customerId);
+		if (expectedVersion != null && customer.getVersion() != expectedVersion) {
+			throw new org.springframework.dao.OptimisticLockingFailureException("客户资料在预览后已被其他成员修改，请重新预检后再更新");
+		}
 		var now = clock.instant();
 		apply(customer, request, now);
 		if (customerMapper.updateById(customer) == 0) {
+			if (expectedVersion != null) {
+				throw new org.springframework.dao.OptimisticLockingFailureException("客户资料已被其他成员并发修改，请重新预检后再更新");
+			}
 			throw new CustomerValidationException("客户资料已被其他成员更新，请刷新后重试");
 		}
 		var contact = updatePrimaryContact(customer, request, now);

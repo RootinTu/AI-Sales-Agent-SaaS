@@ -281,7 +281,11 @@ export function LandingPage() {
             <div className="landing-hero-copy">
               <div className="landing-version-pill">
                 <Sparkle size={14} weight="fill" />
-                <span>v{release.version} 最新正式版 · 端云桌面协同已上线</span>
+                <span>
+                  {isLiveSynced
+                    ? `v${release.version} 最新正式版 · 端云桌面协同已上线`
+                    : `已验证历史正式版 v${release.version} · 最新发布信息暂不可用`}
+                </span>
               </div>
 
               <h1>把每一轮客户沟通，转化为可执行的销售推进与本机协作</h1>
@@ -556,7 +560,11 @@ export function LandingPage() {
                     <span>AI Sales Agent Desktop v{release.version}</span>
                   </span>
                   <span className={`landing-sync-badge ${isLiveSynced ? 'is-live' : 'is-fallback'}`}>
-                    {releaseQuery.isFetching ? '正在同步最新版本…' : isLiveSynced ? '已同步 GitHub 最新版本' : '内置版本兜底'}
+                    {releaseQuery.isFetching
+                      ? '正在同步最新版本…'
+                      : isLiveSynced
+                        ? '已同步 GitHub 最新版本'
+                        : '发布接口暂不可用，已回退至已验证历史正式版'}
                   </span>
                 </div>
 

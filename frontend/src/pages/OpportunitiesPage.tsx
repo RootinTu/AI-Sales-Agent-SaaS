@@ -38,10 +38,10 @@ export function OpportunitiesPage() {
   const [editor, setEditor] = useState<Opportunity | 'new' | null>(null)
   const [stageEditor, setStageEditor] = useState<Opportunity | null>(null)
   const [notice, setNotice] = useState('')
-  const availability = useQuery({ queryKey: ['opportunities', 'availability'], queryFn: () => getOpportunities({ size: 1 }), enabled: !isGuest })
-  const demo = isGuest || (availability.isSuccess && availability.data.totalElements === 0)
-  const list = useQuery({ queryKey: ['opportunities', 'list', query, owner, stage, page], queryFn: () => getOpportunities({ query, owner, stage, page }), enabled: !isGuest && !demo })
-  const metrics = useQuery({ queryKey: ['opportunities', 'metrics'], queryFn: getOpportunityMetrics, enabled: !isGuest && !demo })
+  const demo = isGuest
+  const readOnly = isGuest || !commercialRole.writer
+  const list = useQuery({ queryKey: ['opportunities', 'list', query, owner, stage, page], queryFn: () => getOpportunities({ query, owner, stage, page }), enabled: !isGuest })
+  const metrics = useQuery({ queryKey: ['opportunities', 'metrics'], queryFn: getOpportunityMetrics, enabled: !isGuest })
   const owners = useQuery({ queryKey: ['customer-owners'], queryFn: getCustomerOwners, enabled: !isGuest })
   const selectedIsDemo = Boolean(selected?.id.startsWith('OPP-'))
   const detail = useQuery({ queryKey: ['opportunity', selected?.id], queryFn: () => getOpportunity(selected!.id), enabled: Boolean(selected) && !selectedIsDemo })
@@ -71,13 +71,13 @@ export function OpportunitiesPage() {
     mutationFn: (input: { stage: OpportunityStage; reason: string | null }) => changeOpportunityStage(stageEditor!.id, { ...input, version: stageEditor!.version }),
     onSuccess: async (result) => { setStageEditor(null); setNotice('销售阶段已更新'); await refresh(result) },
   })
-  const loadError = availability.error ?? list.error
-  const loading = !demo && (availability.isPending || list.isPending)
+  const loadError = list.error
+  const loading = !demo && list.isPending
   const boardStages = stage ? [stage as OpportunityStage] : stages
 
   return (
     <section className="module-page crm-page">
-      <DemoPageHeader demo={demo} title="商机管道" description="管理销售机会、推进阶段和预计成交金额。" actions={<button className="button button-primary" type="button" disabled={isGuest} onClick={() => { save.reset(); setEditor('new') }}><Plus size={16} />新建商机</button>} />
+      <DemoPageHeader source={demo ? 'DEMO' : 'LIVE'} title="商机管道" description="管理销售机会、推进阶段和预计成交金额。" actions={<button className="button button-primary" type="button" disabled={readOnly} title={isGuest ? '游客模式不能新建商机' : readOnly ? '只读角色不能新建商机' : undefined} onClick={() => { save.reset(); setEditor('new') }}><Plus size={16} />新建商机</button>} />
       <div className="module-stat-grid" aria-label="商机指标">
         <div><span>活跃商机</span><strong>{stats?.activeCount ?? '—'}</strong><small>不含赢单、输单与归档</small></div>
         <div><span>管道金额</span><strong>{stats ? compactMoney(stats.pipelineAmount) : '—'}</strong><small>全部活跃商机金额</small></div>
@@ -124,7 +124,7 @@ export function OpportunitiesPage() {
         {current.closeReason && <section><span>关闭原因</span><p>{current.closeReason}</p></section>}
         {!selectedIsDemo && !isGuest && commercialRole.writer && current.status === 'OPEN' && !detail.isError && (commercialRole.manager || current.ownerMemberId === commercialRole.memberId) && <section><Link className="button button-secondary" to={`/app/quotes?opportunity=${current.id}`}>为此商机创建报价<ArrowRight size={15} /></Link></section>}
         {!selectedIsDemo && <section><h3>变更历史</h3>{history.isPending ? <p>正在读取…</p> : history.isError ? <p className="form-error" role="alert">{errorText(history.error)}</p> : history.data?.length ? <ol className="opportunity-history">{history.data.map((event) => <li key={event.id}><strong>{event.summary}</strong><span>{event.fromStage !== event.toStage && `${event.fromStage ? opportunityStages[event.fromStage] + ' → ' : ''}${opportunityStages[event.toStage]} · `}{event.actorName}</span><time>{new Date(event.createdAt).toLocaleString('zh-CN')}</time></li>)}</ol> : <p>暂无变更记录</p>}</section>}
-        <footer><button className="button button-secondary" disabled={selectedIsDemo || isGuest || current.status !== 'OPEN' || detail.isError} onClick={() => { save.reset(); setEditor(current) }}><PencilSimple size={16} />编辑</button><button className="button button-primary" disabled={selectedIsDemo || isGuest || current.status !== 'OPEN' || detail.isError} onClick={() => { changeStage.reset(); setStageEditor(current) }}>变更阶段<ArrowRight size={15} /></button></footer>
+        <footer><button className="button button-secondary" disabled={selectedIsDemo || readOnly || current.status !== 'OPEN' || detail.isError} onClick={() => { save.reset(); setEditor(current) }}><PencilSimple size={16} />编辑</button><button className="button button-primary" disabled={selectedIsDemo || readOnly || current.status !== 'OPEN' || detail.isError} onClick={() => { changeStage.reset(); setStageEditor(current) }}>变更阶段<ArrowRight size={15} /></button></footer>
       </aside></div>}
       {editor && <OpportunityEditor key={editor === 'new' ? 'new' : editor.id} value={editor === 'new' ? null : editor} busy={save.isPending} error={save.error} onClose={() => !save.isPending && setEditor(null)} onSubmit={(input) => save.mutate(input)} />}
       {stageEditor && <StageEditor value={stageEditor} busy={changeStage.isPending} error={changeStage.error} onClose={() => !changeStage.isPending && setStageEditor(null)} onSubmit={(input) => changeStage.mutate(input)} />}
