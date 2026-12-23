@@ -21,6 +21,7 @@ public record CustomerImportPreviewResponse(
 	public record PreviewRow(
 			int lineNumber,
 			String status,
+			String duplicateKind,
 			String customerName,
 			String industry,
 			String stage,

@@ -12,8 +12,7 @@ import com.yourcompany.salesagent.tool.spi.ToolDescriptor;
 import org.springframework.stereotype.Component;
 
 /**
- * 生成邮件草稿（LOW 风险，可自动执行，不产生外部副作用）。草稿内容由 Agent 在
- * action_request.payload 中给出，此处仅确认就绪，真正"发送"仍走 SendEmailTool。
+ * 审批后校验草稿，执行服务将内容保存为客户时间线备注。发送邮件使用独立的 SendEmailTool。
  */
 @Component
 public class GenerateEmailDraftTool implements AgentTool {
@@ -26,7 +25,11 @@ public class GenerateEmailDraftTool implements AgentTool {
 	@Override
 	public ToolResult execute(ToolExecutionContext context, Map<String, Object> payload) {
 		var subject = asString(payload.get("subject"));
-		return ToolResult.success("邮件草稿已生成", Map.of("subject", subject));
+		var body = asString(payload.get("body"));
+		if (subject == null || subject.isBlank() || body == null || body.isBlank()) {
+			return ToolResult.failure("草稿缺少主题或正文，请重新生成跟进建议");
+		}
+		return ToolResult.success("邮件草稿已生成，未发送", Map.of("subject", subject, "body", body));
 	}
 
 	private static String asString(Object value) {

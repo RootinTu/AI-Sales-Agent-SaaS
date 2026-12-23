@@ -214,7 +214,8 @@ export function LandingPage() {
   }, [channels, selectedChannelId])
 
   const noteItems = useMemo(() => parseReleaseNotes(release.notes), [release.notes])
-  const isLiveSynced = releaseQuery.isSuccess && release.source !== 'fallback'
+  const isFreshSynced = releaseQuery.isSuccess && (release.source === 'live' || release.source === 'cache')
+  const isStaleCache = releaseQuery.isSuccess && release.source === 'stale-cache'
 
   useEffect(() => {
     if (location.hash === '#download') {
@@ -282,9 +283,11 @@ export function LandingPage() {
               <div className="landing-version-pill">
                 <Sparkle size={14} weight="fill" />
                 <span>
-                  {isLiveSynced
+                  {isFreshSynced
                     ? `v${release.version} 最新正式版 · 端云桌面协同已上线`
-                    : `已验证历史正式版 v${release.version} · 最新发布信息暂不可用`}
+                    : isStaleCache
+                      ? `缓存版本 v${release.version} · 最新发布信息刷新失败，暂沿用历史缓存`
+                      : `已验证历史正式版 v${release.version} · 最新发布信息暂不可用`}
                 </span>
               </div>
 
@@ -559,12 +562,14 @@ export function LandingPage() {
                     <WindowsLogo size={15} weight="fill" />
                     <span>AI Sales Agent Desktop v{release.version}</span>
                   </span>
-                  <span className={`landing-sync-badge ${isLiveSynced ? 'is-live' : 'is-fallback'}`}>
+                  <span className={`landing-sync-badge ${isFreshSynced ? 'is-live' : isStaleCache ? 'is-stale' : 'is-fallback'}`}>
                     {releaseQuery.isFetching
                       ? '正在同步最新版本…'
-                      : isLiveSynced
+                      : isFreshSynced
                         ? '已同步 GitHub 最新版本'
-                        : '发布接口暂不可用，已回退至已验证历史正式版'}
+                        : isStaleCache
+                          ? '上游刷新失败，当前展示历史缓存版本'
+                          : '发布接口暂不可用，已回退至已验证历史正式版'}
                   </span>
                 </div>
 

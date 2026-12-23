@@ -8,7 +8,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.net.SocketException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -18,9 +22,11 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yourcompany.salesagent.audit.application.AuditLogCommand;
 import com.yourcompany.salesagent.analytics.api.AnalyticsRangePreset;
 import com.yourcompany.salesagent.analytics.application.AnalyticsService;
 import com.yourcompany.salesagent.analytics.infrastructure.AnalyticsAiRow;
@@ -134,7 +140,7 @@ class AnalyticsServiceTests {
 	}
 
 	@Test
-	void preventsSalesFromQueryingOtherOwnersAndExportsReportWithAudit() {
+	void preventsSalesFromQueryingOtherOwnersAndExportsReportWithAudit() throws Exception {
 		assertThatThrownBy(() -> analyticsService.getOverview(sales, AnalyticsRangePreset.LAST_7_DAYS, null, null, adminId))
 				.isInstanceOf(AccessDeniedException.class);
 
@@ -152,9 +158,32 @@ class AnalyticsServiceTests {
 		when(analyticsMapper.selectModelUsageBreakdown(eq(orgId), eq(null), any(), any()))
 				.thenReturn(List.of(new AnalyticsModelUsageRow("QWEN", "qwen-plus", "CNY", 2, 1000, 500L, null)));
 
-		var artifact = analyticsService.exportAnalytics(admin, AnalyticsRangePreset.LAST_7_DAYS, null, null, null, "xlsx");
-		assertThat(artifact.filename()).contains("效果分析_").endsWith(".xlsx");
-		assertThat(artifact.bytes().length).isGreaterThan(500);
-		verify(auditLogService).record(any());
+		var streaming = analyticsService.prepareAnalyticsExport(admin, AnalyticsRangePreset.LAST_7_DAYS, null, null, null, "CNY", "xlsx");
+		assertThat(streaming.filename()).contains("效果分析_").endsWith(".xlsx");
+		var captor = ArgumentCaptor.forClass(AuditLogCommand.class);
+		verify(auditLogService, org.mockito.Mockito.times(1)).record(captor.capture());
+		assertThat(captor.getValue().result()).isEqualTo("STARTED");
+
+		var out = new ByteArrayOutputStream();
+		streaming.body().writeTo(out);
+		assertThat(out.toByteArray().length).isGreaterThan(500);
+		var doneCaptor = ArgumentCaptor.forClass(AuditLogCommand.class);
+		verify(auditLogService, org.mockito.Mockito.times(2)).record(doneCaptor.capture());
+		assertThat(doneCaptor.getAllValues().get(0).result()).isEqualTo("STARTED");
+		assertThat(doneCaptor.getAllValues().get(1).result()).isEqualTo("SUCCEEDED");
+
+		org.mockito.Mockito.reset(auditLogService);
+		var interrupted = analyticsService.prepareAnalyticsExport(admin, AnalyticsRangePreset.LAST_7_DAYS, null, null, null, "CNY", "csv");
+		var brokenOut = new OutputStream() {
+			@Override
+			public void write(int b) throws IOException {
+				throw new SocketException("Broken pipe");
+			}
+		};
+		assertThatThrownBy(() -> interrupted.body().writeTo(brokenOut)).isInstanceOf(SocketException.class);
+		var errCaptor = ArgumentCaptor.forClass(AuditLogCommand.class);
+		verify(auditLogService, org.mockito.Mockito.times(2)).record(errCaptor.capture());
+		assertThat(errCaptor.getAllValues().stream().map(AuditLogCommand::result).toList())
+				.containsExactly("STARTED", "INTERRUPTED");
 	}
 }

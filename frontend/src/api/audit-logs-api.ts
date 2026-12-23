@@ -1,6 +1,6 @@
 import { getJson } from './axios-client'
 
-export type AuditResult = 'SUCCEEDED' | 'FAILED' | 'DENIED'
+export type AuditResult = 'STARTED' | 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED' | 'DENIED'
 
 export interface AuditEvent {
   id: number

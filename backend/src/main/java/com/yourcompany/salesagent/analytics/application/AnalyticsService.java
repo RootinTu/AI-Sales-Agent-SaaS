@@ -13,11 +13,15 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -46,11 +50,13 @@ import com.yourcompany.salesagent.audit.application.AuditLogService;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.auth.security.BusinessAccess;
 import com.yourcompany.salesagent.forecast.application.ForecastService;
+import com.yourcompany.salesagent.shared.spreadsheet.ExportAuditSupport;
 import com.yourcompany.salesagent.shared.spreadsheet.SpreadsheetCodec;
 
 @Service
 public class AnalyticsService {
 
+	private static final Logger LOGGER = LoggerFactory.getLogger(AnalyticsService.class);
 	private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 	private static final long MAX_RANGE_DAYS = 366;
@@ -291,7 +297,6 @@ public class AnalyticsService {
 				clock.instant());
 	}
 
-	@Transactional(readOnly = true)
 	public ForecastService.StreamingExport prepareAnalyticsExport(
 			AuthPrincipal actor,
 			AnalyticsRangePreset preset,
@@ -307,9 +312,11 @@ public class AnalyticsService {
 		var usage = getAgentUsage(actor, preset, startDate, endDate, requestedOwnerId);
 
 		var now = clock.instant();
+		var exportId = UUID.randomUUID().toString();
 		var exportedAt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(now.atZone(scope.zoneId()));
 		var rangeTag = DateTimeFormatter.BASIC_ISO_DATE.format(scope.startDate()) + "-" + DateTimeFormatter.BASIC_ISO_DATE.format(scope.endDate());
 		boolean csv = "csv".equalsIgnoreCase(rawFormat);
+		String formatName = csv ? "csv" : "xlsx";
 
 		var overviewHeaders = List.of("分组", "指标", "数值", "口径说明");
 		var overviewRows = new ArrayList<List<String>>();
@@ -375,19 +382,6 @@ public class AnalyticsService {
 				m.avgLatencyMs() == null ? "—" : String.valueOf(m.avgLatencyMs()),
 				m.estimatedCost() == null ? "未配置单价" : m.estimatedCost().toPlainString())).toList();
 
-		StreamingResponseBody body = out -> {
-			if (csv) {
-				SpreadsheetCodec.writeCsvStream(out, overviewHeaders, consumer -> overviewRows.forEach(consumer));
-			}
-			else {
-				SpreadsheetCodec.writeXlsxStream(out, List.of(
-						SpreadsheetCodec.StreamingSheet.ofStatic("效果分析总览", overviewHeaders, overviewRows),
-						SpreadsheetCodec.StreamingSheet.ofStatic("动作转化漏斗", funnelHeaders, funnelRows),
-						SpreadsheetCodec.StreamingSheet.ofStatic("每日趋势", trendHeaders, trendRows),
-						SpreadsheetCodec.StreamingSheet.ofStatic("模型用量明细", modelHeaders, modelRows)));
-			}
-		};
-
 		var filename = "效果分析_" + rangeTag + (csv ? ".csv" : ".xlsx");
 		var mediaType = csv
 				? "text/csv;charset=UTF-8"
@@ -395,18 +389,97 @@ public class AnalyticsService {
 		var contentScope = csv
 				? "CSV：包含效果分析四维指标总览表"
 				: "XLSX：包含效果分析总览、动作转化漏斗、每日趋势与模型用量明细四个工作表";
+		long expectedRows = csv
+				? overviewRows.size()
+				: (long) overviewRows.size() + funnelRows.size() + trendRows.size() + modelRows.size();
 
-		auditLogService.record(new AuditLogCommand(
+		var startMeta = new LinkedHashMap<String, Object>();
+		startMeta.put("exportId", exportId);
+		startMeta.put("format", formatName);
+		startMeta.put("preset", scope.preset().name());
+		startMeta.put("currency", scope.currency());
+		startMeta.put("days", trends.size());
+		startMeta.put("estimatedRowCount", expectedRows);
+		ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
 				scope.organizationId(), actor.memberId(), actor.email(),
-				"ANALYTICS_EXPORT", "ANALYTICS", rangeTag, "SUCCEEDED",
+				"ANALYTICS_EXPORT", "ANALYTICS", rangeTag, "STARTED",
 				null, null, null,
-				Map.of("format", csv ? "csv" : "xlsx", "preset", scope.preset().name(), "currency", scope.currency(), "days", trends.size()),
+				startMeta,
 				now));
+
+		StreamingResponseBody body = out -> {
+			var writtenRows = new AtomicLong(0L);
+			try {
+				if (csv) {
+					SpreadsheetCodec.writeCsvStream(out, overviewHeaders, consumer -> {
+						for (var row : overviewRows) {
+							consumer.accept(row);
+							writtenRows.incrementAndGet();
+						}
+					});
+				}
+				else {
+					SpreadsheetCodec.writeXlsxStream(out, List.of(
+							countingSheet("效果分析总览", overviewHeaders, overviewRows, writtenRows),
+							countingSheet("动作转化漏斗", funnelHeaders, funnelRows, writtenRows),
+							countingSheet("每日趋势", trendHeaders, trendRows, writtenRows),
+							countingSheet("模型用量明细", modelHeaders, modelRows, writtenRows)));
+				}
+				out.flush();
+			}
+			catch (Throwable error) {
+				String result = ExportAuditSupport.isClientDisconnect(error) ? "INTERRUPTED" : "FAILED";
+				var failMeta = new LinkedHashMap<String, Object>();
+				failMeta.put("exportId", exportId);
+				failMeta.put("format", formatName);
+				failMeta.put("preset", scope.preset().name());
+				failMeta.put("currency", scope.currency());
+				failMeta.put("days", trends.size());
+				failMeta.put("writtenRows", writtenRows.get());
+				failMeta.put("reason", ExportAuditSupport.truncateReason(error, 300));
+				ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+						scope.organizationId(), actor.memberId(), actor.email(),
+						"ANALYTICS_EXPORT", "ANALYTICS", rangeTag, result,
+						null, null, null,
+						failMeta,
+						clock.instant()));
+				throw error;
+			}
+
+			var successMeta = new LinkedHashMap<String, Object>();
+			successMeta.put("exportId", exportId);
+			successMeta.put("format", formatName);
+			successMeta.put("preset", scope.preset().name());
+			successMeta.put("currency", scope.currency());
+			successMeta.put("days", trends.size());
+			successMeta.put("rowCount", writtenRows.get());
+			successMeta.put("writtenRows", writtenRows.get());
+			ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+					scope.organizationId(), actor.memberId(), actor.email(),
+					"ANALYTICS_EXPORT", "ANALYTICS", rangeTag, "SUCCEEDED",
+					null, null, null,
+					successMeta,
+					clock.instant()));
+		};
 
 		return new ForecastService.StreamingExport(filename, mediaType, overviewRows.size(), false, contentScope, body);
 	}
 
-	@Transactional(readOnly = true)
+	private static SpreadsheetCodec.StreamingSheet countingSheet(
+			String name,
+			List<String> headers,
+			List<List<String>> rows,
+			AtomicLong writtenRows) {
+		return new SpreadsheetCodec.StreamingSheet(name, headers, consumer -> {
+			if (rows != null) {
+				for (var row : rows) {
+					consumer.accept(row);
+					writtenRows.incrementAndGet();
+				}
+			}
+		});
+	}
+
 	public ForecastService.ExportArtifact exportAnalytics(
 			AuthPrincipal actor,
 			AnalyticsRangePreset preset,

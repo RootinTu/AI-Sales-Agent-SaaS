@@ -16,6 +16,8 @@ export interface ForecastQuery {
 export interface ForecastSummary {
   periodType: ForecastPeriodType
   periodKey: string
+  targetPeriodType?: 'MONTH' | 'QUARTER' | 'YEAR'
+  targetPeriodKey?: string
   startDate: string
   endDate: string
   timezone: string
@@ -162,8 +164,12 @@ export function upsertSalesTarget(input: SalesTargetUpsertInput) {
   })
 }
 
-export function exportForecastReport(query: ForecastQuery, format: 'xlsx' | 'csv' = 'xlsx') {
+export function exportForecastReport(
+  query: ForecastQuery & { bucket?: ForecastBucket },
+  format: 'xlsx' | 'csv' = 'xlsx',
+) {
   const params = buildForecastParams(query)
+  if (query.bucket) params.set('bucket', query.bucket)
   params.set('format', format)
   return downloadAuthenticatedFile(`/api/v1/forecast/export?${params.toString()}`, `销售预测.${format}`)
 }

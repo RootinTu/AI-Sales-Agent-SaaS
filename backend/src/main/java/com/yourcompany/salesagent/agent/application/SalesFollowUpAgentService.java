@@ -341,6 +341,10 @@ public class SalesFollowUpAgentService {
 				var dueAt = now.plus(Duration.ofDays("HIGH".equals(analysis.intentLevel()) ? 1 : 3));
 				var actionPlan = resolveActionPlan(analysis);
 				var payload = followUpPayload(candidate, analysis, priority, dueAt, actionPlan.suggestedNextAction());
+				if ("GENERATE_EMAIL_DRAFT".equals(actionPlan.actionType())) {
+					payload.put("subject", "跟进提醒：" + candidate.getCustomerName());
+					payload.put("body", buildEmailBody(candidate.getCustomerName(), analysis));
+				}
 				if ("SEND_EMAIL".equals(actionPlan.actionType())) {
 					var emailTo = mapper.selectNotificationEmail(organizationId, candidate.getCustomerId(), candidate.getOwnerMemberId());
 					var emailSubject = "跟进提醒：" + candidate.getCustomerName();
@@ -383,8 +387,7 @@ public class SalesFollowUpAgentService {
 						"AWAITING_APPROVAL",
 						actionPlan.toolName(),
 						actionPlan.toolVersion(),
-						actionPlan.requiresApproval(),
-						actionPlan.policyDecision(),
+						true, "REQUIRE_APPROVAL",
 						reason(analysis),
 						payload,
 						contentHash,
@@ -550,10 +553,12 @@ public class SalesFollowUpAgentService {
 		preview.put("customerName", customerName);
 		preview.put("action", action);
 		preview.put("priority", priority);
-		if ("SEND_EMAIL".equals(actionType)) {
-			preview.put("to", payload.get("to"));
+		if ("SEND_EMAIL".equals(actionType) || "GENERATE_EMAIL_DRAFT".equals(actionType)) {
 			preview.put("subject", payload.get("subject"));
 			preview.put("body", payload.get("body"));
+		}
+		if ("SEND_EMAIL".equals(actionType)) {
+			preview.put("to", payload.get("to"));
 			preview.put("attachmentRequired", payload.get("attachmentRequired"));
 			preview.put("attachments", payload.get("attachments"));
 		}
@@ -604,8 +609,6 @@ public class SalesFollowUpAgentService {
 			String actionType,
 			String toolName,
 			String toolVersion,
-			boolean requiresApproval,
-			String policyDecision,
 			String suggestedNextAction) {
 	}
 
@@ -617,15 +620,15 @@ public class SalesFollowUpAgentService {
 		var actions = analysis.recommendedActions();
 		var next = recommendedAction(analysis);
 		if (actions != null && actions.stream().anyMatch(a -> a != null && a.contains("SEND_EMAIL"))) {
-			return new ActionPlan("SEND_EMAIL", "email.send", "v1", true, "REQUIRE_APPROVAL", next);
+			return new ActionPlan("SEND_EMAIL", "email.send", "v1", next);
 		}
 		if (actions != null && actions.stream().anyMatch(a -> a != null && (a.contains("CREATE_CRM_TASK") || a.contains("CREATE_TASK")))) {
-			return new ActionPlan("CREATE_CRM_TASK", "crm.task.create", "v1", true, "REQUIRE_APPROVAL", next);
+			return new ActionPlan("CREATE_CRM_TASK", "crm.task.create", "v1", next);
 		}
 		if (actions != null && actions.stream().anyMatch(a -> a != null && a.contains("GENERATE_EMAIL_DRAFT"))) {
-			return new ActionPlan("GENERATE_EMAIL_DRAFT", "email.draft.generate", "v1", false, "ALLOW", next);
+			return new ActionPlan("GENERATE_EMAIL_DRAFT", "email.draft.generate", "v1", next);
 		}
-		return new ActionPlan("CREATE_INTERNAL_FOLLOW_UP", "internal.follow_up.create", "v1", true, "REQUIRE_APPROVAL", next);
+		return new ActionPlan("CREATE_INTERNAL_FOLLOW_UP", "internal.follow_up.create", "v1", next);
 	}
 
 	private static String buildEmailBody(String customerName, ChatAnalysisResponse analysis) {

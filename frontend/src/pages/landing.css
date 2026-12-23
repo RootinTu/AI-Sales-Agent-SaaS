@@ -658,6 +658,11 @@
   color: #166534;
 }
 
+.landing-sync-badge.is-stale {
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .landing-sync-badge.is-fallback {
   background: var(--surface-hover);
   color: var(--muted);

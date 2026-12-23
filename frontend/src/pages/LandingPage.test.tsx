@@ -97,6 +97,40 @@ describe('LandingPage & RootEntry', () => {
     })
   })
 
+  it('stale-cache 过期缓存不再标记为最新正式版或已同步成功', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({
+        version: '2.1.1',
+        tag: 'desktop-v2.1.1',
+        publishedAt: '2026-12-18T08:00:00Z',
+        notes: 'AI Sales Agent 2.1.1。',
+        installerName: 'AI.Sales.Agent_2.1.1_x64-setup.exe',
+        githubDownloadUrl: 'https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/download/desktop-v2.1.1/AI.Sales.Agent_2.1.1_x64-setup.exe',
+        releasePageUrl: 'https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/tag/desktop-v2.1.1',
+        manifestUrl: 'https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/latest/download/latest.json',
+        channels: [
+          {
+            id: 'github-direct',
+            label: 'GitHub 官方直连',
+            url: 'https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/download/desktop-v2.1.1/AI.Sales.Agent_2.1.1_x64-setup.exe',
+            recommended: true,
+            mirrored: false,
+          },
+        ],
+        source: 'stale-cache',
+        checkedAt: '2026-12-18T09:00:00Z',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+
+    renderLanding(['/welcome'])
+
+    expect(await screen.findByText('上游刷新失败，当前展示历史缓存版本')).toBeInTheDocument()
+    expect(screen.getByText(/缓存版本 v2\.1\.1 · 最新发布信息刷新失败，暂沿用历史缓存/)).toBeInTheDocument()
+    expect(screen.queryByText('已同步 GitHub 最新版本')).not.toBeInTheDocument()
+    expect(screen.queryByText(/最新正式版/)).not.toBeInTheDocument()
+  })
+
   it('发布清单接口不可用时回退至已验证历史正式版 2.1.1，绝不暴露未发布的 2.1.2 或虚假下载链接', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }))
 

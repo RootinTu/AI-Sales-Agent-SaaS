@@ -24,11 +24,13 @@ import {
   type ForecastBucket,
   type ForecastPeriodType,
   type ForecastQuery,
+  type SalesTarget,
   type SalesTargetUpsertInput,
 } from '../api/forecast-api'
 import { useIsGuest } from '../auth/use-auth'
 import { DemoPageHeader } from '../components/layout/DemoPageHeader'
 import { forecastCategoryLabels, mockOpportunities, salesTargets, type ForecastCategory } from '../data/mock-crm-data'
+import { resolvePeriodKeyInTimeZone } from './forecast-period'
 
 const periods: Array<{ value: ForecastPeriodType; label: string }> = [
   { value: 'MONTH', label: '本月' },
@@ -214,9 +216,44 @@ function LiveForecastView() {
   const [page, setPage] = useState(0)
 
   const [targetModalOpen, setTargetModalOpen] = useState(false)
+  const [targetModalOpenCount, setTargetModalOpenCount] = useState(0)
   const [targetScope, setTargetScope] = useState<'TEAM' | 'OWNER'>('TEAM')
   const [targetOwnerId, setTargetOwnerId] = useState('')
-  const [targetAmountInput, setTargetAmountInput] = useState('')
+  const [editingTargetPeriod, setEditingTargetPeriod] = useState<{
+    periodType: 'MONTH' | 'QUARTER' | 'YEAR'
+    periodKey: string
+    timeZone: string
+    currency: string
+    isCustomContext: boolean
+    customStartDate?: string
+    customEndDate?: string
+  } | null>(null)
+  const [acknowledgedRolloverKey, setAcknowledgedRolloverKey] = useState<string | null>(null)
+  const [targetDraft, setTargetDraft] = useState<{
+    key: string
+    value: string
+    baseId: string | null
+    baseVersion: number | null
+    baseAmount: string
+  } | null>(null)
+  const [pendingTargetAction, setPendingTargetAction] = useState<
+    | { kind: 'scope'; nextScope: 'TEAM' | 'OWNER' }
+    | { kind: 'owner'; nextOwnerId: string }
+    | {
+        kind: 'period'
+        nextPeriod: {
+          periodType: 'MONTH' | 'QUARTER' | 'YEAR'
+          periodKey: string
+          timeZone: string
+          currency: string
+          isCustomContext: boolean
+          customStartDate?: string
+          customEndDate?: string
+        }
+      }
+    | { kind: 'close' }
+    | null
+  >(null)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
 
@@ -261,31 +298,109 @@ function LiveForecastView() {
   })
 
   const summary = summaryQuery.data
-  const targetPeriodType: 'MONTH' | 'QUARTER' | 'YEAR' = periodType === 'CUSTOM' ? 'QUARTER' : periodType
+  const liveTargetPeriodType: 'MONTH' | 'QUARTER' | 'YEAR' = (
+    summary?.targetPeriodType === 'MONTH'
+    || summary?.targetPeriodType === 'QUARTER'
+    || summary?.targetPeriodType === 'YEAR'
+  )
+    ? summary.targetPeriodType
+    : (periodType === 'CUSTOM' ? 'QUARTER' : periodType)
+  const liveTargetTimeZone = summary?.timezone || 'Asia/Shanghai'
+  // 统一采用企业时区与服务端确定的实时目标周期
+  const liveTargetPeriodKey = useMemo(() => {
+    if (!summary) return ''
+    if (summary.targetPeriodKey) return summary.targetPeriodKey
+    if (periodType !== 'CUSTOM' && summary.periodKey) return summary.periodKey
+    return resolvePeriodKeyInTimeZone(liveTargetPeriodType, summary.timezone, summary.generatedAt)
+  }, [summary, periodType, liveTargetPeriodType])
+
+  // 打开编辑弹窗时锁定本次编辑周期；后台刷新 summary 绝不自动替换当前正在编辑的业务周期
+  const targetPeriodType: 'MONTH' | 'QUARTER' | 'YEAR' = editingTargetPeriod?.periodType ?? liveTargetPeriodType
+  const targetTimeZone = editingTargetPeriod?.timeZone ?? liveTargetTimeZone
+  const resolvedTargetPeriodKey = editingTargetPeriod?.periodKey ?? liveTargetPeriodKey
+  const modalCurrency = editingTargetPeriod?.currency ?? (summary?.currency ?? currency)
+  const modalCustomContext = editingTargetPeriod?.isCustomContext ?? (periodType === 'CUSTOM')
+  const modalCustomStartDate = editingTargetPeriod?.customStartDate ?? summary?.startDate
+  const modalCustomEndDate = editingTargetPeriod?.customEndDate ?? summary?.endDate
+
+  const latestPeriodRolloverId = liveTargetPeriodKey ? `${liveTargetPeriodType}:${liveTargetPeriodKey}` : null
+  const hasPeriodRolledOver = Boolean(
+    targetModalOpen
+    && editingTargetPeriod
+    && liveTargetPeriodKey
+    && (
+      liveTargetPeriodType !== editingTargetPeriod.periodType
+      || liveTargetPeriodKey !== editingTargetPeriod.periodKey
+    ),
+  )
+
   const targetsQuery = useQuery({
-    queryKey: ['forecast', 'targets', targetPeriodType, summary?.periodKey ?? '', currency],
+    queryKey: ['forecast', 'targets', targetPeriodType, resolvedTargetPeriodKey, modalCurrency, targetModalOpenCount],
     queryFn: () => getSalesTargets({
       periodType: targetPeriodType,
-      periodKey: periodType === 'CUSTOM' ? undefined : summary?.periodKey,
-      currency,
+      periodKey: resolvedTargetPeriodKey,
+      currency: modalCurrency,
     }),
-    enabled: targetModalOpen && Boolean(summary?.canManageTargets),
+    enabled: targetModalOpen && Boolean(summary?.canManageTargets) && Boolean(resolvedTargetPeriodKey),
+    staleTime: 0,
   })
+
+  const hasTargetSnapshot = targetsQuery.data !== undefined
+  const targetLoading = targetsQuery.isPending && !hasTargetSnapshot
+  const targetRefreshing = hasTargetSnapshot && targetsQuery.isFetching
+  const matchedTarget = useMemo(
+    () => findMatchingTarget(targetsQuery.data, targetScope, targetOwnerId, targetPeriodType, resolvedTargetPeriodKey),
+    [targetsQuery.data, targetScope, targetOwnerId, targetPeriodType, resolvedTargetPeriodKey],
+  )
+  // 草稿身份仅绑定弹窗锁定的稳定业务键（范围/负责人/周期/币种），不随后台刷新或跨周期漂移失效
+  const draftIdentityKey = targetModalOpen && Boolean(resolvedTargetPeriodKey)
+    ? `${targetScope}:${targetScope === 'OWNER' ? targetOwnerId : 'TEAM'}:${targetPeriodType}:${resolvedTargetPeriodKey}:${modalCurrency}`
+    : null
+  const serverId = matchedTarget?.id ?? null
+  const serverVersion = matchedTarget?.version ?? null
+  const serverAmountSnapshot = hasTargetSnapshot ? (matchedTarget ? String(matchedTarget.targetAmount) : '') : ''
+  const hasActiveDraft = Boolean(draftIdentityKey) && targetDraft?.key === draftIdentityKey
+  const isServerVersionChanged = Boolean(hasActiveDraft && hasTargetSnapshot && !targetsQuery.isError && (
+    targetDraft.baseId !== serverId
+    || targetDraft.baseVersion !== serverVersion
+    || targetDraft.baseAmount !== serverAmountSnapshot
+  ))
+  const targetAmountInput = hasActiveDraft
+    ? targetDraft.value
+    : serverAmountSnapshot
+
+  const isTargetDirty = hasActiveDraft && (
+    targetDraft.value.trim() !== targetDraft.baseAmount
+    || isServerVersionChanged
+  )
 
   const saveTargetMutation = useMutation({
     mutationFn: (input: SalesTargetUpsertInput) => upsertSalesTarget(input),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['forecast'] })
       setTargetModalOpen(false)
-      setTargetAmountInput('')
+      setEditingTargetPeriod(null)
+      setAcknowledgedRolloverKey(null)
+      setTargetDraft(null)
+      setPendingTargetAction(null)
     },
   })
 
-  async function handleExport(format: 'xlsx' | 'csv') {
+  async function handleExport(format: 'xlsx' | 'csv', mode: 'full' | 'filtered') {
     setExportError(null)
     setExporting(true)
     try {
-      await exportForecastReport(queryParams, format)
+      const exportQuery: ForecastQuery & { bucket?: ForecastBucket } = mode === 'filtered'
+        ? {
+            ...queryParams,
+            ownerId: effectiveDrilldownOwner,
+            bucket,
+          }
+        : {
+            ...queryParams,
+            bucket: 'ALL',
+          }
+      await exportForecastReport(exportQuery, format)
     }
     catch (error) {
       setExportError(error instanceof Error ? error.message : '导出销售预测失败')
@@ -299,34 +414,153 @@ function LiveForecastView() {
     setBucket(nextBucket)
     setDrilldownOwnerId(nextOwnerId)
     setPage(0)
-    drilldownRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (drilldownRef.current && typeof drilldownRef.current.scrollIntoView === 'function') {
+      drilldownRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  function buildCurrentEditingPeriod() {
+    return {
+      periodType: liveTargetPeriodType,
+      periodKey: liveTargetPeriodKey,
+      timeZone: liveTargetTimeZone,
+      currency: summary?.currency ?? currency,
+      isCustomContext: periodType === 'CUSTOM',
+      customStartDate: periodType === 'CUSTOM' ? summary?.startDate : undefined,
+      customEndDate: periodType === 'CUSTOM' ? summary?.endDate : undefined,
+    }
   }
 
   function openTargetModal() {
+    if (!liveTargetPeriodKey) return
     saveTargetMutation.reset()
     setTargetScope(ownerId ? 'OWNER' : 'TEAM')
     setTargetOwnerId(ownerId || (memberOptionsQuery.data?.[0]?.id ?? ''))
-    setTargetAmountInput(summary?.targetAmount != null ? String(summary.targetAmount) : '')
+    setEditingTargetPeriod(buildCurrentEditingPeriod())
+    setAcknowledgedRolloverKey(null)
+    setTargetDraft(null)
+    setPendingTargetAction(null)
+    setTargetModalOpenCount((c) => c + 1)
     setTargetModalOpen(true)
+  }
+
+  function applyPendingTargetAction(action: NonNullable<typeof pendingTargetAction>) {
+    saveTargetMutation.reset()
+    setPendingTargetAction(null)
+    setTargetDraft(null)
+    if (action.kind === 'close') {
+      setTargetModalOpen(false)
+      setEditingTargetPeriod(null)
+      setAcknowledgedRolloverKey(null)
+      return
+    }
+    if (action.kind === 'period') {
+      setEditingTargetPeriod(action.nextPeriod)
+      setAcknowledgedRolloverKey(null)
+      return
+    }
+    if (action.kind === 'scope') {
+      setTargetScope(action.nextScope)
+      if (action.nextScope === 'OWNER' && !targetOwnerId) {
+        setTargetOwnerId(memberOptionsQuery.data?.[0]?.id ?? '')
+      }
+      return
+    }
+    setTargetOwnerId(action.nextOwnerId)
+  }
+
+  function handleTargetScopeChange(nextScope: 'TEAM' | 'OWNER') {
+    if (nextScope === targetScope) return
+    if (isTargetDirty) {
+      setPendingTargetAction({ kind: 'scope', nextScope })
+      return
+    }
+    applyPendingTargetAction({ kind: 'scope', nextScope })
+  }
+
+  function handleTargetOwnerChange(nextOwnerId: string) {
+    if (nextOwnerId === targetOwnerId) return
+    if (isTargetDirty) {
+      setPendingTargetAction({ kind: 'owner', nextOwnerId })
+      return
+    }
+    applyPendingTargetAction({ kind: 'owner', nextOwnerId })
+  }
+
+  function handleSwitchToLatestPeriod() {
+    if (!liveTargetPeriodKey) return
+    const nextPeriod = buildCurrentEditingPeriod()
+    if (
+      editingTargetPeriod
+      && editingTargetPeriod.periodType === nextPeriod.periodType
+      && editingTargetPeriod.periodKey === nextPeriod.periodKey
+    ) {
+      return
+    }
+    if (isTargetDirty) {
+      setPendingTargetAction({ kind: 'period', nextPeriod })
+      return
+    }
+    applyPendingTargetAction({ kind: 'period', nextPeriod })
+  }
+
+  function requestCloseTargetModal() {
+    if (isTargetDirty) {
+      setPendingTargetAction({ kind: 'close' })
+      return
+    }
+    applyPendingTargetAction({ kind: 'close' })
+  }
+
+  function handleRefreshTargets() {
+    // 手动刷新仅重新拉取服务端状态，绝不预先清除本地未保存草稿及编辑基准
+    saveTargetMutation.reset()
+    setPendingTargetAction(null)
+    void targetsQuery.refetch()
+  }
+
+  function handleAcceptServerTarget() {
+    saveTargetMutation.reset()
+    setPendingTargetAction(null)
+    setTargetDraft(null)
+  }
+
+  function handleRebaseDraftToServer() {
+    if (!hasActiveDraft || !hasTargetSnapshot || targetsQuery.isError || !draftIdentityKey) return
+    saveTargetMutation.reset()
+    setTargetDraft({
+      key: draftIdentityKey,
+      value: targetDraft.value,
+      baseId: serverId,
+      baseVersion: serverVersion,
+      baseAmount: serverAmountSnapshot,
+    })
   }
 
   function submitTarget(event: React.FormEvent) {
     event.preventDefault()
+    if (
+      !hasTargetSnapshot
+      || !resolvedTargetPeriodKey
+      || targetsQuery.isFetching
+      || targetsQuery.isError
+      || isServerVersionChanged
+      || saveTargetMutation.isPending
+    ) {
+      return
+    }
+    if (targetScope === 'OWNER' && !targetOwnerId) return
     const amount = Number(targetAmountInput)
     if (!Number.isFinite(amount) || amount <= 0) return
-    const existing = targetsQuery.data?.find((item) => (
-      item.scopeType === targetScope
-      && (targetScope === 'TEAM' ? item.ownerMemberId === null : item.ownerMemberId === targetOwnerId)
-    ))
-    const resolvedPeriodKey = existing?.periodKey ?? (periodType !== 'CUSTOM' ? summary?.periodKey : undefined) ?? buildDefaultPeriodKey(targetPeriodType)
+    const submitVersion = hasActiveDraft ? targetDraft.baseVersion : (matchedTarget?.version ?? null)
     saveTargetMutation.mutate({
       scopeType: targetScope,
       ownerMemberId: targetScope === 'OWNER' ? targetOwnerId : null,
       periodType: targetPeriodType,
-      periodKey: resolvedPeriodKey,
+      periodKey: resolvedTargetPeriodKey,
       targetAmount: amount,
-      currency,
-      version: existing?.version ?? null,
+      currency: modalCurrency,
+      version: submitVersion,
     })
   }
 
@@ -369,9 +603,9 @@ function LiveForecastView() {
               className="button button-secondary"
               type="button"
               disabled={exporting || !validCustomRange}
-              onClick={() => void handleExport('xlsx')}
+              onClick={() => void handleExport('xlsx', 'full')}
             >
-              <DownloadSimple size={15} />{exporting ? '导出中…' : '导出 Excel'}
+              <DownloadSimple size={15} />{exporting ? '导出中…' : '导出完整预测报表'}
             </button>
             {summary?.canManageTargets ? (
               <button className="button button-primary" type="button" onClick={openTargetModal}>
@@ -435,9 +669,9 @@ function LiveForecastView() {
             className="text-action-link"
             type="button"
             disabled={exporting || !validCustomRange}
-            onClick={() => void handleExport('csv')}
+            onClick={() => void handleExport('csv', 'full')}
           >
-            导出 CSV
+            导出完整 CSV
           </button>
         </div>
       </div>
@@ -658,6 +892,22 @@ function LiveForecastView() {
                     清除负责人筛选
                   </button>
                 ) : null}
+                <button
+                  className="compact-button"
+                  type="button"
+                  disabled={exporting || !validCustomRange}
+                  onClick={() => void handleExport('xlsx', 'filtered')}
+                >
+                  <DownloadSimple size={14} />导出当前筛选明细
+                </button>
+                <button
+                  className="text-action-link"
+                  type="button"
+                  disabled={exporting || !validCustomRange}
+                  onClick={() => void handleExport('csv', 'filtered')}
+                >
+                  当前筛选 CSV
+                </button>
               </div>
             </div>
 
@@ -733,16 +983,25 @@ function LiveForecastView() {
             <header className="modal-card-header">
               <div>
                 <h2>设置销售目标</h2>
-                <p>周期：{periodType === 'CUSTOM' ? buildDefaultPeriodKey(targetPeriodType) : summary?.periodKey} · 币种：{activeCurrency}</p>
+                <p>
+                  {modalCustomContext
+                    ? `标准目标周期：${resolvedTargetPeriodKey}（${targetPeriodLabel(targetPeriodType)} · ${targetTimeZone}） · 币种：${modalCurrency}`
+                    : `周期：${resolvedTargetPeriodKey}（${targetTimeZone}） · 币种：${modalCurrency}`}
+                </p>
               </div>
-              <button className="icon-button" type="button" aria-label="关闭" onClick={() => setTargetModalOpen(false)}>
+              <button className="icon-button" type="button" aria-label="关闭" onClick={requestCloseTargetModal}>
                 <X size={18} />
               </button>
             </header>
             <form className="modal-form" onSubmit={submitTarget}>
               <label>
                 <span>目标范围</span>
-                <select value={targetScope} onChange={(e) => setTargetScope(e.target.value as 'TEAM' | 'OWNER')}>
+                <select
+                  aria-label="目标范围"
+                  value={targetScope}
+                  disabled={targetLoading || saveTargetMutation.isPending}
+                  onChange={(e) => handleTargetScopeChange(e.target.value as 'TEAM' | 'OWNER')}
+                >
                   <option value="TEAM">企业团队目标（不与个人目标叠加）</option>
                   <option value="OWNER">个人销售目标</option>
                 </select>
@@ -751,7 +1010,13 @@ function LiveForecastView() {
               {targetScope === 'OWNER' ? (
                 <label>
                   <span>销售负责人</span>
-                  <select value={targetOwnerId} onChange={(e) => setTargetOwnerId(e.target.value)} required>
+                  <select
+                    aria-label="目标销售负责人"
+                    value={targetOwnerId}
+                    disabled={targetLoading || saveTargetMutation.isPending}
+                    onChange={(e) => handleTargetOwnerChange(e.target.value)}
+                    required
+                  >
                     <option value="">请选择负责人</option>
                     {(memberOptionsQuery.data ?? []).map((member) => (
                       <option key={member.id} value={member.id}>{member.name}</option>
@@ -760,17 +1025,180 @@ function LiveForecastView() {
                 </label>
               ) : null}
 
+              {modalCustomContext && modalCustomStartDate && modalCustomEndDate ? (
+                <p className="muted-cell" role="note">
+                  自定义日期区间（{modalCustomStartDate} 至 {modalCustomEndDate}）不单独配置销售目标，当前实际配置的是企业时区（{targetTimeZone}）对应的标准{targetPeriodLabel(targetPeriodType)}目标：{resolvedTargetPeriodKey}。
+                </p>
+              ) : null}
+
+              {hasPeriodRolledOver && editingTargetPeriod ? (
+                acknowledgedRolloverKey === latestPeriodRolloverId ? (
+                  <p className="muted-cell" role="status">
+                    企业当前周期已更新为 {liveTargetPeriodKey}；当前仍固定编辑原周期 {editingTargetPeriod.periodKey}。{' '}
+                    <button className="text-action-link" type="button" onClick={handleSwitchToLatestPeriod}>
+                      切换至新周期 {liveTargetPeriodKey}
+                    </button>
+                  </p>
+                ) : (
+                  <div className="forecast-notice-banner" role="alert">
+                    <WarningCircle size={16} />
+                    <div>
+                      <strong>企业当前周期已切换至 {liveTargetPeriodKey}</strong>
+                      <span>
+                        当前弹窗仍固定编辑原周期 {editingTargetPeriod.periodKey}（{targetPeriodLabel(editingTargetPeriod.periodType)} · {editingTargetPeriod.timeZone}），未自动替换，避免丢失未保存草稿或将旧周期金额误提交至新周期。
+                      </span>
+                      <div className="toolbar-controls" style={{ marginTop: 8 }}>
+                        <button
+                          className="compact-button"
+                          type="button"
+                          onClick={() => setAcknowledgedRolloverKey(latestPeriodRolloverId)}
+                        >
+                          继续编辑原周期 {editingTargetPeriod.periodKey}
+                        </button>
+                        <button
+                          className="compact-button is-primary"
+                          type="button"
+                          onClick={handleSwitchToLatestPeriod}
+                        >
+                          切换至新周期 {liveTargetPeriodKey}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              ) : null}
+
+              {targetLoading ? (
+                <p className="muted-cell" role="status">正在加载最新目标与版本信息…</p>
+              ) : targetRefreshing ? (
+                <p className="muted-cell" role="status">正在后台同步最新目标…</p>
+              ) : null}
+
+              {targetsQuery.isError ? (
+                <div className="customer-query-state is-error" role="alert">
+                  <WarningCircle size={16} />
+                  <strong>目标数据加载失败，暂不可保存</strong>
+                  <span>
+                    {targetsQuery.error instanceof Error ? targetsQuery.error.message : '请重试'}
+                    {hasActiveDraft ? '（当前未保存草稿已保留）' : ''}
+                  </span>
+                  <button className="compact-button is-primary" type="button" onClick={handleRefreshTargets}>
+                    重试加载
+                  </button>
+                </div>
+              ) : null}
+
+              {isServerVersionChanged && targetDraft ? (
+                <div className="forecast-notice-banner" role="alert">
+                  <WarningCircle size={16} />
+                  <div>
+                    <strong>服务器目标已更新，存在版本冲突</strong>
+                    <span>
+                      已保留你的草稿 {targetDraft.value ? formatMoney(Number(targetDraft.value), activeCurrency) : '（空）'}
+                      （编辑基准：{targetDraft.baseVersion != null ? `v${targetDraft.baseVersion} · ${formatMoney(Number(targetDraft.baseAmount), activeCurrency)}` : '未设置'}）。
+                      服务器最新：{matchedTarget ? `v${matchedTarget.version} · ${formatMoney(matchedTarget.targetAmount, activeCurrency)}` : '已移除（未设置）'}。
+                    </span>
+                    <div className="toolbar-controls" style={{ marginTop: 8 }}>
+                      <button
+                        className="compact-button"
+                        type="button"
+                        onClick={handleRebaseDraftToServer}
+                      >
+                        保留草稿并基于最新数据编辑
+                      </button>
+                      <button
+                        className="compact-button is-primary"
+                        type="button"
+                        onClick={handleAcceptServerTarget}
+                      >
+                        采用服务器最新值
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {pendingTargetAction ? (
+                <div className="forecast-notice-banner" role="alert">
+                  <WarningCircle size={16} />
+                  <div>
+                    <strong>当前目标金额有未保存修改</strong>
+                    <span>
+                      {pendingTargetAction.kind === 'close'
+                        ? '关闭弹窗将放弃本次编辑。'
+                        : pendingTargetAction.kind === 'period'
+                          ? `切换至新周期 ${pendingTargetAction.nextPeriod.periodKey} 将放弃本次在 ${resolvedTargetPeriodKey} 的编辑。`
+                          : '切换目标对象将放弃本次编辑。'}
+                    </span>
+                    <div className="toolbar-controls" style={{ marginTop: 8 }}>
+                      <button
+                        className="compact-button"
+                        type="button"
+                        onClick={() => setPendingTargetAction(null)}
+                      >
+                        继续编辑
+                      </button>
+                      <button
+                        className="compact-button is-primary"
+                        type="button"
+                        onClick={() => applyPendingTargetAction(pendingTargetAction)}
+                      >
+                        {pendingTargetAction.kind === 'close'
+                          ? '放弃修改并关闭'
+                          : pendingTargetAction.kind === 'period'
+                            ? `放弃修改并切换至 ${pendingTargetAction.nextPeriod.periodKey}`
+                            : '放弃修改并切换'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
               <label>
-                <span>目标金额（{activeCurrency}）</span>
+                <span>目标金额（{modalCurrency}）</span>
                 <input
                   type="number"
                   min="0.01"
                   step="0.01"
                   required
+                  disabled={!hasTargetSnapshot || saveTargetMutation.isPending || (targetScope === 'OWNER' && !targetOwnerId)}
                   value={targetAmountInput}
-                  onChange={(e) => setTargetAmountInput(e.target.value)}
+                  onChange={(e) => {
+                    if (!draftIdentityKey || !hasTargetSnapshot) return
+                    const nextValue = e.target.value
+                    if (hasActiveDraft) {
+                      if (!isServerVersionChanged && nextValue.trim() === targetDraft.baseAmount) {
+                        setTargetDraft(null)
+                        return
+                      }
+                      setTargetDraft({ ...targetDraft, value: nextValue })
+                      return
+                    }
+                    if (nextValue.trim() === serverAmountSnapshot) return
+                    setTargetDraft({
+                      key: draftIdentityKey,
+                      value: nextValue,
+                      baseId: serverId,
+                      baseVersion: serverVersion,
+                      baseAmount: serverAmountSnapshot,
+                    })
+                  }}
                   placeholder="例如 1000000"
                 />
+                <small className="muted-cell">
+                  {!hasTargetSnapshot
+                    ? '等待目标数据加载完成…'
+                    : targetScope === 'OWNER' && !targetOwnerId
+                      ? '请先选择销售负责人'
+                      : matchedTarget
+                        ? `当前已配置：${formatMoney(matchedTarget.targetAmount, modalCurrency)}（版本 v${matchedTarget.version}）`
+                        : '当前对象尚未设置目标，保存后将创建新目标'}
+                </small>
+                {isTargetDirty && !isServerVersionChanged && targetDraft ? (
+                  <small className="muted-cell" role="status">
+                    当前有未保存修改（基于 {targetDraft.baseVersion != null ? `v${targetDraft.baseVersion} · ${formatMoney(Number(targetDraft.baseAmount), modalCurrency)}` : '未设置'}）
+                  </small>
+                ) : null}
               </label>
 
               <p className="muted-cell">
@@ -778,12 +1206,29 @@ function LiveForecastView() {
               </p>
 
               {saveTargetMutation.isError ? (
-                <p className="inline-error">{saveTargetMutation.error.message}</p>
+                <div role="alert">
+                  <p className="inline-error">{saveTargetMutation.error.message}</p>
+                  <button className="compact-button" type="button" onClick={handleRefreshTargets}>
+                    刷新最新目标
+                  </button>
+                </div>
               ) : null}
 
               <div className="modal-actions">
-                <button className="button button-secondary" type="button" onClick={() => setTargetModalOpen(false)}>取消</button>
-                <button className="button button-primary" type="submit" disabled={saveTargetMutation.isPending}>
+                <button className="button button-secondary" type="button" onClick={requestCloseTargetModal}>取消</button>
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={
+                    saveTargetMutation.isPending
+                    || !hasTargetSnapshot
+                    || !resolvedTargetPeriodKey
+                    || targetsQuery.isFetching
+                    || targetsQuery.isError
+                    || isServerVersionChanged
+                    || (targetScope === 'OWNER' && !targetOwnerId)
+                  }
+                >
                   {saveTargetMutation.isPending ? '保存中…' : '保存目标'}
                 </button>
               </div>
@@ -795,11 +1240,33 @@ function LiveForecastView() {
   )
 }
 
-function buildDefaultPeriodKey(periodType: 'MONTH' | 'QUARTER' | 'YEAR') {
-  const now = new Date()
-  const y = now.getFullYear()
-  if (periodType === 'YEAR') return String(y)
-  if (periodType === 'MONTH') return `${y}-${String(now.getMonth() + 1).padStart(2, '0')}`
-  const q = Math.floor(now.getMonth() / 3) + 1
-  return `${y}-Q${q}`
+function targetPeriodLabel(periodType: 'MONTH' | 'QUARTER' | 'YEAR') {
+  if (periodType === 'MONTH') return '月度'
+  if (periodType === 'YEAR') return '年度'
+  return '季度'
+}
+
+function findMatchingTarget(
+  targets: SalesTarget[] | undefined,
+  scope: 'TEAM' | 'OWNER',
+  ownerId: string,
+  periodType: 'MONTH' | 'QUARTER' | 'YEAR',
+  periodKey: string,
+): SalesTarget | undefined {
+  if (!targets || !periodKey) return undefined
+  if (scope === 'TEAM') {
+    return targets.find(
+      (item) => item.scopeType === 'TEAM'
+        && item.ownerMemberId === null
+        && item.periodType === periodType
+        && item.periodKey === periodKey,
+    )
+  }
+  if (!ownerId) return undefined
+  return targets.find(
+    (item) => item.scopeType === 'OWNER'
+      && item.ownerMemberId === ownerId
+      && item.periodType === periodType
+      && item.periodKey === periodKey,
+  )
 }

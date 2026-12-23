@@ -172,7 +172,62 @@ public class CustomerService {
 		return customerMapper.selectOwners(organizationId);
 	}
 
+	@Transactional(readOnly = true)
+	public long countCustomers(
+			AuthPrincipal actor,
+			String keyword,
+			CustomerStage stage,
+			CustomerStatus status) {
+		var organizationId = BusinessAccess.organizationId(actor);
+		Long total = customerMapper.selectCount(buildFilterQuery(organizationId, keyword, stage, status));
+		return total == null ? 0L : total;
+	}
+
+	@Transactional(readOnly = true)
+	public List<CustomerResponse> findCustomersForExportBatch(
+			AuthPrincipal actor,
+			String keyword,
+			CustomerStage stage,
+			CustomerStatus status,
+			Instant cursorUpdatedAt,
+			UUID cursorId,
+			int batchSize) {
+		var organizationId = BusinessAccess.organizationId(actor);
+		int safeSize = Math.max(1, Math.min(2000, batchSize));
+		var query = buildFilterQuery(organizationId, keyword, stage, status);
+		if (cursorUpdatedAt != null && cursorId != null) {
+			query.and(cursor -> cursor
+					.lt(Customer::getUpdatedAt, cursorUpdatedAt)
+					.or(tie -> tie
+							.eq(Customer::getUpdatedAt, cursorUpdatedAt)
+							.lt(Customer::getId, cursorId)));
+		}
+		query.orderByDesc(Customer::getUpdatedAt)
+				.orderByDesc(Customer::getId)
+				.last("LIMIT " + safeSize);
+		var records = customerMapper.selectList(query);
+		if (records == null || records.isEmpty()) {
+			return List.of();
+		}
+		var contacts = loadPrimaryContacts(organizationId, records);
+		var owners = loadOwners(organizationId).stream()
+				.collect(Collectors.toMap(OwnerOptionResponse::id, OwnerOptionResponse::name));
+		return records.stream()
+				.map(customer -> toResponse(customer, contacts.get(customer.getId()), owners))
+				.toList();
+	}
+
 	private LambdaQueryWrapper<Customer> buildQuery(
+			UUID organizationId,
+			String keyword,
+			CustomerStage stage,
+			CustomerStatus status) {
+		return buildFilterQuery(organizationId, keyword, stage, status)
+				.orderByDesc(Customer::getUpdatedAt)
+				.orderByDesc(Customer::getId);
+	}
+
+	private LambdaQueryWrapper<Customer> buildFilterQuery(
 			UUID organizationId,
 			String keyword,
 			CustomerStage stage,
@@ -181,8 +236,7 @@ public class CustomerService {
 				.eq(Customer::getOrganizationId, organizationId)
 				.isNull(Customer::getDeletedAt)
 				.eq(stage != null, Customer::getStage, stage)
-				.eq(status != null, Customer::getStatus, status)
-				.orderByDesc(Customer::getUpdatedAt);
+				.eq(status != null, Customer::getStatus, status);
 
 		if (StringUtils.hasText(keyword)) {
 			var normalized = keyword.trim();
@@ -235,7 +289,9 @@ public class CustomerService {
 		var organizationId = customer.getOrganizationId();
 		var contact = contactMapper.selectOne(primaryContactQuery(organizationId, customer.getId()).last("LIMIT 1"));
 		var contactName = trimToNull(request.primaryContactName());
-		if (contactName == null) {
+		var contactEmail = trimToNull(request.primaryContactEmail());
+		var contactPhone = trimToNull(request.primaryContactPhone());
+		if (contactName == null && contactEmail == null && contactPhone == null) {
 			if (contact != null) {
 				contact.archive(now);
 				contactMapper.updateById(contact);
@@ -243,21 +299,26 @@ public class CustomerService {
 			return null;
 		}
 
+		// customer_contact.full_name 为 NOT NULL：
+		// - 手动编辑 PUT 语义下，contactName == null 表示显式清空联系人姓名同时保留邮箱/电话，持久化为空串 ""；
+		// - 批量导入的“空字段保留原值”语义已由 CustomerImportService.mergeNonEmptyForUpdate 负责合并。
+		String persistedName = contactName != null ? contactName : "";
+
 		if (contact == null) {
 			contact = CustomerContact.primary(
 					organizationId,
 					customer.getId(),
-					contactName,
-					trimToNull(request.primaryContactEmail()),
-					trimToNull(request.primaryContactPhone()),
+					persistedName,
+					contactEmail,
+					contactPhone,
 					now);
 			contactMapper.insert(contact);
 		}
 		else {
 			contact.update(
-					contactName,
-					trimToNull(request.primaryContactEmail()),
-					trimToNull(request.primaryContactPhone()),
+					persistedName,
+					contactEmail,
+					contactPhone,
 					now);
 			contactMapper.updateById(contact);
 		}
@@ -308,7 +369,7 @@ public class CustomerService {
 				toStringValue(attributes.get("nextAction")),
 				customer.getLastInteractionAt(),
 				customer.getNextFollowUpAt(),
-				contact == null ? null : new PrimaryContactResponse(contact.getFullName(), contact.getEmail(), contact.getPhone()),
+				contact == null ? null : new PrimaryContactResponse(trimToNull(contact.getFullName()), contact.getEmail(), contact.getPhone()),
 				customer.getCreatedAt(),
 				customer.getUpdatedAt(),
 				customer.getVersion());

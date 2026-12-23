@@ -94,6 +94,7 @@ interface CustomerDrawerProps {
 export function CustomerDrawer({ customer, mode, owners, pending, loading, error, onClose, onSubmit, activeTab, onTabChange, onDelete, deleting, deleteError, readOnly = false }: CustomerDrawerProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const [form, setForm] = useState<CustomerFormState>(() => fromCustomer(customer))
+  const [nextFollowUpDirty, setNextFollowUpDirty] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -112,6 +113,9 @@ export function CustomerDrawer({ customer, mode, owners, pending, loading, error
   }, [onClose])
 
   function update<K extends keyof CustomerFormState>(key: K, value: CustomerFormState[K]) {
+    if (key === 'nextFollowUpAt') {
+      setNextFollowUpDirty(true)
+    }
     setForm((current) => ({ ...current, [key]: value }))
   }
 
@@ -128,6 +132,10 @@ export function CustomerDrawer({ customer, mode, owners, pending, loading, error
     }
 
     setLocalError(null)
+    // 未主动修改跟进时间时原样提交原始时间戳，避免 datetime-local 的分钟粒度截断秒/微秒精度
+    const resolvedNextFollowUpAt = !nextFollowUpDirty
+      ? (customer?.nextFollowUpAt ?? null)
+      : (form.nextFollowUpAt ? new Date(form.nextFollowUpAt).toISOString() : null)
     try {
       await onSubmit({
         name: form.name.trim(),
@@ -141,7 +149,7 @@ export function CustomerDrawer({ customer, mode, owners, pending, loading, error
         score: form.score ? Number(form.score) : null,
         estimatedValue: form.estimatedValue ? Number(form.estimatedValue) : null,
         nextAction: form.nextAction.trim() || null,
-        nextFollowUpAt: form.nextFollowUpAt ? new Date(form.nextFollowUpAt).toISOString() : null,
+        nextFollowUpAt: resolvedNextFollowUpAt,
         primaryContactName: form.primaryContactName.trim() || null,
         primaryContactEmail: form.primaryContactEmail.trim() || null,
         primaryContactPhone: form.primaryContactPhone.trim() || null,

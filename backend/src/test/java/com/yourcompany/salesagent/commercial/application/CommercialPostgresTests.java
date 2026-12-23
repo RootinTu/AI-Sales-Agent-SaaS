@@ -9,11 +9,9 @@ import java.time.*;
 import java.util.*;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
@@ -22,6 +20,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.yourcompany.salesagent.shared.PostgresTestDatabaseSupport;
 import com.yourcompany.salesagent.shared.persistence.UuidTypeHandler;
 import com.yourcompany.salesagent.auth.security.AuthPrincipal;
 import com.yourcompany.salesagent.commercial.api.*;
@@ -34,20 +33,15 @@ import com.yourcompany.salesagent.agent.infrastructure.AgentWorkflowMapper;
 import com.yourcompany.salesagent.approval.infrastructure.ApprovalMapper;
 import com.yourcompany.salesagent.tool.email.EmailConfigurationService;
 
-@EnabledIfEnvironmentVariable(named="COMMERCIAL_TEST_DB_URL",matches=".+")
 class CommercialPostgresTests {
     @Test void persistsTheFullQuoteContractAndReceiptLifecycleWithTenantAndVersionGuards() throws Exception {
-        var ds=new UnpooledDataSource("org.postgresql.Driver",System.getenv("COMMERCIAL_TEST_DB_URL"),"opportunity_test","");
-        try(var connection=ds.getConnection()) {
+        var dbConfig = PostgresTestDatabaseSupport.resolveOrSkip(
+                "COMMERCIAL_TEST_DB_URL", "COMMERCIAL_TEST_DB_USER", "COMMERCIAL_TEST_DB_PASSWORD");
+        try (var isolated = PostgresTestDatabaseSupport.openIsolatedMigratedSchema("commercial_test", dbConfig);
+                var connection = isolated.dataSource().getConnection()) {
+            var ds = isolated.dataSource();
             connection.setAutoCommit(false);
             try {
-                try(var sql=connection.createStatement()) {
-                    var schema="commercial_test_"+UUID.randomUUID().toString().replace("-","");
-                    sql.execute("CREATE SCHEMA "+schema); sql.execute("SET search_path TO "+schema);
-                    for(var migration:new String[]{"V1__initial_schema.sql","V11__uploaded_files.sql","V15__opportunity_management.sql","V17__proactive_follow_ups.sql","V18__email_reply_loop.sql","V19__quote_to_cash.sql","V35__product_coding_rules_and_units.sql"}) {
-                        try(var input=getClass().getResourceAsStream("/db/migration/"+migration)) { sql.execute(new String(input.readAllBytes(),StandardCharsets.UTF_8)); }
-                    }
-                }
                 var org=UUID.randomUUID(); var member=UUID.randomUUID(); var user=UUID.randomUUID(); var customer=UUID.randomUUID(); var opportunity=UUID.randomUUID();
                 execute(connection,"INSERT INTO organization(id,slug,name) VALUES (?,'commercial-test','Team')",org);
                 execute(connection,"INSERT INTO app_user(id,email,display_name,auth_provider,auth_subject) VALUES (?,'commercial@test.local','Sales','LOCAL','test')",user);

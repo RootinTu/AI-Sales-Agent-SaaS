@@ -6,7 +6,7 @@ export type CustomerStatus = 'ACTIVE' | 'ARCHIVED'
 export type CustomerSource = 'MANUAL' | 'IMPORT' | 'CRM' | 'CHAT' | 'API'
 
 export interface PrimaryContact {
-  name: string
+  name: string | null
   email: string | null
   phone: string | null
 }
@@ -138,9 +138,16 @@ export interface CustomerImportFieldDiff {
   afterValue: string
 }
 
+export type CustomerImportDuplicateKind =
+  | 'FILE_DUPLICATE'
+  | 'SINGLE_EXACT_MATCH'
+  | 'MULTI_EXACT_MATCH'
+  | 'FUZZY_MATCH'
+
 export interface CustomerImportPreviewRow {
   lineNumber: number
   status: 'VALID' | 'EXACT_DUPLICATE' | 'SUSPECTED_DUPLICATE' | 'ERROR' | string
+  duplicateKind?: CustomerImportDuplicateKind | null
   customerName: string | null
   industry: string | null
   stage: string | null
@@ -212,11 +219,15 @@ export function downloadCustomerImportTemplate(format: 'xlsx' | 'csv' = 'xlsx') 
   return downloadAuthenticatedFile(`/api/v1/customers/import/template?format=${format}`, `客户导入模板.${format}`)
 }
 
-export async function previewCustomerImport(file: File): Promise<CustomerImportPreview> {
+export async function previewCustomerImport(
+  file: File,
+  options: { signal?: AbortSignal } = {},
+): Promise<CustomerImportPreview> {
   const formData = new FormData()
   formData.append('file', file)
   const response = await apiClient.post<CustomerImportPreview>('/api/v1/customers/import/preview', formData, {
     headers: { 'Content-Type': undefined },
+    signal: options.signal,
   })
   return response.data
 }
@@ -234,14 +245,16 @@ export function getCustomerImportJob(jobId: string) {
 
 export function listCustomerImportRows(
   jobId: string,
-  options: { status?: string; page?: number; size?: number } = {},
+  options: { status?: string; page?: number; size?: number; signal?: AbortSignal } = {},
 ) {
   const params = new URLSearchParams({
     status: options.status ?? 'ALL',
     page: String(options.page ?? 0),
     size: String(options.size ?? 50),
   })
-  return getJson<CustomerImportPreviewRowPage>(`/api/v1/customers/import/${jobId}/rows?${params.toString()}`)
+  return getJson<CustomerImportPreviewRowPage>(`/api/v1/customers/import/${jobId}/rows?${params.toString()}`, {
+    signal: options.signal,
+  })
 }
 
 export function downloadCustomerImportErrors(jobId: string, format: 'xlsx' | 'csv' = 'xlsx') {

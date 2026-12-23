@@ -105,7 +105,7 @@
                NULLIF(BTRIM(c.attributes -&gt;&gt; 'nextAction'), '') AS next_action,
                c.next_follow_up_at,
                c.version,
-               contact.full_name AS primary_contact_name,
+               NULLIF(BTRIM(contact.full_name), '') AS primary_contact_name,
                contact.email::text AS primary_contact_email,
                contact.phone AS primary_contact_phone
         FROM customer c
@@ -210,6 +210,10 @@
     <update id="reclaimExpiredProcessingJobs">
         UPDATE customer_import_job
         SET status = 'FAILED',
+            imported_count = 0,
+            updated_count = 0,
+            skipped_count = 0,
+            failed_count = total_rows,
             completed_at = #{now},
             lease_expires_at = NULL,
             result_summary = '{"message":"导入执行租约已超时，任务已标记失败并回收"}'::jsonb,

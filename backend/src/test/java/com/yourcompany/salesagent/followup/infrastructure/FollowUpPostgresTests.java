@@ -1,42 +1,33 @@
 package com.yourcompany.salesagent.followup.infrastructure;
 
 import static org.assertj.core.api.Assertions.*;
-import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.*;
 import java.util.UUID;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.yourcompany.salesagent.shared.PostgresTestDatabaseSupport;
 import com.yourcompany.salesagent.shared.persistence.UuidTypeHandler;
 import com.yourcompany.salesagent.followup.api.*;
 
-@EnabledIfEnvironmentVariable(named = "FOLLOW_UP_TEST_DB_URL", matches = ".+")
 class FollowUpPostgresTests {
     @Test void tasksRulesAndRemindersPersistWithDeduplicationAndTenantIsolation() throws Exception {
-        var ds = new UnpooledDataSource("org.postgresql.Driver", System.getenv("FOLLOW_UP_TEST_DB_URL"),
-                System.getenv().getOrDefault("FOLLOW_UP_TEST_DB_USER", "opportunity_test"), System.getenv().getOrDefault("FOLLOW_UP_TEST_DB_PASSWORD", ""));
-        try (var connection = ds.getConnection()) {
+        var dbConfig = PostgresTestDatabaseSupport.resolveOrSkip(
+                "FOLLOW_UP_TEST_DB_URL", "FOLLOW_UP_TEST_DB_USER", "FOLLOW_UP_TEST_DB_PASSWORD");
+        try (var isolated = PostgresTestDatabaseSupport.openIsolatedMigratedSchema("followup_test", dbConfig);
+                var connection = isolated.dataSource().getConnection()) {
+            var ds = isolated.dataSource();
             connection.setAutoCommit(false);
             try {
-                try (var statement = connection.createStatement()) {
-                    var schema = "followup_test_" + UUID.randomUUID().toString().replace("-", "");
-                    statement.execute("CREATE SCHEMA " + schema);
-                    statement.execute("SET search_path TO " + schema);
-                    for (var migration : new String[] {"V1__initial_schema.sql", "V17__proactive_follow_ups.sql"}) {
-                        try (var input = getClass().getResourceAsStream("/db/migration/" + migration)) { statement.execute(new String(input.readAllBytes(), StandardCharsets.UTF_8)); }
-                    }
-                }
                 var org = UUID.randomUUID(); var member = UUID.randomUUID(); var user = UUID.randomUUID();
                 var customer = UUID.randomUUID(); var idle = UUID.randomUUID(); var foreignOrg = UUID.randomUUID();
                 execute(connection, "INSERT INTO organization(id, slug, name) VALUES (?, 'followup-test', 'Test')", org);

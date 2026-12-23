@@ -1,6 +1,8 @@
 package com.yourcompany.salesagent.forecast.application;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -17,12 +19,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
+import org.apache.ibatis.exceptions.PersistenceException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
@@ -44,12 +56,14 @@ import com.yourcompany.salesagent.forecast.infrastructure.ForecastMapper;
 import com.yourcompany.salesagent.forecast.infrastructure.ForecastOpportunityRow;
 import com.yourcompany.salesagent.forecast.infrastructure.ForecastOwnerAggregateRow;
 import com.yourcompany.salesagent.forecast.infrastructure.SalesTargetRow;
+import com.yourcompany.salesagent.shared.spreadsheet.ExportAuditSupport;
 import com.yourcompany.salesagent.shared.spreadsheet.SpreadsheetCodec;
 
 @Service
 public class ForecastService {
 
 	public static final String COVERAGE_FORMULA = "未关闭有效管道总金额 / 剩余实际目标缺口（销售目标 - 已赢单金额）；目标未设置或已达成时不计算倍率";
+	private static final Logger LOGGER = LoggerFactory.getLogger(ForecastService.class);
 	private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 	private static final int EXPORT_BATCH_SIZE = 500;
@@ -57,11 +71,31 @@ public class ForecastService {
 	private final ForecastMapper forecastMapper;
 	private final AuditLogService auditLogService;
 	private final Clock clock;
+	private final TransactionTemplate exportSnapshotTransactions;
 
-	public ForecastService(ForecastMapper forecastMapper, AuditLogService auditLogService, Clock clock) {
+	@Autowired
+	public ForecastService(
+			ForecastMapper forecastMapper,
+			AuditLogService auditLogService,
+			Clock clock,
+			PlatformTransactionManager transactionManager) {
 		this.forecastMapper = forecastMapper;
 		this.auditLogService = auditLogService;
 		this.clock = clock;
+		if (transactionManager != null) {
+			var template = new TransactionTemplate(transactionManager);
+			template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+			template.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+			template.setReadOnly(true);
+			this.exportSnapshotTransactions = template;
+		}
+		else {
+			this.exportSnapshotTransactions = null;
+		}
+	}
+
+	public ForecastService(ForecastMapper forecastMapper, AuditLogService auditLogService, Clock clock) {
+		this(forecastMapper, auditLogService, clock, null);
 	}
 
 	@Transactional(readOnly = true)
@@ -74,6 +108,10 @@ public class ForecastService {
 			UUID requestedOwnerId,
 			String rawCurrency) {
 		var scope = resolveQueryScope(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency);
+		return loadSummary(actor, scope);
+	}
+
+	private ForecastSummaryResponse loadSummary(AuthPrincipal actor, QueryScope scope) {
 		var agg = defaultAggregate(forecastMapper.selectSummary(
 				scope.organizationId(),
 				scope.effectiveOwnerId(),
@@ -102,9 +140,18 @@ public class ForecastService {
 		var forecastGap = target == null ? null : target.subtract(won.add(commit)).setScale(2, RoundingMode.HALF_UP);
 		var coverage = coverageRatio(openPipeline, remainingGap);
 
+		var targetPeriodType = scope.periodType() == ForecastPeriodType.CUSTOM
+				? ForecastPeriodType.QUARTER
+				: scope.periodType();
+		var targetPeriodKey = scope.periodType() == ForecastPeriodType.CUSTOM
+				? resolvePeriodKey(ForecastPeriodType.QUARTER, null, LocalDate.now(clock.withZone(scope.zoneId())))
+				: scope.periodKey();
+
 		return new ForecastSummaryResponse(
 				scope.periodType().name(),
 				scope.periodKey(),
+				targetPeriodType.name(),
+				targetPeriodKey,
 				scope.startDate(),
 				scope.endDate(),
 				scope.zoneId().getId(),
@@ -143,6 +190,10 @@ public class ForecastService {
 			UUID requestedOwnerId,
 			String rawCurrency) {
 		var scope = resolveQueryScope(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency);
+		return loadOwners(scope);
+	}
+
+	private List<ForecastOwnerRowResponse> loadOwners(QueryScope scope) {
 		var aggregates = forecastMapper.selectOwnerAggregates(
 				scope.organizationId(),
 				scope.effectiveOwnerId(),
@@ -263,19 +314,35 @@ public class ForecastService {
 		String auditAction;
 		BigDecimal previousAmount = null;
 		if (existing == null) {
+			if (request.version() != null) {
+				throw new OptimisticLockingFailureException("销售目标记录不存在或版本已失效，请刷新后重试");
+			}
 			targetId = UUID.randomUUID();
 			auditAction = "SALES_TARGET_CREATE";
-			forecastMapper.insertTarget(
-					targetId, orgId, scopeType, ownerId,
-					periodType.name(), bounds.periodKey(), bounds.startDate(), bounds.endDate(),
-					amount, currency, actor.memberId(), now);
+			try {
+				forecastMapper.insertTarget(
+						targetId, orgId, scopeType, ownerId,
+						periodType.name(), bounds.periodKey(), bounds.startDate(), bounds.endDate(),
+						amount, currency, actor.memberId(), now);
+			}
+			catch (DataIntegrityViolationException | PersistenceException conflictError) {
+				if (isUniqueConstraintViolation(conflictError)) {
+					throw new OptimisticLockingFailureException("该周期销售目标刚被其他成员并发创建，请刷新核对最新金额后再修改", conflictError);
+				}
+				throw conflictError;
+			}
 		}
 		else {
+			if (request.version() == null) {
+				throw new OptimisticLockingFailureException("该周期销售目标已由其他成员创建，请刷新核对最新金额后再修改");
+			}
+			if (!request.version().equals(existing.version())) {
+				throw new OptimisticLockingFailureException("销售目标已被其他成员修改，请刷新后重试");
+			}
 			targetId = existing.id();
 			auditAction = "SALES_TARGET_UPDATE";
 			previousAmount = existing.targetAmount();
-			long expectedVersion = request.version() != null ? request.version() : existing.version();
-			int updated = forecastMapper.updateTarget(orgId, targetId, amount, actor.memberId(), expectedVersion, now);
+			int updated = forecastMapper.updateTarget(orgId, targetId, amount, actor.memberId(), request.version(), now);
 			if (updated == 0) {
 				throw new OptimisticLockingFailureException("销售目标已被其他成员修改，请刷新后重试");
 			}
@@ -296,7 +363,6 @@ public class ForecastService {
 		return toTargetResponse(saved);
 	}
 
-	@Transactional(readOnly = true)
 	public StreamingExport prepareForecastExport(
 			AuthPrincipal actor,
 			ForecastPeriodType periodType,
@@ -306,30 +372,193 @@ public class ForecastService {
 			UUID requestedOwnerId,
 			String rawCurrency,
 			String rawFormat) {
+		return prepareForecastExport(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency, "ALL", rawFormat);
+	}
+
+	public StreamingExport prepareForecastExport(
+			AuthPrincipal actor,
+			ForecastPeriodType periodType,
+			String periodKey,
+			LocalDate startDate,
+			LocalDate endDate,
+			UUID requestedOwnerId,
+			String rawCurrency,
+			String rawBucket,
+			String rawFormat) {
 		var scope = resolveQueryScope(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency);
-		var summary = getSummary(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency);
-		var owners = getOwners(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency);
-		long totalOpportunities = forecastMapper.countOpportunitiesForExport(
+		var bucket = normalizeBucket(rawBucket);
+		var bucketLabel = bucketLabel(bucket);
+		long estimatedOpportunities = forecastMapper.countOpportunitiesForExport(
 				scope.organizationId(),
 				scope.effectiveOwnerId(),
 				scope.currency(),
-				"ALL",
+				bucket,
 				scope.startDate(),
 				scope.endDate(),
 				scope.startInstant(),
 				scope.endInstant());
 
 		var now = clock.instant();
+		var exportId = UUID.randomUUID().toString();
 		var stamp = DateTimeFormatter.ofPattern("yyyyMMdd").format(now.atZone(scope.zoneId()));
 		var exportedAtText = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(now.atZone(scope.zoneId()));
 		boolean csv = "csv".equalsIgnoreCase(rawFormat);
+		String formatName = csv ? "csv" : "xlsx";
+		boolean filteredBucket = !"ALL".equals(bucket);
+		String scopeFilterNote = (scope.effectiveOwnerId() == null ? "全部授权负责人" : "指定负责人")
+				+ " · 商机分桶：" + bucketLabel;
 
 		var summaryHeaders = List.of("统计项", "数值", "说明");
+		var ownerHeaders = List.of("销售负责人", "目标金额", "已赢单", "承诺金额", "最佳情况", "未关闭管道", "加权管道", "实际完成率", "预测完成率", "剩余缺口", "商机数");
+		var oppHeaders = List.of("商机名称", "客户名称", "负责人", "阶段", "状态", "预测分类", "金额", "币种", "成交概率(%)", "加权金额", "预计成交日", "实际成交时间");
+
+		var safeKey = scope.periodKey().replaceAll("[^0-9A-Za-z_-]", "");
+		var fileSuffix = filteredBucket ? "_" + bucket : "";
+		var filename = "销售预测_" + safeKey + fileSuffix + "_" + stamp + (csv ? ".csv" : ".xlsx");
+		var mediaType = csv
+				? "text/csv;charset=UTF-8"
+				: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+		var contentScope = csv
+				? "CSV：" + scopeFilterNote
+				: "XLSX：包含销售预测汇总、团队成员预测及" + scopeFilterNote + "商机明细三个工作表";
+
+		var startMeta = new LinkedHashMap<String, Object>();
+		startMeta.put("exportId", exportId);
+		startMeta.put("format", formatName);
+		startMeta.put("currency", scope.currency());
+		startMeta.put("bucket", bucket);
+		if (scope.effectiveOwnerId() != null) {
+			startMeta.put("ownerId", scope.effectiveOwnerId().toString());
+		}
+		startMeta.put("estimatedRowCount", estimatedOpportunities);
+		startMeta.put("truncated", false);
+		ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+				scope.organizationId(), actor.memberId(), actor.email(),
+				"FORECAST_EXPORT", "FORECAST", scope.periodKey(), "STARTED",
+				null, null, null,
+				startMeta,
+				now));
+
+		StreamingResponseBody body = out -> {
+			var writtenRows = new AtomicLong(0L);
+			var snapshotOppCount = new AtomicLong(estimatedOpportunities);
+			try {
+				// 汇总、团队成员预测、预计行数与商机明细全部放入同一个 REPEATABLE_READ 只读快照事务中读取，防止跨表撕裂
+				runInExportSnapshot(() -> {
+					try {
+						if (csv) {
+							long count = forecastMapper.countOpportunitiesForExport(
+									scope.organizationId(),
+									scope.effectiveOwnerId(),
+									scope.currency(),
+									bucket,
+									scope.startDate(),
+									scope.endDate(),
+									scope.startInstant(),
+									scope.endInstant());
+							snapshotOppCount.set(count);
+							SpreadsheetCodec.writeCsvStream(out, oppHeaders, rowConsumer ->
+									streamOpportunities(scope, bucket, rowConsumer, writtenRows));
+						}
+						else {
+							var summary = loadSummary(actor, scope);
+							var owners = loadOwners(scope);
+							long count = forecastMapper.countOpportunitiesForExport(
+									scope.organizationId(),
+									scope.effectiveOwnerId(),
+									scope.currency(),
+									bucket,
+									scope.startDate(),
+									scope.endDate(),
+									scope.startInstant(),
+									scope.endInstant());
+							snapshotOppCount.set(count);
+							var summaryRows = buildExportSummaryRows(summary, exportedAtText, scope, bucketLabel, scopeFilterNote, count);
+							var ownerRows = buildExportOwnerRows(owners);
+							SpreadsheetCodec.writeXlsxStream(out, List.of(
+									SpreadsheetCodec.StreamingSheet.ofStatic("销售预测汇总", summaryHeaders, summaryRows),
+									SpreadsheetCodec.StreamingSheet.ofStatic("团队成员预测", ownerHeaders, ownerRows),
+									new SpreadsheetCodec.StreamingSheet("商机明细", oppHeaders, rowConsumer ->
+											streamOpportunities(scope, bucket, rowConsumer, writtenRows))));
+						}
+						out.flush();
+					}
+					catch (IOException ioError) {
+						throw new UncheckedIOException(ioError);
+					}
+				});
+			}
+			catch (Throwable rawError) {
+				Throwable error = rawError instanceof UncheckedIOException wrapped && wrapped.getCause() != null
+						? wrapped.getCause()
+						: rawError;
+				String result = ExportAuditSupport.isClientDisconnect(error) ? "INTERRUPTED" : "FAILED";
+				var failMeta = new LinkedHashMap<String, Object>();
+				failMeta.put("exportId", exportId);
+				failMeta.put("format", formatName);
+				failMeta.put("currency", scope.currency());
+				failMeta.put("bucket", bucket);
+				if (scope.effectiveOwnerId() != null) {
+					failMeta.put("ownerId", scope.effectiveOwnerId().toString());
+				}
+				failMeta.put("estimatedRowCount", snapshotOppCount.get());
+				failMeta.put("writtenRows", writtenRows.get());
+				failMeta.put("truncated", false);
+				failMeta.put("reason", ExportAuditSupport.truncateReason(error, 300));
+				ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+						scope.organizationId(), actor.memberId(), actor.email(),
+						"FORECAST_EXPORT", "FORECAST", scope.periodKey(), result,
+						null, null, null,
+						failMeta,
+						clock.instant()));
+				if (error instanceof IOException ioError) {
+					throw ioError;
+				}
+				if (error instanceof RuntimeException runtimeError) {
+					throw runtimeError;
+				}
+				if (error instanceof Error fatalError) {
+					throw fatalError;
+				}
+				throw new IllegalStateException("导出销售预测失败", error);
+			}
+
+			var successMeta = new LinkedHashMap<String, Object>();
+			successMeta.put("exportId", exportId);
+			successMeta.put("format", formatName);
+			successMeta.put("currency", scope.currency());
+			successMeta.put("bucket", bucket);
+			if (scope.effectiveOwnerId() != null) {
+				successMeta.put("ownerId", scope.effectiveOwnerId().toString());
+			}
+			successMeta.put("estimatedRowCount", snapshotOppCount.get());
+			successMeta.put("rowCount", writtenRows.get());
+			successMeta.put("writtenRows", writtenRows.get());
+			successMeta.put("truncated", false);
+			ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+					scope.organizationId(), actor.memberId(), actor.email(),
+					"FORECAST_EXPORT", "FORECAST", scope.periodKey(), "SUCCEEDED",
+					null, null, null,
+					successMeta,
+					clock.instant()));
+		};
+
+		return new StreamingExport(filename, mediaType, estimatedOpportunities, false, contentScope, body);
+	}
+
+	private static List<List<String>> buildExportSummaryRows(
+			ForecastSummaryResponse summary,
+			String exportedAtText,
+			QueryScope scope,
+			String bucketLabel,
+			String scopeFilterNote,
+			long opportunityCount) {
 		var summaryRows = new ArrayList<List<String>>();
 		summaryRows.add(List.of("导出时间", exportedAtText + " (" + scope.zoneId().getId() + ")", "服务器实时聚合"));
 		summaryRows.add(List.of("统计周期", summary.periodKey() + "（" + summary.startDate() + " ~ " + summary.endDate() + "）", summary.periodType()));
 		summaryRows.add(List.of("统计币种", summary.currency(), summary.excludedOtherCurrencyCount() > 0 ? "已排除其他币种商机 " + summary.excludedOtherCurrencyCount() + " 条" : "单一币种"));
-		summaryRows.add(List.of("导出商机总数", String.valueOf(totalOpportunities), "完整授权范围流式导出，无截断"));
+		summaryRows.add(List.of("商机明细筛选口径", bucketLabel, scopeFilterNote));
+		summaryRows.add(List.of("预计导出商机数", String.valueOf(opportunityCount), "基于一致性快照完整流式导出，无截断"));
 		summaryRows.add(List.of("销售目标", formatAmountOrUnset(summary.targetAmount()), summary.targetSource()));
 		summaryRows.add(List.of("已赢单金额", formatMoney(summary.wonAmount()), "周期内进入 WON 状态的有效商机"));
 		summaryRows.add(List.of("承诺金额 (COMMIT)", formatMoney(summary.commitAmount()), "预计成交在周期内且未关闭的 COMMIT 商机"));
@@ -339,9 +568,11 @@ public class ForecastService {
 		summaryRows.add(List.of("预测目标完成率", formatPercent(summary.forecastAttainmentRate()), "(已赢单 + 承诺) / 销售目标"));
 		summaryRows.add(List.of("剩余实际目标缺口", formatAmountOrUnset(summary.remainingTargetGap()), "销售目标 - 已赢单金额"));
 		summaryRows.add(List.of("管道覆盖率", summary.pipelineCoverageRatio() == null ? "不适用" : summary.pipelineCoverageRatio() + "x", summary.pipelineCoverageFormula()));
+		return summaryRows;
+	}
 
-		var ownerHeaders = List.of("销售负责人", "目标金额", "已赢单", "承诺金额", "最佳情况", "未关闭管道", "加权管道", "实际完成率", "预测完成率", "剩余缺口", "商机数");
-		var ownerRows = owners.stream().map(o -> List.of(
+	private static List<List<String>> buildExportOwnerRows(List<ForecastOwnerRowResponse> owners) {
+		return owners.stream().map(o -> List.of(
 				o.ownerName(),
 				formatAmountOrUnset(o.targetAmount()),
 				formatMoney(o.wonAmount()),
@@ -353,80 +584,63 @@ public class ForecastService {
 				formatPercent(o.forecastAttainmentRate()),
 				formatAmountOrUnset(o.remainingTargetGap()),
 				String.valueOf(o.opportunityCount()))).toList();
-
-		var oppHeaders = List.of("商机名称", "客户名称", "负责人", "阶段", "状态", "预测分类", "金额", "币种", "成交概率(%)", "加权金额", "预计成交日", "实际成交时间");
-		java.util.function.Consumer<java.util.function.Consumer<List<String>>> oppStreamer = rowConsumer -> {
-			int offset = 0;
-			while (true) {
-				var batch = forecastMapper.selectOpportunitiesForExport(
-						scope.organizationId(),
-						scope.effectiveOwnerId(),
-						scope.currency(),
-						"ALL",
-						scope.startDate(),
-						scope.endDate(),
-						scope.startInstant(),
-						scope.endInstant(),
-						EXPORT_BATCH_SIZE,
-						offset);
-				if (batch == null || batch.isEmpty()) {
-					break;
-				}
-				for (var raw : batch) {
-					var o = toOpportunityResponse(raw);
-					rowConsumer.accept(List.of(
-							o.name(),
-							o.company(),
-							o.ownerName(),
-							o.stage(),
-							o.status(),
-							o.forecastCategory(),
-							formatMoney(o.amount()),
-							o.currency(),
-							String.valueOf(o.probability()),
-							formatMoney(o.weightedAmount()),
-							o.expectedCloseDate() == null ? "" : o.expectedCloseDate().toString(),
-							o.closedAt() == null ? "" : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(o.closedAt().atZone(scope.zoneId()))));
-				}
-				if (batch.size() < EXPORT_BATCH_SIZE) {
-					break;
-				}
-				offset += batch.size();
-			}
-		};
-
-		StreamingResponseBody body = out -> {
-			if (csv) {
-				SpreadsheetCodec.writeCsvStream(out, oppHeaders, oppStreamer);
-			}
-			else {
-				SpreadsheetCodec.writeXlsxStream(out, List.of(
-						SpreadsheetCodec.StreamingSheet.ofStatic("销售预测汇总", summaryHeaders, summaryRows),
-						SpreadsheetCodec.StreamingSheet.ofStatic("团队成员预测", ownerHeaders, ownerRows),
-						new SpreadsheetCodec.StreamingSheet("商机明细", oppHeaders, oppStreamer)));
-			}
-		};
-
-		var safeKey = summary.periodKey().replaceAll("[^0-9A-Za-z_-]", "");
-		var filename = "销售预测_" + safeKey + "_" + stamp + (csv ? ".csv" : ".xlsx");
-		var mediaType = csv
-				? "text/csv;charset=UTF-8"
-				: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-		var contentScope = csv
-				? "CSV：包含授权范围内全部计入预测的商机明细"
-				: "XLSX：包含销售预测汇总、团队成员预测及全部商机明细三个工作表";
-
-		auditLogService.record(new AuditLogCommand(
-				scope.organizationId(), actor.memberId(), actor.email(),
-				"FORECAST_EXPORT", "FORECAST", summary.periodKey(), "SUCCEEDED",
-				null, null, null,
-				Map.of("format", csv ? "csv" : "xlsx", "currency", scope.currency(), "rowCount", totalOpportunities, "truncated", false),
-				now));
-
-		return new StreamingExport(filename, mediaType, totalOpportunities, false, contentScope, body);
 	}
 
-	@Transactional(readOnly = true)
+	private void runInExportSnapshot(Runnable task) {
+		if (exportSnapshotTransactions != null) {
+			exportSnapshotTransactions.executeWithoutResult(tx -> task.run());
+		}
+		else {
+			task.run();
+		}
+	}
+
+	private void streamOpportunities(
+			QueryScope scope,
+			String bucket,
+			java.util.function.Consumer<List<String>> rowConsumer,
+			AtomicLong writtenRows) {
+		var timeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+		int offset = 0;
+		while (true) {
+			var batch = forecastMapper.selectOpportunitiesForExport(
+					scope.organizationId(),
+					scope.effectiveOwnerId(),
+					scope.currency(),
+					bucket,
+					scope.startDate(),
+					scope.endDate(),
+					scope.startInstant(),
+					scope.endInstant(),
+					EXPORT_BATCH_SIZE,
+					offset);
+			if (batch == null || batch.isEmpty()) {
+				break;
+			}
+			for (var raw : batch) {
+				var o = toOpportunityResponse(raw);
+				rowConsumer.accept(List.of(
+						o.name(),
+						o.company(),
+						o.ownerName(),
+						o.stage(),
+						o.status(),
+						o.forecastCategory(),
+						formatMoney(o.amount()),
+						o.currency(),
+						String.valueOf(o.probability()),
+						formatMoney(o.weightedAmount()),
+						o.expectedCloseDate() == null ? "" : o.expectedCloseDate().toString(),
+						o.closedAt() == null ? "" : timeFormatter.format(o.closedAt().atZone(scope.zoneId()))));
+				writtenRows.incrementAndGet();
+			}
+			if (batch.size() < EXPORT_BATCH_SIZE) {
+				break;
+			}
+			offset += batch.size();
+		}
+	}
+
 	public ExportArtifact exportForecast(
 			AuthPrincipal actor,
 			ForecastPeriodType periodType,
@@ -436,7 +650,20 @@ public class ForecastService {
 			UUID requestedOwnerId,
 			String rawCurrency,
 			String rawFormat) {
-		var streaming = prepareForecastExport(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency, rawFormat);
+		return exportForecast(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency, "ALL", rawFormat);
+	}
+
+	public ExportArtifact exportForecast(
+			AuthPrincipal actor,
+			ForecastPeriodType periodType,
+			String periodKey,
+			LocalDate startDate,
+			LocalDate endDate,
+			UUID requestedOwnerId,
+			String rawCurrency,
+			String rawBucket,
+			String rawFormat) {
+		var streaming = prepareForecastExport(actor, periodType, periodKey, startDate, endDate, requestedOwnerId, rawCurrency, rawBucket, rawFormat);
 		try (var baos = new ByteArrayOutputStream()) {
 			streaming.body().writeTo(baos);
 			return new ExportArtifact(streaming.filename(), streaming.mediaType(), baos.toByteArray());
@@ -620,6 +847,41 @@ public class ForecastService {
 			case "WON", "COMMIT", "BEST_CASE", "PIPELINE", "OPEN", "LOST", "ALL" -> normalized;
 			default -> "ALL";
 		};
+	}
+
+	private static String bucketLabel(String bucket) {
+		return switch (bucket) {
+			case "WON" -> "已赢单";
+			case "COMMIT" -> "承诺预测";
+			case "BEST_CASE" -> "最佳情况（含承诺）";
+			case "PIPELINE" -> "普通管道";
+			case "OPEN" -> "全部未关闭管道";
+			case "LOST" -> "已输单（不计入预测）";
+			default -> "全部计入预测商机";
+		};
+	}
+
+	private static boolean isUniqueConstraintViolation(Throwable error) {
+		if (error instanceof DuplicateKeyException) {
+			return true;
+		}
+		var current = error;
+		int depth = 0;
+		while (current != null && depth < 12) {
+			if (current instanceof java.sql.SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
+				return true;
+			}
+			var message = current.getMessage();
+			if (message != null) {
+				var lower = message.toLowerCase(Locale.ROOT);
+				if (lower.contains("uq_sales_target_") || lower.contains("duplicate key")) {
+					return true;
+				}
+			}
+			current = current.getCause();
+			depth++;
+		}
+		return false;
 	}
 
 	private static ForecastAggregateRow defaultAggregate(ForecastAggregateRow row) {
