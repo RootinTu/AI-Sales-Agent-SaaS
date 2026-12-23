@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.yourcompany.salesagent.analytics.infrastructure.AnalyticsMapper;
+import com.yourcompany.salesagent.audit.infrastructure.AuditEventMapper;
 import com.yourcompany.salesagent.customer.infrastructure.CustomerImportMapper;
 import com.yourcompany.salesagent.forecast.infrastructure.ForecastMapper;
 import com.yourcompany.salesagent.shared.persistence.JsonbMapTypeHandler;
@@ -35,10 +36,12 @@ class V212MapperXmlTests {
 		configuration.addMapper(ForecastMapper.class);
 		configuration.addMapper(AnalyticsMapper.class);
 		configuration.addMapper(CustomerImportMapper.class);
+		configuration.addMapper(AuditEventMapper.class);
 
 		parseXml(configuration, "/mapper/forecast/ForecastMapper.xml");
 		parseXml(configuration, "/mapper/analytics/AnalyticsMapper.xml");
 		parseXml(configuration, "/mapper/customer/CustomerImportMapper.xml");
+		parseXml(configuration, "/mapper/audit/AuditEventMapper.xml");
 
 		// 实际使用 MyBatis 3.5.19 的 ObjectFactory + ResultMap constructorResultMappings 构造全部 Record 对象，
 		// 确保 int/_int、long/_long 与 Java Record 真实构造器签名 100% 匹配，绝不抛出 NoSuchMethodException！
@@ -148,6 +151,26 @@ class V212MapperXmlTests {
 				"com.yourcompany.salesagent.customer.infrastructure.CustomerImportMapper.lockOrganizationForImport")
 				.getBoundSql(Map.of("organizationId", UUID.randomUUID())).getSql();
 		assertThat(lockSql).contains("pg_advisory_xact_lock");
+
+		var forecastExportLostSql = configuration.getMappedStatement(
+				"com.yourcompany.salesagent.forecast.infrastructure.ForecastMapper.selectOpportunitiesForExport")
+				.getBoundSql(Map.of(
+						"organizationId", UUID.randomUUID(),
+						"currency", "CNY",
+						"bucket", "LOST",
+						"limit", 500,
+						"offset", 0)).getSql();
+		assertThat(forecastExportLostSql).contains("status = 'LOST'");
+
+		var forecastExportCommitSql = configuration.getMappedStatement(
+				"com.yourcompany.salesagent.forecast.infrastructure.ForecastMapper.selectOpportunitiesForExport")
+				.getBoundSql(Map.of(
+						"organizationId", UUID.randomUUID(),
+						"currency", "CNY",
+						"bucket", "COMMIT",
+						"limit", 500,
+						"offset", 0)).getSql();
+		assertThat(forecastExportCommitSql).contains("forecast_category = 'COMMIT'");
 	}
 
 	private static Object sampleValueFor(Class<?> type) {

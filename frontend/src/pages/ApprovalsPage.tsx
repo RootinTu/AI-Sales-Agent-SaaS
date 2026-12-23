@@ -20,6 +20,8 @@ export function ApprovalsPage() {
       void queryClient.invalidateQueries({ queryKey: ['follow-ups'] })
       void queryClient.invalidateQueries({ queryKey: ['agent-runs'] })
       void queryClient.invalidateQueries({ queryKey: ['customers'] })
+      void queryClient.invalidateQueries({ queryKey: ['customer-interactions', approval.customerId] })
+      void queryClient.invalidateQueries({ queryKey: ['analytics'] })
     },
   })
   const rejectMutation = useMutation({
@@ -111,6 +113,9 @@ interface DecisionResult {
 }
 
 function decisionResultFromApproval(approval: Approval): DecisionResult {
+  if (approval.actionType === 'GENERATE_EMAIL_DRAFT' && approval.actionStatus === 'SUCCEEDED') {
+    return { tone: 'success', message: '邮件草稿已保存至客户时间线，未发送。' }
+  }
   if (approval.actionType === 'SEND_EMAIL') {
     if (approval.actionStatus === 'SUCCEEDED') {
       return { tone: 'success', message: `邮件已发送给 ${previewText(approval.preview.to) ?? '客户'}，客户时间线已记录 EMAIL_SENT。` }
@@ -150,17 +155,18 @@ function riskLabel(value: string) {
 }
 
 function EmailPreview({ approval }: { approval: Approval }) {
-  if (approval.actionType !== 'SEND_EMAIL') return null
+  const draft = approval.actionType === 'GENERATE_EMAIL_DRAFT'
+  if (!draft && approval.actionType !== 'SEND_EMAIL') return null
   const to = previewText(approval.preview.to)
   const subject = previewText(approval.preview.subject)
   const body = previewText(approval.preview.body)
   const attachmentRequired = approval.preview.attachmentRequired === true
   const attachments = previewAttachments(approval.preview.attachments)
   return (
-    <section className="email-approval-preview" aria-label="邮件发送预览">
-      <div className="email-approval-title"><EnvelopeSimple size={15} />邮件内容</div>
+    <section className="email-approval-preview" aria-label={draft ? '邮件草稿预览' : '邮件发送预览'}>
+      <div className="email-approval-title"><EnvelopeSimple size={15} />{draft ? '仅保存草稿，不会发送' : '邮件内容'}</div>
       <dl>
-        <div><dt>收件人</dt><dd>{to || '未解析到收件人'}</dd></div>
+        {!draft && <div><dt>收件人</dt><dd>{to || '未解析到收件人'}</dd></div>}
         <div><dt>主题</dt><dd>{subject || '(无主题)'}</dd></div>
       </dl>
       <p>{body || '暂无邮件正文'}</p>

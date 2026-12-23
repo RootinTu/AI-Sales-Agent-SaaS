@@ -18,6 +18,7 @@ import java.util.UUID;
 import com.yourcompany.salesagent.agent.infrastructure.AgentCandidateRow;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import com.yourcompany.salesagent.tool.email.GenerateEmailDraftTool;
 
 import com.yourcompany.salesagent.agent.api.AgentRunCreateRequest;
 import com.yourcompany.salesagent.agent.infrastructure.AgentRunRow;
@@ -169,6 +170,47 @@ class SalesFollowUpAgentServiceTests {
 				.containsEntry("attachmentRequired", true)
 				.containsEntry("attachments", attachmentPreview);
 		assertThat(preview.getValue()).containsEntry("attachments", attachmentPreview);
+	}
+
+	@SuppressWarnings({ "rawtypes", "unchecked" })
+	@Test
+	void draftRequiresApprovalAndProducesContentWithoutSending() {
+		var principal = principal();
+		var customerId = UUID.randomUUID();
+		var interactionId = UUID.randomUUID();
+		var candidate = new AgentCandidateRow();
+		candidate.setCustomerId(customerId);
+		candidate.setCustomerName("草稿客户");
+		candidate.setInteractionId(interactionId);
+		candidate.setOwnerMemberId(principal.memberId());
+		when(mapper.selectDefaultConfigId(ORGANIZATION_ID)).thenReturn(UUID.randomUUID());
+		when(mapper.selectCandidates(eq(ORGANIZATION_ID), any(), any(), anyInt())).thenReturn(List.of(candidate));
+		when(chatAnalysisService.analyze(ORGANIZATION_ID, customerId, interactionId, principal.memberId()))
+				.thenReturn(new ChatAnalysisResponse(UUID.randomUUID(), interactionId, 1, ChatAnalysisStatus.APPLIED,
+						"客户希望本周看报价", 82, "HIGH", "POSITIVE", List.of(), List.of(), List.of(), List.of(),
+						List.of("GENERATE_EMAIL_DRAFT"), "准备报价草稿", null, null, null, List.of("本周报价"),
+						"QWEN", "qwen-plus", "sales-follow-up-v1", NOW, NOW));
+		when(mapper.selectRun(eq(ORGANIZATION_ID), any())).thenAnswer(invocation -> {
+			var row = new AgentRunRow();
+			row.setId(invocation.getArgument(1));
+			row.setStatus("WAITING_APPROVAL");
+			row.setScope(Map.of());
+			row.setOutputSummary(Map.of());
+			return row;
+		});
+		service.runNow(principal, new AgentRunCreateRequest(5, 30, List.of(customerId)));
+		var payload = ArgumentCaptor.forClass(Map.class);
+		var preview = ArgumentCaptor.forClass(Map.class);
+		verify(mapper).insertActionRequest(any(), eq(ORGANIZATION_ID), any(), any(), eq(customerId),
+				eq(principal.memberId()), eq("GENERATE_EMAIL_DRAFT"), any(), eq("AWAITING_APPROVAL"),
+				eq("email.draft.generate"), eq("v1"), eq(true), eq("REQUIRE_APPROVAL"), any(),
+				payload.capture(), any(), preview.capture(), any(), any());
+		var tool = new GenerateEmailDraftTool();
+		var result = tool.execute(null, payload.getValue());
+		assertThat(result.success()).isTrue();
+		assertThat(result.output().get("body")).asString().contains("客户希望本周看报价");
+		assertThat(preview.getValue()).containsAllEntriesOf(result.output()).doesNotContainKey("to");
+		assertThat(tool.execute(null, Map.of("subject", "缺失正文")).success()).isFalse();
 	}
 
 	@SuppressWarnings({ "rawtypes", "unchecked" })

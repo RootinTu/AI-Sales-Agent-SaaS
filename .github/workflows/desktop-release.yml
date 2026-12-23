@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.1.1"
+        default: "desktop-v2.1.2"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -85,13 +85,13 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.1.1。
+            AI Sales Agent 2.1.2
 
-            - P0 加固：桌面急停控制与普通 Sidecar RPC 锁彻底解耦，长时间阻塞操作时仍可在 1 秒内立即中止并强杀进程树；Word（`.docx`）输出改为原子创建新文件并处理同名及并发冲突，绝不截断源文件或其他已有文件。
-            - P1 加固：`LOCAL` 本地隐私模式下的桌面操控断点仅暂存于内存（结束即清除），不再写入云端 `agent_desktop_run` 表；修复写入审批卡片旧 `PENDING` 缓存覆盖终态、核验期按钮态及核验失败重试；新增桌面审批 `expiresAt` 超时与执行前双层校验；新增 `RUNNING` 残留任务执行租约与超时回收机制。
-            - P2 完善：Word 跨 Run 占位符替换完整保留未命中文本原始格式；Desktop Run 断点快照保存并静默恢复完整工具 traces（避免多次暂停恢复丢轨迹或重复推送 SSE）；补齐 `/api/v1/mcp/desktop-runs/{runId}/resume` 的 Nginx SSE 无缓冲代理配置。
+            - 销售预测支持团队及个人目标、周期筛选与商机明细下钻。
+            - 效果分析可追踪从建议、审批到客户回复的转化过程。
+            - 客户导入支持 Excel 和 CSV 预检、查重、逐行更新及错误明细导出。
 
-            完整发布说明见仓库 docs/releases/2.1.1.md。
+            完整发布说明见仓库 docs/releases/2.1.2.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。

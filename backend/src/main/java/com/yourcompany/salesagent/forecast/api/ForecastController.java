@@ -110,9 +110,10 @@ public class ForecastController {
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
 			@RequestParam(required = false) UUID ownerId,
 			@RequestParam(defaultValue = "CNY") String currency,
+			@RequestParam(defaultValue = "ALL") String bucket,
 			@RequestParam(defaultValue = "xlsx") String format) {
 		var streaming = forecastService.prepareForecastExport(
-				principal(authentication), periodType, periodKey, startDate, endDate, ownerId, currency, format);
+				principal(authentication), periodType, periodKey, startDate, endDate, ownerId, currency, bucket, format);
 		var encoded = URLEncoder.encode(streaming.filename(), StandardCharsets.UTF_8).replace("+", "%20");
 		var encodedScope = URLEncoder.encode(streaming.contentScope(), StandardCharsets.UTF_8).replace("+", "%20");
 		return ResponseEntity.ok()

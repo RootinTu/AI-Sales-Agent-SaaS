@@ -3323,10 +3323,22 @@ input:focus-visible {
   font-size: 12px !important;
 }
 
+.result-started {
+  color: #1d4ed8 !important;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+}
+
 .result-succeeded {
   color: #047857 !important;
   background: #ecfdf5;
   border: 1px solid #bbf7d0;
+}
+
+.result-interrupted {
+  color: #9a3412 !important;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
 }
 
 .result-failed {

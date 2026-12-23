@@ -1,17 +1,14 @@
 package com.yourcompany.salesagent.knowledge.infrastructure;
 
 import static org.assertj.core.api.Assertions.*;
-import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.Instant;
 import java.util.UUID;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -19,27 +16,20 @@ import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.yourcompany.salesagent.knowledge.api.KnowledgeDocumentRequest;
+import com.yourcompany.salesagent.shared.PostgresTestDatabaseSupport;
 import com.yourcompany.salesagent.shared.persistence.UuidTypeHandler;
 
-@EnabledIfEnvironmentVariable(named = "KNOWLEDGE_TEST_DB_URL", matches = ".+")
 class KnowledgePostgresTests {
 
 	@Test
 	void retrievesChineseChunksWithTenantPrivacyStateAndRevisionIsolation() throws Exception {
-		var dataSource = new UnpooledDataSource("org.postgresql.Driver", System.getenv("KNOWLEDGE_TEST_DB_URL"), "opportunity_test", "");
-		try (var connection = dataSource.getConnection()) {
+		var dbConfig = PostgresTestDatabaseSupport.resolveOrSkip(
+				"KNOWLEDGE_TEST_DB_URL", "KNOWLEDGE_TEST_DB_USER", "KNOWLEDGE_TEST_DB_PASSWORD");
+		try (var isolated = PostgresTestDatabaseSupport.openIsolatedMigratedSchema("knowledge_test", dbConfig);
+				var connection = isolated.dataSource().getConnection()) {
 			connection.setAutoCommit(false);
 			try {
-				var schema = "knowledge_test_" + UUID.randomUUID().toString().replace("-", "");
-				try (var statement = connection.createStatement()) {
-					statement.execute("CREATE SCHEMA " + schema);
-					statement.execute("SET search_path TO " + schema);
-					for (var migration : new String[] { "V1__initial_schema.sql", "V11__uploaded_files.sql", "V16__enterprise_knowledge.sql" }) {
-						try (var input = getClass().getResourceAsStream("/db/migration/" + migration)) {
-							statement.execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-						}
-					}
-				}
+				var dataSource = isolated.dataSource();
 				var org = UUID.randomUUID(); var member = UUID.randomUUID(); var user = UUID.randomUUID();
 				var peer = UUID.randomUUID(); var peerUser = UUID.randomUUID(); var file = UUID.randomUUID();
 				var document = UUID.randomUUID(); var privateDoc = UUID.randomUUID(); var chunk = UUID.randomUUID();

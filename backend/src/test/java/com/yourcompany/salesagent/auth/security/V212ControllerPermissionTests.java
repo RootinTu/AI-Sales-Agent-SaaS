@@ -1,6 +1,7 @@
 package com.yourcompany.salesagent.auth.security;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
@@ -25,6 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.AccessDeniedException;
@@ -149,6 +152,28 @@ class V212ControllerPermissionTests {
 		mvc.perform(get("/api/v1/forecast/summary")
 				.header("Authorization", "Bearer platform.jwt"))
 				.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void forwardsForecastExportFilterAndPreservesConflictDetailMessage() throws Exception {
+		var streaming = new ForecastService.StreamingExport(
+				"test.csv", "text/csv;charset=UTF-8", 0L, false, "CSV", out -> {});
+		when(forecastService.prepareForecastExport(any(), any(), any(), any(), any(), eq(MEMBER_2), eq("CNY"), eq("LOST"), eq("csv")))
+				.thenReturn(streaming);
+		mvc.perform(get("/api/v1/forecast/export?bucket=LOST&ownerId=" + MEMBER_2 + "&format=csv")
+				.header("Authorization", "Bearer admin.jwt"))
+				.andExpect(status().isOk());
+		verify(forecastService).prepareForecastExport(any(), any(), any(), any(), any(), eq(MEMBER_2), eq("CNY"), eq("LOST"), eq("csv"));
+
+		String body = "{\"scopeType\":\"TEAM\",\"periodType\":\"QUARTER\",\"periodKey\":\"2026-Q4\",\"targetAmount\":1000000,\"currency\":\"CNY\"}";
+		when(forecastService.upsertTarget(any(), any()))
+				.thenThrow(new OptimisticLockingFailureException("该周期销售目标已由其他成员创建，请刷新核对最新金额后再修改"));
+		mvc.perform(put("/api/v1/forecast/targets")
+				.header("Authorization", "Bearer manager.jwt")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(body))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("该周期销售目标已由其他成员创建，请刷新核对最新金额后再修改"));
 	}
 
 	private static AuthPrincipal principal(String role, UUID orgId, UUID memberId) {

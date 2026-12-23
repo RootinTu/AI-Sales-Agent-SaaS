@@ -17,6 +17,10 @@ const actionOptions = [
 const targetOptions = [
   { value: '', label: '全部资源' },
   { value: 'CUSTOMER', label: '客户' },
+  { value: 'CUSTOMER_IMPORT', label: '客户导入' },
+  { value: 'SALES_TARGET', label: '销售目标' },
+  { value: 'FORECAST', label: '销售预测' },
+  { value: 'ANALYTICS', label: '效果分析' },
   { value: 'INTERACTION', label: '互动记录' },
   { value: 'CHAT_IMPORT', label: '聊天导入' },
   { value: 'CHAT_ANALYSIS', label: '聊天分析' },
@@ -33,19 +37,27 @@ const targetOptions = [
 
 const resultOptions = [
   { value: '', label: '全部结果' },
+  { value: 'STARTED', label: '已开始' },
   { value: 'SUCCEEDED', label: '成功' },
   { value: 'FAILED', label: '失败' },
+  { value: 'INTERRUPTED', label: '已中断' },
   { value: 'DENIED', label: '拒绝' },
 ]
 
-const resultLabels = {
+const resultLabels: Record<string, string> = {
+  STARTED: '已开始',
   SUCCEEDED: '成功',
   FAILED: '失败',
+  INTERRUPTED: '已中断',
   DENIED: '拒绝',
-} as const
+}
 
 const targetLabels: Record<string, string> = {
   CUSTOMER: '客户',
+  CUSTOMER_IMPORT: '客户导入',
+  SALES_TARGET: '销售目标',
+  FORECAST: '销售预测',
+  ANALYTICS: '效果分析',
   INTERACTION: '互动记录',
   CHAT_IMPORT: '聊天导入',
   CHAT_ANALYSIS: '聊天分析',
@@ -192,7 +204,7 @@ function AuditRow({ event }: { event: AuditEvent }) {
       <td>
         <span className={`audit-result result-${event.result.toLowerCase()}`}>
           {event.result === 'SUCCEEDED' ? <ShieldCheck size={13} /> : <WarningCircle size={13} />}
-          {resultLabels[event.result]}
+          {resultLabels[event.result] ?? event.result}
           {status ? ` · ${status}` : ''}
         </span>
       </td>
@@ -298,7 +310,7 @@ function exportAuditCsv(events: AuditEvent[]) {
       actionLabel(event),
       `${resource.label}${resource.detail ? ` (${resource.detail})` : ''}`,
       event.actorIdentifier ?? '未知用户',
-      resultLabels[event.result],
+      resultLabels[event.result] ?? event.result,
       status,
       duration,
       event.ipAddress ?? '',

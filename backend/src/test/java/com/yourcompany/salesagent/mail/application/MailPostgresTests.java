@@ -2,17 +2,14 @@ package com.yourcompany.salesagent.mail.application;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
-import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.*;
 import java.util.*;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.transaction.PlatformTransactionManager;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
@@ -20,6 +17,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.yourcompany.salesagent.shared.PostgresTestDatabaseSupport;
 import com.yourcompany.salesagent.shared.persistence.UuidTypeHandler;
 import com.yourcompany.salesagent.mail.api.*;
 import com.yourcompany.salesagent.mail.infrastructure.*;
@@ -33,19 +31,15 @@ import com.yourcompany.salesagent.tool.email.EmailConfigurationService;
 import com.yourcompany.salesagent.file.application.FileStorageService;
 import com.yourcompany.salesagent.interaction.application.ChatAnalysisService;
 
-@EnabledIfEnvironmentVariable(named="MAIL_TEST_DB_URL",matches=".+")
 class MailPostgresTests {
     @Test void receivesDeduplicatesApprovesRepliesAndClosesFollowUpInPostgres() throws Exception {
-        var ds=new UnpooledDataSource("org.postgresql.Driver",System.getenv("MAIL_TEST_DB_URL"),"opportunity_test","");
-        try(var connection=ds.getConnection()) {
+        var dbConfig = PostgresTestDatabaseSupport.resolveOrSkip(
+                "MAIL_TEST_DB_URL", "MAIL_TEST_DB_USER", "MAIL_TEST_DB_PASSWORD");
+        try (var isolated = PostgresTestDatabaseSupport.openIsolatedMigratedSchema("mail_test", dbConfig);
+                var connection = isolated.dataSource().getConnection()) {
+            var ds = isolated.dataSource();
             connection.setAutoCommit(false);
             try {
-                try(var sql=connection.createStatement()) {
-                    var schema="mail_test_"+UUID.randomUUID().toString().replace("-",""); sql.execute("CREATE SCHEMA "+schema); sql.execute("SET search_path TO "+schema);
-                    for(var migration:new String[]{"V1__initial_schema.sql","V17__proactive_follow_ups.sql","V18__email_reply_loop.sql"}) {
-                        try(var input=getClass().getResourceAsStream("/db/migration/"+migration)) { sql.execute(new String(input.readAllBytes(),StandardCharsets.UTF_8)); }
-                    }
-                }
                 var org=UUID.randomUUID(); var member=UUID.randomUUID(); var user=UUID.randomUUID(); var customer=UUID.randomUUID();
                 execute(connection,"INSERT INTO organization(id,slug,name) VALUES (?,'mail-test','Test')",org);
                 execute(connection,"INSERT INTO app_user(id,email,display_name,auth_provider,auth_subject) VALUES (?,'sales@test.local','Sales','LOCAL','test')",user);
@@ -61,7 +55,7 @@ class MailPostgresTests {
                 var session=new MybatisSqlSessionFactoryBuilder().build(config).openSession(connection);
                 var mapper=session.getMapper(MailMapper.class); var agent=session.getMapper(AgentWorkflowMapper.class); var approvals=session.getMapper(ApprovalMapper.class); var tools=session.getMapper(ToolExecutionMapper.class);
                 var now=Instant.now(); var clock=Clock.fixed(now,ZoneOffset.UTC); var actor=new AuthPrincipal(null,user,org,member,"sales@test.local","Sales","Team","OWNER",now.plusSeconds(900));
-                var account=new MailAccountRow(); account.setOrganizationId(org); account.setMemberId(member); account.setHost("imap.test.local"); account.setUsername("sales@test.local"); account.setEncryptedPassword("encrypted"); account.setPort(993); account.setSsl(true); account.setFolder("INBOX"); account.setEnabled(true);
+                var account=new MailAccountRow(); account.setOrganizationId(org); account.setMemberId(member); account.setUserId(user); account.setHost("imap.test.local"); account.setUsername("sales@test.local"); account.setEncryptedPassword("encrypted"); account.setPort(993); account.setSsl(true); account.setFolder("INBOX"); account.setEnabled(true);
                 assertThat(mapper.insertAccount(account,now)).isEqualTo(1); assertThat(mapper.insertAccount(account,now)).isZero();
                 var token=UUID.randomUUID(); assertThat(mapper.claim(org,member,token,now)).isEqualTo(1); assertThat(mapper.claim(org,member,UUID.randomUUID(),now)).isZero();
                 assertThat(mapper.updateAccount(account,0,now)).isZero(); assertThat(mapper.finishSync(org,member,token,10,30,null,now)).isEqualTo(1);

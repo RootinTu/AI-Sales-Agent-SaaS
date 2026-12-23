@@ -22,7 +22,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +63,7 @@ import com.yourcompany.salesagent.customer.infrastructure.ImportMemberCandidateR
 import com.yourcompany.salesagent.forecast.application.ForecastService.ExportArtifact;
 import com.yourcompany.salesagent.forecast.application.ForecastService.StreamingExport;
 import com.yourcompany.salesagent.shared.api.PageResponse;
+import com.yourcompany.salesagent.shared.spreadsheet.ExportAuditSupport;
 import com.yourcompany.salesagent.shared.spreadsheet.SpreadsheetCodec;
 
 @Service
@@ -71,6 +74,7 @@ public class CustomerImportService {
 	private static final Duration PROCESSING_LEASE = Duration.ofMinutes(10);
 	private static final int LEASE_HEARTBEAT_INTERVAL = 200;
 	private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Shanghai");
+	private static final DateTimeFormatter SECOND_TIMESTAMP_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 	private static final int PREVIEW_RESPONSE_LIMIT = 50;
 	private static final int EXPORT_BATCH_SIZE = 500;
 	private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$");
@@ -89,6 +93,7 @@ public class CustomerImportService {
 	private final AuditLogService auditLogService;
 	private final TransactionTemplate transactions;
 	private final TransactionTemplate requiresNewTransactions;
+	private final TransactionTemplate exportSnapshotTransactions;
 	private final Clock clock;
 	private final long maxFileBytes;
 	private final int maxRows;
@@ -107,6 +112,10 @@ public class CustomerImportService {
 		this.transactions = new TransactionTemplate(transactionManager);
 		this.requiresNewTransactions = new TransactionTemplate(transactionManager);
 		this.requiresNewTransactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		this.exportSnapshotTransactions = new TransactionTemplate(transactionManager);
+		this.exportSnapshotTransactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		this.exportSnapshotTransactions.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+		this.exportSnapshotTransactions.setReadOnly(true);
 		this.clock = clock;
 		this.maxFileBytes = maxFileBytes;
 		this.maxRows = maxRows;
@@ -150,7 +159,7 @@ public class CustomerImportService {
 					List.of("客户评分", "选填", "0-100 整数"),
 					List.of("预计价值", "选填", "非负数字，如 120000 或 120000.50"),
 					List.of("下一步动作", "选填", "最多 500 字符"),
-					List.of("下次跟进时间", "选填", "支持 Excel 日期或 yyyy-MM-dd / yyyy-MM-dd HH:mm"),
+					List.of("下次跟进时间", "选填", "支持 Excel 日期或 yyyy-MM-dd / yyyy-MM-dd HH:mm / yyyy-MM-dd HH:mm:ss"),
 					List.of("联系人姓名", "选填", "最多 220 字符"),
 					List.of("联系人邮箱", "选填", "标准邮箱格式，最多 320 字符"),
 					List.of("联系人电话", "选填", "请按文本格式填写以保留前导 0 和国际区号，如 +86-13800138000"));
@@ -230,14 +239,14 @@ public class CustomerImportService {
 			if (validationError.errorField() != null) {
 				errorCount++;
 				var rowRecord = buildStoredRow(
-						lineNo, "ERROR", name, website, industry, employeeRange,
+						lineNo, "ERROR", null, name, website, industry, employeeRange,
 						null, null, null, null, null, null, null,
 						nextAction, null, contactName, contactEmail, contactPhone,
 						validationError.errorField(), validationError.errorReason(), List.of(), List.of());
 				parsedRows.add(rowRecord);
 				if (previewRows.size() < PREVIEW_RESPONSE_LIMIT) {
 					previewRows.add(new PreviewRow(
-							lineNo, "ERROR", name, industry, rawStage, rawOwner,
+							lineNo, "ERROR", null, name, industry, rawStage, rawOwner,
 							contactName, contactEmail, contactPhone,
 							validationError.errorField(), validationError.errorReason(), List.of(), List.of()));
 				}
@@ -251,6 +260,7 @@ public class CustomerImportService {
 			var normalizedPhone = normalizePhone(parsed.primaryContactPhone());
 
 			String status = "VALID";
+			String duplicateKind = null;
 			String errorField = null;
 			String errorReason = null;
 			var matches = new ArrayList<MatchedCustomerSummary>();
@@ -259,16 +269,19 @@ public class CustomerImportService {
 			Integer fileDupLine = seenNamesInFile.get(normalizedName);
 			if (fileDupLine != null) {
 				status = "EXACT_DUPLICATE";
+				duplicateKind = "FILE_DUPLICATE";
 				errorField = "客户名称";
 				errorReason = "与导入文件第 " + fileDupLine + " 行客户名称重复";
 			}
 			else if (normalizedEmail != null && seenEmailsInFile.containsKey(normalizedEmail)) {
 				status = "EXACT_DUPLICATE";
+				duplicateKind = "FILE_DUPLICATE";
 				errorField = "联系人邮箱";
 				errorReason = "与导入文件第 " + seenEmailsInFile.get(normalizedEmail) + " 行联系人邮箱重复";
 			}
 			else if (normalizedPhone != null && seenPhonesInFile.containsKey(normalizedPhone)) {
 				status = "EXACT_DUPLICATE";
+				duplicateKind = "FILE_DUPLICATE";
 				errorField = "联系人电话";
 				errorReason = "与导入文件第 " + seenPhonesInFile.get(normalizedPhone) + " 行联系人电话重复";
 			}
@@ -278,20 +291,23 @@ public class CustomerImportService {
 				var exactDbMatches = duplicateIndex.findExact(normalizedName, normalizedEmail, normalizedPhone);
 				if (exactDbMatches.size() == 1) {
 					status = "EXACT_DUPLICATE";
+					duplicateKind = "SINGLE_EXACT_MATCH";
 					matches.addAll(exactDbMatches);
 					errorField = "客户名称";
 					errorReason = "与组织已有客户确定重复：" + exactDbMatches.get(0).name() + "（" + exactDbMatches.get(0).matchReason() + "）";
 				}
 				else if (exactDbMatches.size() > 1) {
 					status = "SUSPECTED_DUPLICATE";
+					duplicateKind = "MULTI_EXACT_MATCH";
 					matches.addAll(exactDbMatches);
-					errorField = "重复校验";
-					errorReason = "匹配到多个组织已有客户（" + exactDbMatches.size() + " 条），请人工确认";
+					errorField = "重复冲突";
+					errorReason = "精确匹配到多个组织已有客户（" + exactDbMatches.size() + " 条），请先人工解决客户库冲突后再处理";
 				}
 				else {
 					var fuzzyMatches = duplicateIndex.findFuzzy(fuzzyName);
 					if (!fuzzyMatches.isEmpty()) {
 						status = "SUSPECTED_DUPLICATE";
+						duplicateKind = "FUZZY_MATCH";
 						matches.addAll(fuzzyMatches);
 						errorField = "客户名称";
 						errorReason = "与组织已有客户名称高度相似，请人工确认是否仍需导入";
@@ -319,7 +335,7 @@ public class CustomerImportService {
 			}
 
 			parsedRows.add(buildStoredRow(
-					lineNo, status, parsed.name(), parsed.website(), parsed.industry(), parsed.employeeRange(),
+					lineNo, status, duplicateKind, parsed.name(), parsed.website(), parsed.industry(), parsed.employeeRange(),
 					parsed.stage() == null ? null : parsed.stage().name(),
 					parsed.status() == null ? null : parsed.status().name(),
 					parsed.source() == null ? null : parsed.source().name(),
@@ -331,7 +347,7 @@ public class CustomerImportService {
 
 			if (previewRows.size() < PREVIEW_RESPONSE_LIMIT) {
 				previewRows.add(new PreviewRow(
-						lineNo, status, parsed.name(), parsed.industry(),
+						lineNo, status, duplicateKind, parsed.name(), parsed.industry(),
 						parsed.stage() == null ? null : parsed.stage().name(), parsed.ownerName(),
 						parsed.primaryContactName(), parsed.primaryContactEmail(), parsed.primaryContactPhone(),
 						errorField, errorReason, matches, fieldDiffs));
@@ -420,12 +436,6 @@ public class CustomerImportService {
 		var updateRowSet = new HashSet<Integer>(
 				request.updateRowNumbers() == null ? List.of() : request.updateRowNumbers());
 
-		var activeMembers = importMapper.selectActiveMembers(orgId);
-		var validMemberIds = new HashSet<UUID>();
-		for (var m : activeMembers) {
-			validMemberIds.add(m.id());
-		}
-
 		ConfirmOutcome committedOutcome = null;
 		Instant completedAt = null;
 		String finalMessage = null;
@@ -438,6 +448,10 @@ public class CustomerImportService {
 			// 4. 校验 finishJob 影响行数必须等于 1，否则抛出异常回滚全部客户写入。
 			committedOutcome = transactions.execute(tx -> {
 				importMapper.lockOrganizationForImport(orgId);
+				var validMemberIds = new HashSet<UUID>();
+				for (var member : importMapper.selectActiveMembers(orgId)) {
+					validMemberIds.add(member.id());
+				}
 				var liveExisting = DuplicateIndex.from(importMapper.selectExistingCustomersForDuplicateCheck(orgId));
 				int imported = 0;
 				int updated = 0;
@@ -445,6 +459,8 @@ public class CustomerImportService {
 				int failed = 0;
 				int processed = 0;
 				var runtimeIssues = new ArrayList<Map<String, Object>>();
+				// 使用原文件行号作 JSON 键，最终状态和客户写入在同一事务提交。
+				var outcomes = new LinkedHashMap<String, String>();
 
 				for (var row : rawRows) {
 					processed++;
@@ -459,6 +475,8 @@ public class CustomerImportService {
 					}
 
 					int lineNo = toInt(row.get("lineNumber"), 0);
+					String lineKey = Integer.toString(lineNo);
+					outcomes.put(lineKey, "SKIPPED");
 					String rowStatus = String.valueOf(row.getOrDefault("status", "ERROR"));
 					String name = asString(row.get("name"));
 
@@ -466,9 +484,20 @@ public class CustomerImportService {
 						skipped++;
 						continue;
 					}
-					if ("SUSPECTED_DUPLICATE".equals(rowStatus) && !approvedSuspected.contains(lineNo)) {
-						skipped++;
-						continue;
+					if ("SUSPECTED_DUPLICATE".equals(rowStatus)) {
+						String rowDupKind = resolveDuplicateKind(rowStatus, asString(row.get("duplicateKind")), castMapList(row.get("matchedCustomers")));
+						if ("MULTI_EXACT_MATCH".equals(rowDupKind)) {
+							skipped++;
+							if (approvedSuspected.contains(lineNo)) {
+								runtimeIssues.add(Map.of("lineNumber", lineNo, "customerName", name == null ? "" : name,
+										"field", "重复冲突", "reason", "该行精确匹配到多个已有客户，需先人工解决客户库冲突，禁止直接新建"));
+							}
+							continue;
+						}
+						if (!approvedSuspected.contains(lineNo)) {
+							skipped++;
+							continue;
+						}
 					}
 					if ("EXACT_DUPLICATE".equals(rowStatus)) {
 						if (request.updateExisting() && updateRowSet.contains(lineNo)) {
@@ -483,9 +512,37 @@ public class CustomerImportService {
 											"第 " + lineNo + " 行客户「" + currentCustomer.name() + "」在预览后已被其他成员修改（版本冲突），已阻止静默覆盖，请重新预检");
 								}
 								var merged = mergeNonEmptyForUpdate(currentCustomer, row);
+								// 组织锁内重新校验名称、邮箱、电话（排除目标客户自身），命中其他客户时阻止更新并提示重新预检
+								var conflicts = findUpdateConflicts(liveExisting, targetCustomerId, name, merged);
+								if (!conflicts.isEmpty()) {
+									String conflictSummary = conflicts.stream()
+											.map(c -> "「" + c.name() + "」（" + c.matchReason() + "）")
+											.collect(Collectors.joining("、"));
+									throw new ResponseStatusException(
+											HttpStatus.CONFLICT,
+											"第 " + lineNo + " 行客户「" + currentCustomer.name() + "」与组织内其他已有客户" + conflictSummary
+													+ "存在精确重复冲突，已阻止更新，请重新预检");
+								}
+								// 无实际字段差异的记录禁止无意义更新
+								if (!hasEffectiveUpdate(currentCustomer, merged)) {
+									skipped++;
+									runtimeIssues.add(Map.of(
+											"lineNumber", lineNo,
+											"customerName", currentCustomer.name(),
+											"field", "字段差异",
+											"reason", "该行与现有客户资料无实际字段差异，已自动跳过，未执行无意义更新"));
+									continue;
+								}
 								long versionToLock = expectedVersion != null ? expectedVersion : currentCustomer.version();
-								customerService.updateCustomerWithExpectedVersion(actor, targetCustomerId, versionToLock, merged);
+								var updatedCustomer = customerService.updateCustomerWithExpectedVersion(actor, targetCustomerId, versionToLock, merged);
+								if (updatedCustomer != null) {
+									liveExisting.upsert(updatedCustomer);
+								}
+								else {
+									liveExisting.upsertMerged(currentCustomer, merged);
+								}
 								updated++;
+								outcomes.put(lineKey, "UPDATED");
 								continue;
 							}
 						}
@@ -496,12 +553,14 @@ public class CustomerImportService {
 					// VALID 以及已批准的 SUSPECTED_DUPLICATE：写入前一律再次校验最新权限、负责人有效性及精确重复
 					var ownerId = parseUuid(asString(row.get("ownerMemberId")));
 					if (ownerId != null && !validMemberIds.contains(ownerId)) {
+						outcomes.put(lineKey, "FAILED");
 						failed++;
 						runtimeIssues.add(Map.of("lineNumber", lineNo, "customerName", name == null ? "" : name,
 								"field", "负责人", "reason", "执行前复核失败：负责人已停用或不属于当前组织"));
 						continue;
 					}
 					if (ownerId != null && !BusinessAccess.isManager(actor) && !ownerId.equals(actor.memberId())) {
+						outcomes.put(lineKey, "FAILED");
 						failed++;
 						runtimeIssues.add(Map.of("lineNumber", lineNo, "customerName", name == null ? "" : name,
 								"field", "负责人", "reason", "执行前复核失败：当前角色无权分配给其他负责人"));
@@ -521,6 +580,7 @@ public class CustomerImportService {
 					var upsert = toCreateRequest(row);
 					var created = customerService.createCustomer(actor, upsert);
 					liveExisting.addCreated(created);
+					outcomes.put(lineKey, "IMPORTED");
 					imported++;
 				}
 
@@ -530,6 +590,7 @@ public class CustomerImportService {
 				var summaryMap = new LinkedHashMap<String, Object>();
 				summaryMap.put("message", message);
 				summaryMap.put("runtimeIssues", runtimeIssues);
+				summaryMap.put("rowOutcomes", outcomes);
 
 				int updatedJobs = importMapper.finishJob(
 						orgId, job.id(), "COMPLETED",
@@ -549,8 +610,9 @@ public class CustomerImportService {
 			LOGGER.warn("Customer bulk import transaction rolled back for job {}: {}", job.id(), exception.getMessage());
 			var failSummary = Map.<String, Object>of("message", "导入事务已回滚，未产生部分写入：" + exception.getMessage());
 			try {
+				// 整批回滚时所有行均归入失败统计（imported=0, updated=0, skipped=0, failed=totalRows），保证分类互斥且合计等于总行数
 				requiresNewTransactions.executeWithoutResult(tx -> importMapper.finishJob(
-						orgId, job.id(), "FAILED", 0, 0, job.totalRows(), job.totalRows(), failSummary, clock.instant()));
+						orgId, job.id(), "FAILED", 0, 0, 0, job.totalRows(), failSummary, clock.instant()));
 			}
 			catch (RuntimeException finishError) {
 				LOGGER.error("Failed to mark rolled-back import job {} as FAILED: {}", job.id(), finishError.getMessage());
@@ -678,28 +740,46 @@ public class CustomerImportService {
 
 		var headers = List.of("行号", "状态", "客户名称", "错误/冲突字段", "原因说明", "联系人邮箱", "联系人电话");
 		var rows = new ArrayList<List<String>>();
-		for (var row : rawRows) {
-			var status = String.valueOf(row.getOrDefault("status", ""));
-			if ("VALID".equals(status)) {
-				continue;
-			}
-			rows.add(List.of(
-					String.valueOf(row.getOrDefault("lineNumber", "")),
-					statusLabel(status),
-					nonNull(asString(row.get("name"))),
-					nonNull(asString(row.get("errorField"))),
-					nonNull(asString(row.get("errorReason"))),
-					nonNull(asString(row.get("primaryContactEmail"))),
-					nonNull(asString(row.get("primaryContactPhone")))));
-		}
+		var issuesByLine = new HashMap<Integer, Map<String, Object>>();
 		for (var issue : runtimeIssues) {
-			rows.add(List.of(
-					String.valueOf(issue.getOrDefault("lineNumber", "")),
-					"执行失败/跳过",
-					nonNull(asString(issue.get("customerName"))),
-					nonNull(asString(issue.get("field"))),
-					nonNull(asString(issue.get("reason"))),
-					"", ""));
+			issuesByLine.put(toInt(issue.get("lineNumber"), 0), issue);
+		}
+		Map<?, ?> outcomes = job.resultSummary() != null
+				&& job.resultSummary().get("rowOutcomes") instanceof Map<?, ?> saved ? saved : Map.of();
+		for (var row : rawRows) {
+			int line = toInt(row.get("lineNumber"), 0);
+			String key = Integer.toString(line);
+			String status = asString(row.get("status"));
+			var issue = issuesByLine.get(line);
+			String label;
+			String field = asString(row.get("errorField"));
+			String reason = asString(row.get("errorReason"));
+			if ("FAILED".equals(job.status())) {
+				label = "执行失败";
+				reason = "任务未完成，整批未写入，请重新预检";
+			} else if ("COMPLETED".equals(job.status())) {
+				var outcome = outcomes.get(key);
+				if ("IMPORTED".equals(outcome) || "UPDATED".equals(outcome)) continue;
+				if ("FAILED".equals(outcome)) label = "执行失败";
+				else if ("ERROR".equals(status)) label = "校验失败（已跳过）";
+				else if ("SKIPPED".equals(outcome)) label = "已跳过";
+				else if (issue != null) label = "执行失败/跳过";
+				else {
+					// 旧任务没有逐行终态，不能把成功更新的重复行当作失败。
+					if ("VALID".equals(status) || job.skippedCount() + job.failedCount() == 0) continue;
+					label = "历史预检记录（执行结果未知）";
+				}
+				if (issue != null) {
+					field = asString(issue.get("field"));
+					reason = asString(issue.get("reason"));
+				}
+			} else {
+				if ("VALID".equals(status)) continue;
+				label = statusLabel(status);
+			}
+			rows.add(List.of(key, label, nonNull(asString(row.get("name"))),
+					nonNull(field), nonNull(reason), nonNull(asString(row.get("primaryContactEmail"))),
+					nonNull(asString(row.get("primaryContactPhone")))));
 		}
 
 		boolean csv = "csv".equalsIgnoreCase(rawFormat);
@@ -725,20 +805,114 @@ public class CustomerImportService {
 		var stamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").format(now.atZone(DEFAULT_ZONE));
 		var exportedAt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(now.atZone(DEFAULT_ZONE));
 		var safeKeyword = keyword == null ? "" : keyword;
+		var exportId = UUID.randomUUID().toString();
 
-		// 先探测首屏获取精确总行数（同时作为流式输出第一批），避免全量累积到内存 List
-		var firstBatch = customerService.findCustomers(actor, safeKeyword, stage, status, 0, EXPORT_BATCH_SIZE);
-		long totalRows = firstBatch == null ? 0L : Math.max(firstBatch.getTotal(), firstBatch.getRecords().size());
+		// 流返回前仅做计数用于响应头，严禁在流外部预取首批再与流内后续批次混用（不同快照会导致重复或漏行）
+		long estimatedTotalRows = customerService.countCustomers(actor, safeKeyword, stage, status);
 
 		var headers = new ArrayList<>(TEMPLATE_HEADERS);
 		headers.add("最近更新时间");
 		boolean csv = "csv".equalsIgnoreCase(rawFormat);
+		String formatName = csv ? "csv" : "xlsx";
 
-		java.util.function.Consumer<java.util.function.Consumer<List<String>>> customerStreamer = rowConsumer -> {
-			int page = 0;
-			var currentBatch = firstBatch;
-			while (currentBatch != null && !currentBatch.getRecords().isEmpty()) {
-				for (var c : currentBatch.getRecords()) {
+		var filename = "客户列表_" + stamp + (csv ? ".csv" : ".xlsx");
+		var mediaType = csv
+				? "text/csv;charset=UTF-8"
+				: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+		var contentScope = csv
+				? "CSV：包含授权范围内全部匹配客户列表"
+				: "XLSX：包含全部匹配客户列表与导出说明两个工作表";
+
+		var startMeta = new LinkedHashMap<String, Object>();
+		startMeta.put("exportId", exportId);
+		startMeta.put("format", formatName);
+		startMeta.put("estimatedRowCount", estimatedTotalRows);
+		startMeta.put("truncated", false);
+		ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+				orgId, actor.memberId(), actor.email(),
+				"CUSTOMER_EXPORT", "CUSTOMER", "EXPORT", "STARTED",
+				null, null, null,
+				startMeta,
+				now));
+
+		var metaHeaders = List.of("导出项", "说明");
+		StreamingResponseBody body = out -> {
+			var writtenRows = new AtomicLong(0L);
+			java.util.function.Consumer<java.util.function.Consumer<List<String>>> customerStreamer = rowConsumer ->
+					streamAllCustomersInSnapshot(actor, safeKeyword, stage, status, rowConsumer, writtenRows);
+			java.util.function.Consumer<java.util.function.Consumer<List<String>>> metaStreamer = rowConsumer -> {
+				rowConsumer.accept(List.of("导出时间", exportedAt + " (" + DEFAULT_ZONE.getId() + ")"));
+				rowConsumer.accept(List.of("关键词筛选", StringUtils.hasText(safeKeyword) ? safeKeyword.strip() : "全部"));
+				rowConsumer.accept(List.of("阶段筛选", stage == null ? "全部" : stage.name()));
+				rowConsumer.accept(List.of("状态筛选", status == null ? "全部" : status.name()));
+				rowConsumer.accept(List.of("导出总条数", String.valueOf(writtenRows.get())));
+				rowConsumer.accept(List.of("导出完整性", "基于一致性快照游标流式导出授权范围内全部匹配记录，无行数截断"));
+			};
+
+			try {
+				if (csv) {
+					SpreadsheetCodec.writeCsvStream(out, headers, customerStreamer);
+				}
+				else {
+					SpreadsheetCodec.writeXlsxStream(out, List.of(
+							new SpreadsheetCodec.StreamingSheet("客户列表", headers, customerStreamer),
+							new SpreadsheetCodec.StreamingSheet("导出说明", metaHeaders, metaStreamer)));
+				}
+				out.flush();
+			}
+			catch (Throwable error) {
+				String result = ExportAuditSupport.isClientDisconnect(error) ? "INTERRUPTED" : "FAILED";
+				var failMeta = new LinkedHashMap<String, Object>();
+				failMeta.put("exportId", exportId);
+				failMeta.put("format", formatName);
+				failMeta.put("estimatedRowCount", estimatedTotalRows);
+				failMeta.put("writtenRows", writtenRows.get());
+				failMeta.put("truncated", false);
+				failMeta.put("reason", ExportAuditSupport.truncateReason(error, 300));
+				ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+						orgId, actor.memberId(), actor.email(),
+						"CUSTOMER_EXPORT", "CUSTOMER", "EXPORT", result,
+						null, null, null,
+						failMeta,
+						clock.instant()));
+				throw error;
+			}
+
+			var successMeta = new LinkedHashMap<String, Object>();
+			successMeta.put("exportId", exportId);
+			successMeta.put("format", formatName);
+			successMeta.put("estimatedRowCount", estimatedTotalRows);
+			successMeta.put("rowCount", writtenRows.get());
+			successMeta.put("writtenRows", writtenRows.get());
+			successMeta.put("truncated", false);
+			ExportAuditSupport.recordSafely(auditLogService, LOGGER, new AuditLogCommand(
+					orgId, actor.memberId(), actor.email(),
+					"CUSTOMER_EXPORT", "CUSTOMER", "EXPORT", "SUCCEEDED",
+					null, null, null,
+					successMeta,
+					clock.instant()));
+		};
+
+		return new StreamingExport(filename, mediaType, estimatedTotalRows, false, contentScope, body);
+	}
+
+	private void streamAllCustomersInSnapshot(
+			AuthPrincipal actor,
+			String safeKeyword,
+			CustomerStage stage,
+			CustomerStatus status,
+			java.util.function.Consumer<List<String>> rowConsumer,
+			AtomicLong writtenRows) {
+		exportSnapshotTransactions.executeWithoutResult(tx -> {
+			Instant cursorUpdatedAt = null;
+			UUID cursorId = null;
+			while (true) {
+				var batch = customerService.findCustomersForExportBatch(
+						actor, safeKeyword, stage, status, cursorUpdatedAt, cursorId, EXPORT_BATCH_SIZE);
+				if (batch == null || batch.isEmpty()) {
+					break;
+				}
+				for (var c : batch) {
 					rowConsumer.accept(List.of(
 							nonNull(c.name()),
 							nonNull(c.website()),
@@ -751,57 +925,27 @@ public class CustomerImportService {
 							c.score() == null ? "" : String.valueOf(c.score()),
 							c.estimatedValue() == null ? "" : c.estimatedValue().stripTrailingZeros().toPlainString(),
 							nonNull(c.nextAction()),
-							c.nextFollowUpAt() == null ? "" : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(c.nextFollowUpAt().atZone(DEFAULT_ZONE)),
+							c.nextFollowUpAt() == null ? "" : formatTimestamp(c.nextFollowUpAt()),
 							c.primaryContact() == null ? "" : nonNull(c.primaryContact().name()),
 							c.primaryContact() == null ? "" : nonNull(c.primaryContact().email()),
 							c.primaryContact() == null ? "" : nonNull(c.primaryContact().phone()),
-							c.updatedAt() == null ? "" : DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(c.updatedAt().atZone(DEFAULT_ZONE))));
+							c.updatedAt() == null ? "" : formatTimestamp(c.updatedAt())));
+					writtenRows.incrementAndGet();
 				}
-				if (currentBatch.getCurrent() >= currentBatch.getPages()
-						|| currentBatch.getRecords().size() < EXPORT_BATCH_SIZE) {
+				if (batch.size() < EXPORT_BATCH_SIZE) {
 					break;
 				}
-				page++;
-				currentBatch = customerService.findCustomers(actor, safeKeyword, stage, status, page, EXPORT_BATCH_SIZE);
+				var last = batch.get(batch.size() - 1);
+				if (last.updatedAt() == null || last.id() == null) {
+					throw new IllegalStateException("客户导出游标字段缺失，无法继续安全分页");
+				}
+				if (Objects.equals(cursorUpdatedAt, last.updatedAt()) && Objects.equals(cursorId, last.id())) {
+					throw new IllegalStateException("客户导出游标未向前推进，已中止导出以防止死循环");
+				}
+				cursorUpdatedAt = last.updatedAt();
+				cursorId = last.id();
 			}
-		};
-
-		var metaHeaders = List.of("导出项", "说明");
-		var metaRows = List.of(
-				List.of("导出时间", exportedAt + " (" + DEFAULT_ZONE.getId() + ")"),
-				List.of("关键词筛选", StringUtils.hasText(safeKeyword) ? safeKeyword.strip() : "全部"),
-				List.of("阶段筛选", stage == null ? "全部" : stage.name()),
-				List.of("状态筛选", status == null ? "全部" : status.name()),
-				List.of("匹配总条数", String.valueOf(totalRows)),
-				List.of("导出完整性", "已流式导出授权范围内全部匹配记录，无行数截断"));
-
-		StreamingResponseBody body = out -> {
-			if (csv) {
-				SpreadsheetCodec.writeCsvStream(out, headers, customerStreamer);
-			}
-			else {
-				SpreadsheetCodec.writeXlsxStream(out, List.of(
-						new SpreadsheetCodec.StreamingSheet("客户列表", headers, customerStreamer),
-						SpreadsheetCodec.StreamingSheet.ofStatic("导出说明", metaHeaders, metaRows)));
-			}
-		};
-
-		var filename = "客户列表_" + stamp + (csv ? ".csv" : ".xlsx");
-		var mediaType = csv
-				? "text/csv;charset=UTF-8"
-				: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-		var contentScope = csv
-				? "CSV：包含授权范围内全部匹配客户列表"
-				: "XLSX：包含全部匹配客户列表与导出说明两个工作表";
-
-		auditLogService.record(new AuditLogCommand(
-				orgId, actor.memberId(), actor.email(),
-				"CUSTOMER_EXPORT", "CUSTOMER", "EXPORT", "SUCCEEDED",
-				null, null, null,
-				Map.of("format", csv ? "csv" : "xlsx", "rowCount", totalRows, "truncated", false),
-				now));
-
-		return new StreamingExport(filename, mediaType, totalRows, false, contentScope, body);
+		});
 	}
 
 	public ExportArtifact exportCustomers(
@@ -1001,7 +1145,7 @@ public class CustomerImportService {
 			ownerName = ownerRes.member().displayName();
 		}
 
-		// 若填写了邮箱或电话但未填联系人姓名，仍可校验通过；若希望保存联系人且未填姓名，保持与单客户创建一致（primaryContactName 为空不创建联系人）
+		// 支持仅填写联系人邮箱或电话（不填姓名）：写入阶段由 CustomerService 持久化主联系人记录，绝不静默丢弃联系方式
 		return RowValidationResult.ok(new ParsedCustomerData(
 				trimmedName, trimToNull(website), trimToNull(industry), trimToNull(employeeRange),
 				stage, status, source, ownerMemberId, ownerName, score, estimatedValue,
@@ -1166,16 +1310,78 @@ public class CustomerImportService {
 					incoming.estimatedValue().stripTrailingZeros().toPlainString());
 		}
 		addDiffIfChanged(diffs, "nextAction", "下一步动作", existing.nextAction(), incoming.nextAction());
-		if (incoming.nextFollowUpAt() != null) {
-			var fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-			addDiffIfChanged(diffs, "nextFollowUpAt", "下次跟进时间",
-					existing.nextFollowUpAt() == null ? null : fmt.format(existing.nextFollowUpAt().atZone(DEFAULT_ZONE)),
-					fmt.format(incoming.nextFollowUpAt().atZone(DEFAULT_ZONE)));
+		if (incoming.nextFollowUpAt() != null
+				&& !Objects.equals(existing.nextFollowUpAt(), incoming.nextFollowUpAt())) {
+			diffs.add(new FieldDiff(
+					"nextFollowUpAt",
+					"下次跟进时间",
+					existing.nextFollowUpAt() == null ? "（空）" : formatTimestamp(existing.nextFollowUpAt()),
+					formatTimestamp(incoming.nextFollowUpAt())));
 		}
 		addDiffIfChanged(diffs, "primaryContactName", "联系人姓名", existing.primaryContactName(), incoming.primaryContactName());
 		addDiffIfChanged(diffs, "primaryContactEmail", "联系人邮箱", existing.primaryContactEmail(), incoming.primaryContactEmail());
 		addDiffIfChanged(diffs, "primaryContactPhone", "联系人电话", existing.primaryContactPhone(), incoming.primaryContactPhone());
 		return diffs;
+	}
+
+	private static List<MatchedCustomerSummary> findUpdateConflicts(
+			DuplicateIndex liveExisting,
+			UUID targetCustomerId,
+			String incomingRowName,
+			CustomerUpsertRequest merged) {
+		var conflicts = new LinkedHashMap<UUID, MatchedCustomerSummary>();
+		for (var match : liveExisting.findExactExcluding(
+				targetCustomerId,
+				normalizeExactName(merged.name()),
+				normalizeEmail(merged.primaryContactEmail()),
+				normalizePhone(merged.primaryContactPhone()))) {
+			conflicts.putIfAbsent(match.id(), match);
+		}
+		String normalizedIncomingName = normalizeExactName(incomingRowName);
+		if (!normalizedIncomingName.isEmpty()
+				&& !normalizedIncomingName.equals(normalizeExactName(merged.name()))) {
+			for (var match : liveExisting.findExactExcluding(targetCustomerId, normalizedIncomingName, null, null)) {
+				conflicts.putIfAbsent(match.id(), match);
+			}
+		}
+		return new ArrayList<>(conflicts.values());
+	}
+
+	private static boolean hasEffectiveUpdate(CustomerResponse existing, CustomerUpsertRequest merged) {
+		var existingContact = existing.primaryContact();
+		if (!Objects.equals(trimToNull(existing.name()), trimToNull(merged.name()))) return true;
+		if (!Objects.equals(trimToNull(existing.website()), trimToNull(merged.website()))) return true;
+		if (!Objects.equals(trimToNull(existing.industry()), trimToNull(merged.industry()))) return true;
+		if (!Objects.equals(trimToNull(existing.employeeRange()), trimToNull(merged.employeeRange()))) return true;
+		if (!Objects.equals(existing.stage(), merged.stage())) return true;
+		if (!Objects.equals(existing.status(), merged.status())) return true;
+		if (!Objects.equals(existing.source(), merged.source())) return true;
+		if (!Objects.equals(existing.ownerMemberId(), merged.ownerMemberId())) return true;
+		if (!Objects.equals(existing.score(), merged.score())) return true;
+		if (!sameDecimal(existing.estimatedValue(), merged.estimatedValue())) return true;
+		if (!Objects.equals(trimToNull(existing.nextAction()), trimToNull(merged.nextAction()))) return true;
+		if (!Objects.equals(existing.nextFollowUpAt(), merged.nextFollowUpAt())) return true;
+		if (!Objects.equals(existingContact == null ? null : trimToNull(existingContact.name()), trimToNull(merged.primaryContactName()))) return true;
+		if (!Objects.equals(existingContact == null ? null : trimToNull(existingContact.email()), trimToNull(merged.primaryContactEmail()))) return true;
+		if (!Objects.equals(existingContact == null ? null : trimToNull(existingContact.phone()), trimToNull(merged.primaryContactPhone()))) return true;
+		return false;
+	}
+
+	private static boolean sameDecimal(BigDecimal left, BigDecimal right) {
+		if (left == null && right == null) return true;
+		if (left == null || right == null) return false;
+		return left.compareTo(right) == 0;
+	}
+
+	private static String formatTimestamp(Instant instant) {
+		var zoned = instant.atZone(DEFAULT_ZONE);
+		String base = SECOND_TIMESTAMP_FORMATTER.format(zoned);
+		int nanos = zoned.getNano();
+		if (nanos == 0) {
+			return base;
+		}
+		String frac = String.format(Locale.ROOT, "%09d", nanos).replaceAll("0+$", "");
+		return base + "." + frac;
 	}
 
 	private static void addDiffIfChanged(List<FieldDiff> diffs, String field, String label, String before, String after) {
@@ -1192,6 +1398,7 @@ public class CustomerImportService {
 	private static Map<String, Object> buildStoredRow(
 			int lineNumber,
 			String status,
+			String duplicateKind,
 			String name,
 			String website,
 			String industry,
@@ -1215,6 +1422,7 @@ public class CustomerImportService {
 		var map = new LinkedHashMap<String, Object>();
 		map.put("lineNumber", lineNumber);
 		map.put("status", status);
+		if (duplicateKind != null) map.put("duplicateKind", duplicateKind);
 		if (name != null) map.put("name", name);
 		if (website != null) map.put("website", website);
 		if (industry != null) map.put("industry", industry);
@@ -1261,7 +1469,8 @@ public class CustomerImportService {
 	}
 
 	private static PreviewRow toPreviewRow(Map<String, Object> row) {
-		var matched = castMapList(row.get("matchedCustomers")).stream()
+		var rawMatched = castMapList(row.get("matchedCustomers"));
+		var matched = rawMatched.stream()
 				.map(m -> new MatchedCustomerSummary(
 						parseUuid(asString(m.get("id"))),
 						asString(m.get("name")),
@@ -1279,9 +1488,12 @@ public class CustomerImportService {
 						asString(d.get("beforeValue")),
 						asString(d.get("afterValue"))))
 				.toList();
+		String rowStatus = String.valueOf(row.getOrDefault("status", ""));
+		String duplicateKind = resolveDuplicateKind(rowStatus, asString(row.get("duplicateKind")), rawMatched);
 		return new PreviewRow(
 				toInt(row.get("lineNumber"), 0),
-				String.valueOf(row.getOrDefault("status", "")),
+				rowStatus,
+				duplicateKind,
 				asString(row.get("name")),
 				asString(row.get("industry")),
 				asString(row.get("stage")),
@@ -1293,6 +1505,24 @@ public class CustomerImportService {
 				asString(row.get("errorReason")),
 				matched,
 				diffs);
+	}
+
+	private static String resolveDuplicateKind(String status, String storedKind, List<Map<String, Object>> matched) {
+		if (StringUtils.hasText(storedKind)) {
+			return storedKind;
+		}
+		if ("EXACT_DUPLICATE".equals(status)) {
+			return matched != null && matched.size() == 1 ? "SINGLE_EXACT_MATCH" : "FILE_DUPLICATE";
+		}
+		if ("SUSPECTED_DUPLICATE".equals(status)) {
+			boolean anyFuzzy = matched != null && matched.stream()
+					.anyMatch(m -> String.valueOf(m.getOrDefault("matchReason", "")).contains("相似"));
+			if (matched != null && matched.size() > 1 && !anyFuzzy) {
+				return "MULTI_EXACT_MATCH";
+			}
+			return "FUZZY_MATCH";
+		}
+		return null;
 	}
 
 	private static CustomerImportJobResponse toJobResponse(CustomerImportJobRow row) {
@@ -1343,7 +1573,7 @@ public class CustomerImportService {
 
 	private static String normalizePhone(String raw) {
 		if (!StringUtils.hasText(raw)) return null;
-		var cleaned = raw.strip().replaceAll("[\\s\\-()]", "");
+		var cleaned = raw.strip().replaceAll("[\\s\\-().]", "");
 		return cleaned.isEmpty() ? null : cleaned;
 	}
 
@@ -1490,25 +1720,78 @@ public class CustomerImportService {
 		}
 
 		void addCreated(CustomerResponse created) {
+			upsert(created);
+		}
+
+		void upsert(CustomerResponse customer) {
+			if (customer == null) return;
+			removeById(customer.id());
 			add(new ExistingCustomerDuplicateRow(
-					created.id(),
-					created.name(),
-					created.website(),
-					created.industry(),
-					created.employeeRange(),
-					created.stage() == null ? null : created.stage().name(),
-					created.status() == null ? null : created.status().name(),
-					created.source() == null ? null : created.source().name(),
-					created.ownerMemberId(),
-					created.ownerName(),
-					created.score(),
-					created.estimatedValue(),
-					created.nextAction(),
-					created.nextFollowUpAt(),
-					created.version(),
-					created.primaryContact() == null ? null : created.primaryContact().name(),
-					created.primaryContact() == null ? null : created.primaryContact().email(),
-					created.primaryContact() == null ? null : created.primaryContact().phone()));
+					customer.id(),
+					customer.name(),
+					customer.website(),
+					customer.industry(),
+					customer.employeeRange(),
+					customer.stage() == null ? null : customer.stage().name(),
+					customer.status() == null ? null : customer.status().name(),
+					customer.source() == null ? null : customer.source().name(),
+					customer.ownerMemberId(),
+					customer.ownerName(),
+					customer.score(),
+					customer.estimatedValue(),
+					customer.nextAction(),
+					customer.nextFollowUpAt(),
+					customer.version(),
+					customer.primaryContact() == null ? null : customer.primaryContact().name(),
+					customer.primaryContact() == null ? null : customer.primaryContact().email(),
+					customer.primaryContact() == null ? null : customer.primaryContact().phone()));
+		}
+
+		void upsertMerged(CustomerResponse existing, CustomerUpsertRequest merged) {
+			if (existing == null || merged == null) return;
+			removeById(existing.id());
+			add(new ExistingCustomerDuplicateRow(
+					existing.id(),
+					merged.name(),
+					merged.website(),
+					merged.industry(),
+					merged.employeeRange(),
+					merged.stage() == null ? null : merged.stage().name(),
+					merged.status() == null ? null : merged.status().name(),
+					merged.source() == null ? null : merged.source().name(),
+					merged.ownerMemberId(),
+					existing.ownerName(),
+					merged.score(),
+					merged.estimatedValue(),
+					merged.nextAction(),
+					merged.nextFollowUpAt(),
+					existing.version() + 1,
+					trimToNull(merged.primaryContactName()),
+					trimToNull(merged.primaryContactEmail()),
+					trimToNull(merged.primaryContactPhone())));
+		}
+
+		private void removeById(UUID id) {
+			if (id == null) return;
+			var previous = byId.remove(id);
+			if (previous == null) return;
+			removeFromBucket(byExactName, normalizeExactName(previous.name()), id);
+			removeFromBucket(byFuzzyName, normalizeFuzzyName(previous.name()), id);
+			removeFromBucket(byEmail, normalizeEmail(previous.primaryContactEmail()), id);
+			removeFromBucket(byPhone, normalizePhone(previous.primaryContactPhone()), id);
+		}
+
+		private static void removeFromBucket(
+				Map<String, List<ExistingCustomerDuplicateRow>> bucket,
+				String key,
+				UUID id) {
+			if (key == null || key.isEmpty()) return;
+			var rows = bucket.get(key);
+			if (rows == null) return;
+			rows.removeIf(r -> Objects.equals(r.id(), id));
+			if (rows.isEmpty()) {
+				bucket.remove(key);
+			}
 		}
 
 		private void add(ExistingCustomerDuplicateRow row) {
@@ -1524,18 +1807,34 @@ public class CustomerImportService {
 		}
 
 		List<MatchedCustomerSummary> findExact(String normalizedName, String normalizedEmail, String normalizedPhone) {
+			return findExactExcluding(null, normalizedName, normalizedEmail, normalizedPhone);
+		}
+
+		List<MatchedCustomerSummary> findExactExcluding(
+				UUID excludedId,
+				String normalizedName,
+				String normalizedEmail,
+				String normalizedPhone) {
 			var matched = new LinkedHashMap<UUID, MatchedCustomerSummary>();
-			for (var r : byExactName.getOrDefault(normalizedName, List.of())) {
-				matched.putIfAbsent(r.id(), toSummary(r, "客户名称完全一致"));
+			if (normalizedName != null && !normalizedName.isEmpty()) {
+				for (var r : byExactName.getOrDefault(normalizedName, List.of())) {
+					if (!Objects.equals(r.id(), excludedId)) {
+						matched.putIfAbsent(r.id(), toSummary(r, "客户名称完全一致"));
+					}
+				}
 			}
 			if (normalizedEmail != null) {
 				for (var r : byEmail.getOrDefault(normalizedEmail, List.of())) {
-					matched.putIfAbsent(r.id(), toSummary(r, "联系人邮箱一致"));
+					if (!Objects.equals(r.id(), excludedId)) {
+						matched.putIfAbsent(r.id(), toSummary(r, "联系人邮箱一致"));
+					}
 				}
 			}
 			if (normalizedPhone != null) {
 				for (var r : byPhone.getOrDefault(normalizedPhone, List.of())) {
-					matched.putIfAbsent(r.id(), toSummary(r, "联系人电话一致"));
+					if (!Objects.equals(r.id(), excludedId)) {
+						matched.putIfAbsent(r.id(), toSummary(r, "联系人电话一致"));
+					}
 				}
 			}
 			return new ArrayList<>(matched.values());

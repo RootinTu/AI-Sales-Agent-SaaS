@@ -161,6 +161,8 @@ public class ApiExceptionHandler {
 
 	@ExceptionHandler(OptimisticLockingFailureException.class)
 	ProblemDetail handleOptimisticLock(OptimisticLockingFailureException exception) {
-		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "资料已被其他成员更新，请刷新后重试");
+		var message = exception.getMessage();
+		var detail = (message == null || message.isBlank()) ? "资料已被其他成员更新，请刷新后重试" : message;
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, detail);
 	}
 }

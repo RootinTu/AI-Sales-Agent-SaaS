@@ -2,17 +2,14 @@ package com.yourcompany.salesagent.opportunity.infrastructure;
 
 import static org.assertj.core.api.Assertions.*;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.time.*;
 import java.util.UUID;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.apache.ibatis.type.JdbcType;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -21,27 +18,19 @@ import com.yourcompany.salesagent.opportunity.domain.*;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
+import com.yourcompany.salesagent.shared.PostgresTestDatabaseSupport;
 import com.yourcompany.salesagent.shared.persistence.UuidTypeHandler;
 
-@EnabledIfEnvironmentVariable(named = "OPPORTUNITY_TEST_DB_URL", matches = ".+")
 class OpportunityPostgresTests {
 	@Test
 	void persistsQueriesUpdatesAndClosesOpportunitiesInPostgres() throws Exception {
-		var url = System.getenv("OPPORTUNITY_TEST_DB_URL");
-		var dataSource = new UnpooledDataSource("org.postgresql.Driver", url, "opportunity_test", "");
-		try (var connection = dataSource.getConnection()) {
+		var dbConfig = PostgresTestDatabaseSupport.resolveOrSkip(
+				"OPPORTUNITY_TEST_DB_URL", "OPPORTUNITY_TEST_DB_USER", "OPPORTUNITY_TEST_DB_PASSWORD");
+		try (var isolated = PostgresTestDatabaseSupport.openIsolatedMigratedSchema("opportunity_test", dbConfig);
+				var connection = isolated.dataSource().getConnection()) {
+			var dataSource = isolated.dataSource();
 			connection.setAutoCommit(false);
 			try {
-				var schema = "opportunity_test_" + UUID.randomUUID().toString().replace("-", "");
-				try (var statement = connection.createStatement()) {
-					statement.execute("CREATE SCHEMA " + schema);
-					statement.execute("SET search_path TO " + schema);
-					for (var migration : new String[] { "V1__initial_schema.sql", "V15__opportunity_management.sql" }) {
-						try (var input = getClass().getResourceAsStream("/db/migration/" + migration)) {
-							statement.execute(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-						}
-					}
-				}
 				var org = UUID.randomUUID(); var member = UUID.randomUUID(); var user = UUID.randomUUID();
 				var customer = UUID.randomUUID(); var id = UUID.randomUUID(); var foreignOrg = UUID.randomUUID();
 				execute(connection, "INSERT INTO organization(id, slug, name) VALUES (?, 'opportunity-test', 'Test')", org);

@@ -17,9 +17,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -51,14 +54,24 @@ public final class SpreadsheetCodec {
 	public static final int DEFAULT_MAX_UNCOMPRESSED_XML_BYTES = 25 * 1024 * 1024;
 	public static final int DEFAULT_MAX_CELL_LENGTH = 4_000;
 	private static final Pattern SIGNED_NUMBER = Pattern.compile("^[+-]?\\d+(\\.\\d+)?$");
+	private static final Pattern SAFE_INTERNATIONAL_PHONE = Pattern.compile("^\\+\\d[\\d\\s\\-.()]*\\d$");
 	private static final LocalDate EXCEL_EPOCH = LocalDate.of(1899, 12, 30);
 	private static final List<DateTimeFormatter> DATE_TIME_FORMATS = List.of(
-			DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
+			dateTimeWithOptionalFraction("yyyy-MM-dd HH:mm:ss"),
 			DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
-			DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss"),
+			dateTimeWithOptionalFraction("yyyy/MM/dd HH:mm:ss"),
 			DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm"),
-			DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm:ss"),
+			dateTimeWithOptionalFraction("yyyy.MM.dd HH:mm:ss"),
 			DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm"));
+
+	private static DateTimeFormatter dateTimeWithOptionalFraction(String pattern) {
+		return new DateTimeFormatterBuilder()
+				.appendPattern(pattern)
+				.optionalStart()
+				.appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true)
+				.optionalEnd()
+				.toFormatter();
+	}
 	private static final List<DateTimeFormatter> DATE_ONLY_FORMATS = List.of(
 			DateTimeFormatter.ISO_LOCAL_DATE,
 			DateTimeFormatter.ofPattern("yyyy/M/d"),
@@ -155,6 +168,16 @@ public final class SpreadsheetCodec {
 		return baos.toByteArray();
 	}
 
+	private static final class StreamingIoAbortException extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+		private final IOException causeIo;
+
+		private StreamingIoAbortException(IOException causeIo) {
+			super(causeIo.getMessage(), causeIo);
+			this.causeIo = causeIo;
+		}
+	}
+
 	public static void writeCsvStream(
 			OutputStream out,
 			List<String> headers,
@@ -162,19 +185,19 @@ public final class SpreadsheetCodec {
 		var writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
 		writer.write('\uFEFF');
 		writeCsvRow(writer, headers);
-		var ioFailure = new IOException[1];
-		rowStreamer.accept(row -> {
-			if (ioFailure[0] != null) return;
-			try {
-				writer.write("\r\n");
-				writeCsvRow(writer, row);
-			}
-			catch (IOException e) {
-				ioFailure[0] = e;
-			}
-		});
-		if (ioFailure[0] != null) {
-			throw ioFailure[0];
+		try {
+			rowStreamer.accept(row -> {
+				try {
+					writer.write("\r\n");
+					writeCsvRow(writer, row);
+				}
+				catch (IOException e) {
+					throw new StreamingIoAbortException(e);
+				}
+			});
+		}
+		catch (StreamingIoAbortException aborted) {
+			throw aborted.causeIo;
 		}
 		writer.flush();
 	}
@@ -253,18 +276,18 @@ public final class SpreadsheetCodec {
 		if (sheet.headers() != null && !sheet.headers().isEmpty()) {
 			writeXlsxRow(writer, rowIndex[0]++, sheet.headers(), true);
 		}
-		var ioFailure = new IOException[1];
-		sheet.rowStreamer().accept(row -> {
-			if (ioFailure[0] != null) return;
-			try {
-				writeXlsxRow(writer, rowIndex[0]++, row, false);
-			}
-			catch (IOException e) {
-				ioFailure[0] = e;
-			}
-		});
-		if (ioFailure[0] != null) {
-			throw ioFailure[0];
+		try {
+			sheet.rowStreamer().accept(row -> {
+				try {
+					writeXlsxRow(writer, rowIndex[0]++, row, false);
+				}
+				catch (IOException e) {
+					throw new StreamingIoAbortException(e);
+				}
+			});
+		}
+		catch (StreamingIoAbortException aborted) {
+			throw aborted.causeIo;
 		}
 		writer.write("</sheetData></worksheet>");
 		writer.flush();
@@ -277,7 +300,9 @@ public final class SpreadsheetCodec {
 		writer.write("\">");
 		if (cells != null) {
 			for (int c = 0; c < cells.size(); c++) {
-				var value = sanitizeFormulaCell(cells.get(c));
+				var raw = cells.get(c);
+				// XLSX inlineStr 本身不含 <f> 公式节点；对严格合法的国际电话号码配合文本格式 s="2"（@）保留原文，其余危险前缀仍强制单引号转义
+				var value = (!header && isSafeInternationalPhone(raw)) ? raw : sanitizeFormulaCell(raw);
 				writer.write("<c r=\"");
 				writer.write(columnLetter(c));
 				writer.write(Integer.toString(rowIndex));
@@ -285,12 +310,73 @@ public final class SpreadsheetCodec {
 				if (header) {
 					writer.write(" s=\"1\"");
 				}
+				else {
+					writer.write(" s=\"2\"");
+				}
 				writer.write("><is><t xml:space=\"preserve\">");
 				writer.write(xmlEscape(value));
 				writer.write("</t></is></c>");
 			}
 		}
 		writer.write("</row>");
+	}
+
+	/**
+	 * 判断是否为严格合法的国际电话号码字面量（如 +86-13800138000、+1 (415) 555-0199、+86 138 0013 8000）：
+	 * - 必须以单个 '+' 开头、数字结尾，长度不超过 50；
+	 * - 仅允许数字、空格、'-'、'('、')'、'.'，严格排除 '=', 第二个 '+', '@', 字母与任何函数/算术/命令字符；
+	 * - 不允许连续 '--'，括号必须成对且非空，总数字位数在 7..20 之间（排除如 +1-2 的算术式）。
+	 */
+	public static boolean isSafeInternationalPhone(String raw) {
+		if (raw == null || raw.isEmpty() || raw.length() > 50) {
+			return false;
+		}
+		if (raw.charAt(0) != '+' || !raw.equals(raw.strip())) {
+			return false;
+		}
+		if (!SAFE_INTERNATIONAL_PHONE.matcher(raw).matches() || raw.contains("--")) {
+			return false;
+		}
+		int digits = 0;
+		int parenDepth = 0;
+		int digitsInsideParen = 0;
+		for (int i = 1; i < raw.length(); i++) {
+			char ch = raw.charAt(i);
+			if (ch >= '0' && ch <= '9') {
+				digits++;
+				if (parenDepth > 0) {
+					digitsInsideParen++;
+				}
+			}
+			else if (ch == '(') {
+				if (parenDepth > 0) {
+					return false;
+				}
+				parenDepth = 1;
+				digitsInsideParen = 0;
+			}
+			else if (ch == ')') {
+				if (parenDepth == 0 || digitsInsideParen == 0) {
+					return false;
+				}
+				parenDepth = 0;
+			}
+		}
+		return parenDepth == 0 && digits >= 7 && digits <= 20;
+	}
+
+	/**
+	 * CSV 导出时为防 Excel 自动求值仍对国际号码前置单引号；项目自身回读 CSV 时，仅对严格合法国际电话可逆还原单个防注入单引号，
+	 * 绝不还原任何恶意公式或非电话字符串。
+	 */
+	public static String unsanitizeSafeCsvCell(String cell) {
+		if (cell != null && cell.length() >= 2 && cell.charAt(0) == '\'') {
+			var candidate = cell.substring(1);
+			if (isSafeInternationalPhone(candidate)) {
+				return candidate;
+			}
+		}
+		return cell;
 	}
 
 	/**
@@ -318,6 +404,11 @@ public final class SpreadsheetCodec {
 		var trimmed = raw.strip();
 		try {
 			return Instant.parse(trimmed);
+		}
+		catch (DateTimeParseException ignored) {
+		}
+		try {
+			return OffsetDateTime.parse(trimmed).toInstant();
 		}
 		catch (DateTimeParseException ignored) {
 		}
@@ -399,14 +490,14 @@ public final class SpreadsheetCodec {
 				quoted = !quoted;
 			}
 			else if (c == ',' && !quoted) {
-				row.add(field.toString());
+				row.add(unsanitizeSafeCsvCell(field.toString()));
 				field.setLength(0);
 			}
 			else if ((c == '\n' || c == '\r') && !quoted) {
 				if (c == '\r' && next == '\n') {
 					i++;
 				}
-				row.add(field.toString());
+				row.add(unsanitizeSafeCsvCell(field.toString()));
 				rows.add(row);
 				if (rows.size() > maxRawRows) {
 					throw new IllegalArgumentException("文件行数超出单次导入上限，请拆分后重试");
@@ -419,7 +510,7 @@ public final class SpreadsheetCodec {
 			}
 		}
 		if (field.length() > 0 || !row.isEmpty()) {
-			row.add(field.toString());
+			row.add(unsanitizeSafeCsvCell(field.toString()));
 			rows.add(row);
 		}
 		return rows;
@@ -739,8 +830,9 @@ public final class SpreadsheetCodec {
 				+ "<fill><patternFill patternType=\"gray125\"/></fill></fills>"
 				+ "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
 				+ "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
-				+ "<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
-				+ "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs>"
+				+ "<cellXfs count=\"3\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
+				+ "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/>"
+				+ "<xf numFmtId=\"49\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs>"
 				+ "</styleSheet>";
 	}
 
@@ -761,10 +853,13 @@ public final class SpreadsheetCodec {
 		sb.append("<row r=\"").append(rowNumber).append("\">");
 		for (int c = 0; c < cells.size(); c++) {
 			var raw = cells.get(c) == null ? "" : cells.get(c);
-			var safe = sanitizeFormulaCell(raw);
+			var safe = (!header && isSafeInternationalPhone(raw)) ? raw : sanitizeFormulaCell(raw);
 			sb.append("<c r=\"").append(columnLetter(c)).append(rowNumber).append("\" t=\"inlineStr\"");
 			if (header) {
 				sb.append(" s=\"1\"");
+			}
+			else {
+				sb.append(" s=\"2\"");
 			}
 			sb.append("><is><t xml:space=\"preserve\">").append(xmlEscape(safe)).append("</t></is></c>");
 		}

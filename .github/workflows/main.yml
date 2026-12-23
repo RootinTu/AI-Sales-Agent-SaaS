@@ -61,6 +61,137 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  database-acceptance:
+    name: PostgreSQL (pgvector) & Flyway acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: sales_agent_acceptance
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: acceptance_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d sales_agent_acceptance"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      V212_TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/sales_agent_acceptance
+      V212_TEST_DB_USER: postgres
+      V212_TEST_DB_PASSWORD: acceptance_password
+      V212_REQUIRE_POSTGRES: "true"
+      V212_REQUIRE_PGVECTOR: "true"
+      V212_REQUIRE_BASELINE_UPGRADE: "true"
+      DEPLOYED_BASELINE_COMMIT: "686d425"
+    steps:
+      - name: Checkout full history for deployed baseline upgrade check
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+
+      - name: Extract deployed baseline migrations (686d425)
+        run: |
+          set -euo pipefail
+          git cat-file -e "${DEPLOYED_BASELINE_COMMIT}^{commit}"
+          BASELINE_DIR="${RUNNER_TEMP}/baseline-migrations-${DEPLOYED_BASELINE_COMMIT}"
+          rm -rf "${BASELINE_DIR}"
+          mkdir -p "${BASELINE_DIR}"
+          git archive "${DEPLOYED_BASELINE_COMMIT}" db/migration | tar -x -C "${BASELINE_DIR}" --strip-components=2
+          test -f "${BASELINE_DIR}/V39__forecast_targets_and_customer_imports.sql"
+          test ! -f "${BASELINE_DIR}/V40__export_consistency.sql"
+          echo "V212_BASELINE_MIGRATIONS_DIR=${BASELINE_DIR}" >> "$GITHUB_ENV"
+
+      - name: Verify required database acceptance environment
+        run: |
+          set -euo pipefail
+          test -n "${V212_TEST_DB_URL:-}"
+          test -n "${V212_TEST_DB_USER:-}"
+          test -n "${V212_TEST_DB_PASSWORD:-}"
+          test -n "${V212_BASELINE_MIGRATIONS_DIR:-}"
+          test -d "${V212_BASELINE_MIGRATIONS_DIR}"
+
+      - name: Ensure pgvector extension is installed in public schema on isolated CI database
+        run: |
+          set -euo pipefail
+          PGPASSWORD="${V212_TEST_DB_PASSWORD}" psql \
+            -h 127.0.0.1 -p 5432 -U "${V212_TEST_DB_USER}" -d sales_agent_acceptance \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+          DO $$
+          DECLARE
+            ext_schema text;
+          BEGIN
+            SELECT n.nspname INTO ext_schema
+            FROM pg_extension e
+            JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname = 'vector';
+            IF ext_schema IS NULL THEN
+              RAISE EXCEPTION 'pgvector extension is not installed in isolated acceptance database';
+            END IF;
+            IF ext_schema <> 'public' THEN
+              RAISE EXCEPTION 'pgvector extension must reside in public schema for multi-schema visibility, found: %', ext_schema;
+            END IF;
+          END $$;
+          SQL
+
+      - name: Run PostgreSQL (pgvector), Flyway, legacy DB suites, customer & forecast consistency acceptance
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          chmod +x mvnw
+          ./mvnw --batch-mode --no-transfer-progress test \
+            -Dtest="V212PostgresIntegrationTests,CommercialPostgresTests,FollowUpPostgresTests,KnowledgePostgresTests,MailPostgresTests,OpportunityPostgresTests" \
+            -DfailIfNoTests=true
+
+      - name: Enforce zero skipped tests across all PostgreSQL acceptance reports
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          expected_suites = [
+              ("com.yourcompany.salesagent.shared.V212PostgresIntegrationTests", 3),
+              ("com.yourcompany.salesagent.commercial.application.CommercialPostgresTests", 1),
+              ("com.yourcompany.salesagent.followup.infrastructure.FollowUpPostgresTests", 1),
+              ("com.yourcompany.salesagent.knowledge.infrastructure.KnowledgePostgresTests", 1),
+              ("com.yourcompany.salesagent.mail.application.MailPostgresTests", 1),
+              ("com.yourcompany.salesagent.opportunity.infrastructure.OpportunityPostgresTests", 1),
+          ]
+          report_dir = pathlib.Path("backend/target/surefire-reports")
+          errors = []
+          for suite_name, min_tests in expected_suites:
+              report = report_dir / f"TEST-{suite_name}.xml"
+              if not report.is_file():
+                  errors.append(f"Missing Surefire report: {report}")
+                  continue
+              root = ET.parse(report).getroot()
+              tests = int(root.attrib.get("tests", "0"))
+              failures = int(root.attrib.get("failures", "0"))
+              errs = int(root.attrib.get("errors", "0"))
+              skipped = int(root.attrib.get("skipped", "0"))
+              print(f"{suite_name}: tests={tests}, failures={failures}, errors={errs}, skipped={skipped}")
+              if tests < min_tests or failures != 0 or errs != 0 or skipped != 0:
+                  errors.append(
+                      f"{suite_name} failed gate (tests={tests}, min={min_tests}, failures={failures}, errors={errs}, skipped={skipped})"
+                  )
+          if errors:
+              sys.exit("Database acceptance gate failed:\n- " + "\n- ".join(errors))
+          PY
+
   frontend:
     name: Frontend check and build
     runs-on: ubuntu-latest
@@ -145,7 +276,7 @@ jobs:
 
   release:
     name: Assemble release bundle
-    needs: [backend, frontend, ai-service]
+    needs: [backend, database-acceptance, frontend, ai-service]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

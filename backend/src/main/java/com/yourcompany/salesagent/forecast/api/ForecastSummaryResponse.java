@@ -8,6 +8,8 @@ import java.util.List;
 public record ForecastSummaryResponse(
 		String periodType,
 		String periodKey,
+		String targetPeriodType,
+		String targetPeriodKey,
 		LocalDate startDate,
 		LocalDate endDate,
 		String timezone,

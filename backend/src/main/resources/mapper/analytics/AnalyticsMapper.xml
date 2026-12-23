@@ -560,7 +560,7 @@
                       AND m.action_request_id = ar.id
                       AND m.direction = 'OUTBOUND'
                       AND m.status = 'SENT'
-                    ORDER BY m.occurred_at ASC
+                    ORDER BY m.occurred_at ASC, m.id ASC
                     LIMIT 1
                 ) sent_mail ON ar.status = 'SUCCEEDED' AND app.status = 'APPROVED'
                 LEFT JOIN LATERAL (
@@ -579,8 +579,8 @@
                   AND ar.customer_id = it.customer_id
                 ORDER BY (reply_mail.occurred_at IS NOT NULL) DESC,
                          (sent_mail.id IS NOT NULL) DESC,
-                         (app.status = 'APPROVED') DESC,
-                         ar.created_at DESC
+                         COALESCE(app.status = 'APPROVED', FALSE) DESC,
+                         ar.created_at DESC, ar.id DESC
                 LIMIT 1
             ) act ON true
         )
@@ -645,7 +645,7 @@
               AND customer_id IS NOT NULL
             </otherwise>
         </choose>
-        ORDER BY occurred_at DESC, customer_name ASC
+        ORDER BY occurred_at DESC, customer_name ASC, run_id, customer_id
     </select>
 
     <select id="selectDailyTrends" resultMap="TrendMap">
