@@ -245,7 +245,8 @@ function LiveAnalyticsView() {
 
   const maxTrendValue = useMemo(() => {
     const max = trends.reduce((acc, point) => Math.max(acc, point[trendMetric]), 0)
-    return max > 0 ? max : 1
+    // 纵轴最小顶刻度保持 2（刻度 2 / 1 / 0），避免最大值为 0 或 1 时中位刻度与顶刻度重复显示两个 1
+    return max >= 2 ? max : 2
   }, [trends, trendMetric])
 
   const trendTotal = useMemo(

@@ -112,7 +112,7 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [linkModalOpen, setLinkModalOpen] = useState(false)
   const [customerSearch, setCustomerSearch] = useState('')
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const messagesContainerRef = useRef<HTMLDivElement>(null)
 
   const activeIdRef = useRef<string | null>(null)
   const { connected: sseConnected } = useCustomerServiceEvents({
@@ -166,8 +166,10 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
   })
 
   useEffect(() => {
-    if (typeof messagesEndRef.current?.scrollIntoView === 'function') {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' })
+    // 仅滚动消息列表容器内部，严禁调用 scrollIntoView() 拉动外层页面容器导致智能客服顶部被裁切
+    const container = messagesContainerRef.current
+    if (container) {
+      container.scrollTop = container.scrollHeight
     }
   }, [messagesQuery.data?.length, activeId])
 
@@ -537,7 +539,7 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
                 </div>
               ) : null}
 
-              <div className="tg-messages">
+              <div className="tg-messages" ref={messagesContainerRef}>
                 {messagesQuery.isPending ? (
                   <div className="tg-empty-state"><p>正在读取飞书消息记录…</p></div>
                 ) : messages.length === 0 ? (
@@ -597,7 +599,6 @@ export function FeishuPage({ embedded = false }: { embedded?: boolean } = {}) {
                     )
                   })
                 )}
-                <div ref={messagesEndRef} />
               </div>
 
               <form className="tg-composer" onSubmit={handleSendSubmit}>

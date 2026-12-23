@@ -132,8 +132,13 @@
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
   gap: 14px;
-  min-height: 620px;
+  min-height: 480px;
   height: calc(100vh - 210px);
+}
+
+.cs-workspace-content .tg-workspace {
+  min-height: 460px;
+  height: calc(100vh - 180px);
 }
 
 .tg-list-pane,

@@ -14,7 +14,7 @@ on:
       release_tag:
         description: "GitHub Release tag，例如 desktop-v0.1.5"
         required: true
-        default: "desktop-v2.1.2"
+        default: "desktop-v2.1.3"
       prerelease:
         description: "是否发布为预发布版本"
         required: true
@@ -85,13 +85,14 @@ jobs:
           tagName: ${{ inputs.release_tag || github.ref_name }}
           releaseName: AI Sales Agent Desktop ${{ inputs.release_tag || github.ref_name }}
           releaseBody: |
-            AI Sales Agent 2.1.2
+            AI Sales Agent 2.1.3
 
-            - 销售预测支持团队及个人目标、周期筛选与商机明细下钻。
-            - 效果分析可追踪从建议、审批到客户回复的转化过程。
-            - 客户导入支持 Excel 和 CSV 预检、查重、逐行更新及错误明细导出。
+            - 修复 Windows 桌面端关闭主窗口后因隐藏守护条窗口（desktop-guard）残留导致的后台进程无法退出问题，关闭前安全急停并彻底释放进程。
+            - 修复「智能客服」（Telegram / 飞书）在默认桌面窗口尺寸下消息滚动触发外层容器上移、导致顶部筛选栏与会话标题被裁切的问题。
+            - 修复「效果分析」每日活动趋势图全为 0 或最大值为 1 时纵轴刻度重复显示两个 1 的问题。
+            - 优化「设置」切换至子配置页（如本机电脑操作）时自动回到页面顶部。
 
-            完整发布说明见仓库 docs/releases/2.1.2.md。
+            完整发布说明见仓库 docs/releases/2.1.3.md。
 
             - Windows 安装包由 Tauri / NSIS 生成。
             - latest.json 用于桌面端自动更新。

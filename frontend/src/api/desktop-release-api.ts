@@ -27,7 +27,7 @@ export interface DesktopReleaseInfo {
  * 严格与应用构建版本（package.json / VITE_APP_VERSION）分离：
  * 严禁使用 VITE_APP_VERSION 推断正式版安装包版本，避免开发候选版本在发布接口异常时被误显示为可下载正式版。
  */
-export const VERIFIED_PUBLISHED_DESKTOP_VERSION = '2.1.1'
+export const VERIFIED_PUBLISHED_DESKTOP_VERSION = '2.1.2'
 const VERIFIED_TAG = `desktop-v${VERIFIED_PUBLISHED_DESKTOP_VERSION}`
 const VERIFIED_INSTALLER = `AI.Sales.Agent_${VERIFIED_PUBLISHED_DESKTOP_VERSION}_x64-setup.exe`
 const VERIFIED_GITHUB_URL = `https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/download/${VERIFIED_TAG}/${VERIFIED_INSTALLER}`
@@ -35,9 +35,9 @@ const VERIFIED_GITHUB_URL = `https://github.com/RootinTu/AI-Sales-Agent-SaaS/rel
 const VERIFIED_FALLBACK_NOTES = [
   `AI Sales Agent ${VERIFIED_PUBLISHED_DESKTOP_VERSION}（已验证历史正式版）。`,
   '',
-  '- 急停控制与普通 Sidecar RPC 锁彻底解耦，长时间阻塞时仍可在 1 秒内中断并终止进程树。',
-  '- Word 文档输出改为原子创建新文件，保留未命中文本局部格式并防止同名及并发覆盖。',
-  '- LOCAL 模式桌面断点仅暂存内存不落盘云端，修复审批状态优先级、expiresAt 过期校验与 Nginx resume SSE 代理。',
+  '- 销售预测支持团队及个人目标、跨时区周期筛选与一致性报表导出。',
+  '- 效果分析可追溯从建议、审批到客户回复的完整转化漏斗。',
+  '- 客户导入支持 Excel / CSV 预检、双层查重、无损国际电话/时间精度及逐行更新。',
 ].join('\n')
 
 export const FALLBACK_DESKTOP_RELEASE: DesktopReleaseInfo = {

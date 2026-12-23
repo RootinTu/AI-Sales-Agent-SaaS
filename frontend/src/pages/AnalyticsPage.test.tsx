@@ -217,4 +217,24 @@ describe('AnalyticsPage', () => {
     expect(screen.getByRole('button', { name: /导出报告/ })).toBeDisabled()
     expect(getAnalyticsOverview).not.toHaveBeenCalled()
   })
+
+  it('renders strictly distinct monotonic Y-axis labels (2 / 1 / 0) when all trend counts are zero or one', async () => {
+    vi.mocked(getAnalyticsTrends).mockResolvedValue([
+      { date: '2026-12-21', outreachSentCount: 0, validReplyCount: 0, agentRunCount: 0, wonAmount: 0 },
+      { date: '2026-12-22', outreachSentCount: 0, validReplyCount: 1, agentRunCount: 0, wonAmount: 0 },
+    ])
+    const { container } = renderPage()
+    await screen.findByText('每日活动趋势')
+    const readTicks = () => Array.from(container.querySelectorAll('.chart-y-labels span')).map((el) => el.textContent)
+    await waitFor(() => {
+      expect(readTicks()).toEqual(['2', '1', '0'])
+    })
+
+    // 切换到最大值为 1 的「有效回复」指标时，纵轴仍保持 2 / 1 / 0 不重复
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '有效回复' }))
+    await waitFor(() => {
+      expect(readTicks()).toEqual(['2', '1', '0'])
+    })
+  })
 })

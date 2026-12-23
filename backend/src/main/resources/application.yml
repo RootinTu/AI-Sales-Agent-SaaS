@@ -124,7 +124,7 @@ app:
     enabled: ${DESKTOP_RELEASE_ENABLED:true}
     repository: ${DESKTOP_RELEASE_REPO:RootinTu/AI-Sales-Agent-SaaS}
     manifest-url: ${DESKTOP_RELEASE_MANIFEST_URL:https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/latest/download/latest.json}
-    fallback-version: ${DESKTOP_RELEASE_FALLBACK_VERSION:2.1.1}
+    fallback-version: ${DESKTOP_RELEASE_FALLBACK_VERSION:2.1.2}
     cache-ttl: ${DESKTOP_RELEASE_CACHE_TTL:PT10M}
     failure-backoff: ${DESKTOP_RELEASE_FAILURE_BACKOFF:PT60S}
     request-timeout: ${DESKTOP_RELEASE_REQUEST_TIMEOUT:PT8S}

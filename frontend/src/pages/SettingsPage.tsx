@@ -16,7 +16,7 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useEffect, useState } from 'react'
 import { Link, useInRouterContext, useLocation, useNavigate } from 'react-router'
 import {
   getAiModelStatus,
@@ -495,6 +495,16 @@ function SettingsPageView({
   const isGuest = useIsGuest()
   const session = useAuth()
   const csAccess = useCustomerServiceAccess()
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      const main = document.querySelector('.app-main')
+      if (main) main.scrollTop = 0
+    }
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0 })
+    }
+  }, [section])
 
   const healthQuery = useQuery({ queryKey: ['system-health'], queryFn: getSystemHealth })
   const modelQuery = useQuery({ queryKey: ['ai-model-status'], queryFn: getAiModelStatus })

@@ -131,21 +131,21 @@ describe('LandingPage & RootEntry', () => {
     expect(screen.queryByText(/最新正式版/)).not.toBeInTheDocument()
   })
 
-  it('发布清单接口不可用时回退至已验证历史正式版 2.1.1，绝不暴露未发布的 2.1.2 或虚假下载链接', async () => {
+  it('发布清单接口不可用时回退至已验证历史正式版 2.1.2，绝不暴露未发布的 2.1.3 或虚假下载链接', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }))
 
     const { container } = renderLanding(['/welcome'])
 
     expect(await screen.findByText('发布接口暂不可用，已回退至已验证历史正式版')).toBeInTheDocument()
-    expect(screen.getByText(/已验证历史正式版 v2\.1\.1 · 最新发布信息暂不可用/)).toBeInTheDocument()
-    expect(screen.queryByText(/v2\.1\.2/)).not.toBeInTheDocument()
-    expect(container.textContent).not.toContain('2.1.2')
+    expect(screen.getByText(/已验证历史正式版 v2\.1\.2 · 最新发布信息暂不可用/)).toBeInTheDocument()
+    expect(screen.queryByText(/v2\.1\.3/)).not.toBeInTheDocument()
+    expect(container.textContent).not.toContain('2.1.3')
 
     const links = Array.from(container.querySelectorAll('a'))
-    expect(links.every((a) => !(a.getAttribute('href') ?? '').includes('2.1.2'))).toBe(true)
+    expect(links.every((a) => !(a.getAttribute('href') ?? '').includes('2.1.3'))).toBe(true)
 
     const downloadLink = screen.getByRole('link', { name: /立即下载/ })
-    expect(downloadLink.getAttribute('href')).toContain('desktop-v2.1.1/AI.Sales.Agent_2.1.1_x64-setup.exe')
+    expect(downloadLink.getAttribute('href')).toContain('desktop-v2.1.2/AI.Sales.Agent_2.1.2_x64-setup.exe')
   })
 
   it('支持跳转登录工作台以及免登录游客体验', async () => {

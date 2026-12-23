@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tauri::Manager;
 
 mod desktop_control;
@@ -5,6 +7,12 @@ mod resumable_updater;
 
 #[cfg(target_os = "windows")]
 const TASKBAR_ICON: tauri::image::Image<'static> = tauri::include_image!("icons/taskbar-dark.png");
+
+static MAIN_WINDOW_CLOSING: AtomicBool = AtomicBool::new(false);
+
+fn begin_shutdown(flag: &AtomicBool) -> bool {
+    !flag.swap(true, Ordering::SeqCst)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -36,17 +44,45 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    // 拦截主窗口直接关闭：先急停清理侧车进程，再销毁包含隐藏 desktop-guard 在内的所有窗口并退出进程，
+                    // 避免隐藏守护条窗口导致 Tauri 2 事件循环永不结束而残留后台僵尸进程。
+                    api.prevent_close();
+                    if !begin_shutdown(&MAIN_WINDOW_CLOSING) {
+                        return;
+                    }
+                    let app_handle = window.app_handle().clone();
                     let state = window.state::<desktop_control::DesktopControlState>();
                     let sidecar = state.sidecar.clone();
                     tauri::async_runtime::spawn(async move {
-                        sidecar.emergency_stop().await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(800),
+                            sidecar.emergency_stop(),
+                        )
+                        .await;
+                        for (_, w) in app_handle.webview_windows() {
+                            let _ = w.destroy();
+                        }
+                        app_handle.exit(0);
                     });
                 }
             }
         })
         .run(tauri::generate_context!())
         .expect("AI Sales Agent 桌面端启动失败");
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+
+    #[test]
+    fn begin_shutdown_triggers_once_and_prevents_duplicate_close_races() {
+        let guard = AtomicBool::new(false);
+        assert!(begin_shutdown(&guard));
+        assert!(!begin_shutdown(&guard));
+        assert!(!begin_shutdown(&guard));
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]
