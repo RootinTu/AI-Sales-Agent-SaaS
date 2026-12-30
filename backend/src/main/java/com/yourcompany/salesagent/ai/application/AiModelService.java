@@ -1025,17 +1025,11 @@ public class AiModelService {
 		ModelUsageSummaryRow agentSummary = useUserAgentScope
 				? modelCallMapper.selectUserAgentUsageSummary(organizationId, memberId)
 				: modelCallMapper.selectAgentUsageSummary(organizationId);
-		if (useUserAgentScope && agentSummary == null) {
-			agentSummary = modelCallMapper.selectAgentUsageSummary(organizationId);
-		}
 		var memberUsage = memberId == null ? null : modelCallMapper.selectMemberTokenUsage(organizationId, memberId);
 		var modelItems = toModelUsageItems(modelCallMapper.selectUsageByModel(organizationId));
 		var rawAgentModelRows = useUserAgentScope
 				? modelCallMapper.selectUserAgentUsageByModel(organizationId, memberId)
 				: modelCallMapper.selectAgentUsageByModel(organizationId);
-		if (useUserAgentScope && (rawAgentModelRows == null || rawAgentModelRows.isEmpty())) {
-			rawAgentModelRows = modelCallMapper.selectAgentUsageByModel(organizationId);
-		}
 		var agentModelItems = toModelUsageItems(rawAgentModelRows);
 		var inputTokens = summary == null ? 0 : summary.getInputTokens();
 		var outputTokens = summary == null ? 0 : summary.getOutputTokens();

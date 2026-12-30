@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -25,12 +26,52 @@ import com.yourcompany.salesagent.ai.infrastructure.MemberAiModelConfigurationMa
 import com.yourcompany.salesagent.ai.infrastructure.MemberTokenUsageRow;
 import com.yourcompany.salesagent.ai.infrastructure.ModelCallMapper;
 import com.yourcompany.salesagent.ai.infrastructure.ModelUsageBreakdownRow;
+import com.yourcompany.salesagent.ai.infrastructure.ModelUsageSummaryRow;
 import com.yourcompany.salesagent.shared.security.SecretCipher;
 
 class AiModelServiceTests {
 
 	private final Clock clock = Clock.fixed(Instant.parse("2026-08-25T08:00:00Z"), ZoneOffset.UTC);
 	private final UUID organizationId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
+	@Test
+	void emptyPersonalAgentUsageDoesNotBorrowTeamTotalsOrModels() {
+		var memberId = UUID.randomUUID();
+		var personal = AiModelConfiguration.createAgentOnly(organizationId, clock.instant());
+		personal.setMemberId(memberId);
+		personal.updateAgentConfiguration("VOLCENGINE_ARK", "doubao-seed-2.1-pro",
+				"https://ark.cn-beijing.volces.com/api/plan/v3", "enc-ark", clock.instant());
+		var members = mock(MemberAiModelConfigurationMapper.class);
+		when(members.selectByOrgAndMember(organizationId, memberId)).thenReturn(personal);
+		var calls = mock(ModelCallMapper.class);
+		var teamSummary = new ModelUsageSummaryRow();
+		teamSummary.setInputTokens(10_000);
+		teamSummary.setSuccessfulCalls(2);
+		var teamModel = new ModelUsageBreakdownRow();
+		teamModel.setProvider("VOLCENGINE_ARK");
+		teamModel.setModel("doubao-seed-2.1-pro");
+		teamModel.setInputTokens(10_000);
+		teamModel.setSuccessfulCalls(2);
+		when(calls.selectAgentUsageSummary(organizationId)).thenReturn(teamSummary);
+		when(calls.selectAgentUsageByModel(organizationId)).thenReturn(List.of(teamModel));
+		var service = new AiModelService(mock(AiOrchestrationClient.class), mock(AiModelConfigurationMapper.class),
+				members, calls, mock(SecretCipher.class),
+				new AiModelDefaultsProperties("https://example.test", "qwen-plus"), clock, mock(AgentModelCatalogSyncClient.class));
+
+		var usage = service.status(organizationId, memberId).usage().agent();
+		assertThat(usage.totalTokens()).isZero();
+		assertThat(usage.models()).isEmpty();
+		verify(calls).selectUserAgentUsageSummary(organizationId, memberId);
+		verify(calls).selectUserAgentUsageByModel(organizationId, memberId);
+		verify(calls, never()).selectAgentUsageSummary(organizationId);
+		verify(calls, never()).selectAgentUsageByModel(organizationId);
+
+		var teamUsage = service.status(organizationId, UUID.randomUUID()).usage().agent();
+		assertThat(teamUsage.totalTokens()).isEqualTo(10_000);
+		assertThat(teamUsage.successfulCalls()).isEqualTo(2);
+		assertThat(teamUsage.models()).hasSize(1);
+		assertThat(teamUsage.totalEstimatedAfp()).isPositive();
+	}
 
 	@Test
 	void reportsMissingApiKeyWithoutCallingProvider() {

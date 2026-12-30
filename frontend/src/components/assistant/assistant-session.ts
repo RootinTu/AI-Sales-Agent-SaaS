@@ -156,7 +156,7 @@ export function useAssistantChatSession({
   })
 
   const modelQuery = useQuery({
-    queryKey: ['ai-model-status'],
+    queryKey: storageScope ? ['ai-model-status', storageScope] : ['ai-model-status'],
     queryFn: getAiModelStatus,
     enabled: !isGuest && !readOnly,
   })

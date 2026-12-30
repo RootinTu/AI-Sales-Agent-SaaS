@@ -17,9 +17,10 @@ import {
 } from '../api/mcp-chat-api'
 import { AgentWorkspacePage } from './AgentWorkspacePage'
 
+const session = vi.hoisted(() => ({ role: 'OWNER', memberId: 'member-1', organizationId: 'org-1', platformAdmin: false }))
 vi.mock('../auth/use-auth', () => ({
-  useIsGuest: () => false,
-  useAuth: () => ({ role: 'OWNER', memberId: 'member-1', organizationId: 'org-1' }),
+  useIsGuest: () => session.role === 'GUEST',
+  useAuth: () => session,
 }))
 
 vi.mock('../api/mcp-chat-api', () => ({
@@ -64,6 +65,8 @@ function mountAgentWorkspace() {
 
 describe('AgentWorkspacePage', () => {
   beforeEach(() => {
+    Object.assign(session, { role: 'OWNER', memberId: 'member-1', organizationId: 'org-1', platformAdmin: false })
+    vi.clearAllMocks()
     window.localStorage.clear()
     vi.mocked(getAgentWriteAction).mockReset()
     vi.mocked(approveAgentWriteAction).mockReset()
@@ -191,6 +194,55 @@ describe('AgentWorkspacePage', () => {
 
     await user.click(screen.getByRole('button', { name: '切回 CRM' }))
     expect(await screen.findByText('返回全部业务成功')).toBeInTheDocument()
+  })
+
+  it('切到未开通 Agent 的超管工作区后按需读取历史用量，仍禁止执行任务', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+    const page = () => <MemoryRouter><QueryClientProvider client={client}><AgentWorkspacePage /></QueryClientProvider></MemoryRouter>
+    const user = userEvent.setup()
+    vi.mocked(getMcpCapabilities).mockResolvedValueOnce({
+      planCode: 'SVIP', svip: true, desktopClient: false, agentModeAvailable: true,
+      defaultMode: 'LIGHT', availableModes: ['LIGHT', 'AGENT'], unavailableReason: null, agentCapabilities: [],
+    })
+    const view = render(page())
+    await waitFor(() => expect(getAiModelStatus).toHaveBeenCalledTimes(1))
+    const status = await vi.mocked(getAiModelStatus).mock.results[0].value
+    const usage = { inputTokens: 123, outputTokens: 45, cachedInputTokens: 0, totalTokens: 168, successfulCalls: 7, lastCalledAt: null }
+    vi.mocked(getAiModelStatus).mockResolvedValueOnce({
+      ...status, usage: { ...status.usage, agent: {
+        ...usage, totalEstimatedAfp: 3.25,
+        models: [{ ...usage, provider: 'VOLCENGINE_ARK', model: '历史模型', estimatedAfp: 3.25 }],
+      } },
+    })
+    Object.assign(session, { memberId: 'member-2', organizationId: 'org-2', platformAdmin: true })
+    view.rerender(page())
+    await waitFor(() => expect(getMcpCapabilities).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('button', { name: /发送指令/ })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '通道与用量' }))
+    expect(await screen.findByText('历史模型')).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '168' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '7' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: /3\.25.*AFP/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '校准控制台 AFP' })).toBeDisabled()
+  })
+
+  it('预览工作区从顶部查看用量时区分请求失败和真实零用量', async () => {
+    vi.mocked(getAiModelStatus).mockRejectedValueOnce(new Error('读取失败'))
+    const user = userEvent.setup()
+    mountAgentWorkspace()
+    await user.click(screen.getByRole('button', { name: '查看自主 Agent 通道与用量' }))
+    expect(await screen.findByText('Agent 用量读取失败，请稍后重试')).toBeInTheDocument()
+    expect(screen.queryByText('Agent 累计 Token')).not.toBeInTheDocument()
+  })
+
+  it('游客打开用量看板不查询模型状态', async () => {
+    session.role = 'GUEST'
+    const user = userEvent.setup()
+    mountAgentWorkspace()
+    await user.click(screen.getByRole('button', { name: '通道与用量' }))
+    expect(screen.getByText('登录后可查看 Agent 用量')).toBeInTheDocument()
+    expect(getAiModelStatus).not.toHaveBeenCalled()
+    expect(getMcpCapabilities).not.toHaveBeenCalled()
   })
 
   it('企业 SVIP 用户可在独立空间发送 AGENT 指令、切换子视图并返回 CRM', async () => {

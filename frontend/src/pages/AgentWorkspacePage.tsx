@@ -178,9 +178,10 @@ export function AgentWorkspacePage() {
   const navigate = useNavigate()
   const desktopClient = isDesktopClient()
   const [activeTab, setActiveTab] = useState<AgentWorkspaceTab>('chat')
+  const storageScope = `${session.organizationId || 'org'}:${session.memberId || 'member'}`
 
   const capabilitiesQuery = useQuery<AssistantCapabilities>({
-    queryKey: ['mcp-capabilities', desktopClient],
+    queryKey: ['mcp-capabilities', desktopClient, storageScope],
     queryFn: () => typeof mcpChatApi.getMcpCapabilities === 'function'
       ? mcpChatApi.getMcpCapabilities()
       : Promise.resolve({
@@ -211,7 +212,8 @@ export function AgentWorkspacePage() {
 
   return (
     <AgentAuthorizedWorkspace
-      storageScope={`${session.organizationId || 'org'}:${session.memberId || 'member'}`}
+      key={storageScope}
+      storageScope={storageScope}
       previewOnly={previewOnly}
       planCode={planCode}
       unavailableReason={unavailableReason}
@@ -242,12 +244,20 @@ function AgentAuthorizedWorkspace({
   const [storageMode, setStorageMode] = useState<AssistantStorageMode>(() => readPreferredAgentStorageMode(storageScope))
   const [preferredModel, setPreferredModel] = useState<string>(() => readPreferredAgentModel(storageScope))
 
+  const isGuest = useIsGuest()
+  const [usageRequested, setUsageRequested] = useState(false)
+  // 已登录成员可以只读查看历史用量，执行任务仍受团队套餐限制。
   const modelStatusQuery = useQuery({
-    queryKey: ['ai-model-status'],
+    queryKey: ['ai-model-status', storageScope],
     queryFn: getAiModelStatus,
-    enabled: !previewOnly,
+    // 设置页单独缓存模型配置，返回工作台时重新确认当前通道。
+    staleTime: 0,
+    enabled: !isGuest && (!previewOnly || activeTab === 'usage' || usageRequested),
   })
-  const modelStatus = modelStatusQuery.data
+  const modelStatus = isGuest ? undefined : modelStatusQuery.data
+  const usageNotice = isGuest ? '登录后可查看 Agent 用量'
+    : modelStatus ? undefined
+      : modelStatusQuery.isError ? 'Agent 用量读取失败，请稍后重试' : '正在读取 Agent 用量…'
 
   const agentModels = useMemo(() => {
     const agent = modelStatus?.agent
@@ -474,6 +484,8 @@ function AgentAuthorizedWorkspace({
                 </div>
                 <div className="mcp-header-actions">
                   <AgentHeaderUsagePill
+                    onRequestUsage={() => setUsageRequested(true)}
+                    usageNotice={usageNotice}
                     status={modelStatus}
                     loading={modelStatusQuery.isLoading}
                     activeModel={effectiveModel}
@@ -523,11 +535,16 @@ function AgentAuthorizedWorkspace({
               }}
               onBackToChat={() => onChangeTab('chat')}
             />
+          ) : usageNotice ? (
+            <div className="agent-subview-container">
+              <p role="status">{usageNotice}</p>
+              <button type="button" className="button button-secondary" onClick={() => onChangeTab('chat')}>回到自主对话</button>
+            </div>
           ) : (
             <AgentUsageDashboard
+              storageScope={storageScope}
               previewOnly={previewOnly}
               status={modelStatus}
-              loading={modelStatusQuery.isLoading}
               activeModel={effectiveModel}
               agentModels={agentModels}
               usesIndependentChannel={usesIndependentChannel}
@@ -829,6 +846,8 @@ const AGENT_PROVIDER_DISPLAY: Record<string, string> = {
 }
 
 function AgentHeaderUsagePill({
+  onRequestUsage,
+  usageNotice,
   status,
   loading,
   activeModel,
@@ -840,6 +859,8 @@ function AgentHeaderUsagePill({
   activeModel: string
   usesIndependentChannel: boolean
   onOpenDashboard: () => void
+  onRequestUsage: () => void
+  usageNotice?: string
 }) {
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -877,7 +898,10 @@ function AgentHeaderUsagePill({
         className={`agent-header-model-badge${usesIndependentChannel ? ' is-independent' : ''}`}
         aria-label="查看自主 Agent 通道与用量"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (!open) onRequestUsage()
+          setOpen((value) => !value)
+        }}
       >
         <Sparkle size={13} />
         <span className="agent-header-model-name">{activeModel}</span>
@@ -908,7 +932,7 @@ function AgentHeaderUsagePill({
             </span>
           </header>
 
-          {isArk ? (
+          {usageNotice ? <p role="status">{usageNotice}</p> : isArk ? (
             <div className="agent-afp-windows" aria-label="Agent 燃料值 AFP 估算">
               <AfpBarItem label="近 5 小时用量" used={fiveHourAfp} limit={fiveHourLimit} />
               <AfpBarItem label="本周用量（周一刷新）" used={weeklyAfp} limit={weeklyLimit} />
@@ -916,7 +940,7 @@ function AgentHeaderUsagePill({
             </div>
           ) : null}
 
-          <div className="agent-popover-metrics">
+          {!usageNotice && <div className="agent-popover-metrics">
             <div>
               <small>Agent 累计 Token</small>
               <strong>{formatCompactNumber(agentUsage?.totalTokens ?? 0)}</strong>
@@ -929,7 +953,7 @@ function AgentHeaderUsagePill({
               <small>累计估算 AFP</small>
               <strong>{formatAfpValue(agentUsage?.totalEstimatedAfp ?? 0)}</strong>
             </div>
-          </div>
+          </div>}
 
           <div className="agent-popover-actions">
             <button
@@ -953,18 +977,18 @@ function AgentHeaderUsagePill({
 }
 
 function AgentUsageDashboard({
+  storageScope,
   previewOnly,
   status,
-  loading,
   activeModel,
   agentModels,
   usesIndependentChannel,
   onSelectModel,
   onBackToChat,
 }: {
+  storageScope: string
   previewOnly: boolean
   status?: AiModelStatus
-  loading: boolean
   activeModel: string
   agentModels: string[]
   usesIndependentChannel: boolean
@@ -988,24 +1012,25 @@ function AgentUsageDashboard({
   const [cal5h, setCal5h] = useState('')
   const [cal7d, setCal7d] = useState('')
   const [cal30d, setCal30d] = useState('')
+  function updateModelStatus(updated: AiModelStatus) {
+    queryClient.setQueryData(['ai-model-status', storageScope], updated)
+    void queryClient.invalidateQueries({ queryKey: ['ai-model-status'], exact: true })
+  }
+
   const calibrationMutation = useMutation({
     mutationFn: calibrateAgentAfp,
     onSuccess: (updated) => {
-      queryClient.setQueryData(['ai-model-status'], updated)
+      updateModelStatus(updated)
       setCalibrating(false)
     },
   })
   const afpSyncMutation = useMutation({
     mutationFn: syncAgentAfp,
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['ai-model-status'], updated)
-    },
+    onSuccess: updateModelStatus,
   })
   const modelSyncMutation = useMutation({
     mutationFn: syncAgentModels,
-    onSuccess: (result) => {
-      queryClient.setQueryData(['ai-model-status'], result.status)
-    },
+    onSuccess: (result) => updateModelStatus(result.status),
   })
   const canAutoSyncModels = Boolean(
     status?.agent?.ready
@@ -1078,17 +1103,17 @@ function AgentUsageDashboard({
             <div className="agent-usage-stat-row">
               <div>
                 <small>Agent 累计 Token</small>
-                <strong>{loading ? '—' : formatCompactNumber(agentUsage?.totalTokens ?? 0)}</strong>
+                <strong>{formatCompactNumber(agentUsage?.totalTokens ?? 0)}</strong>
                 <span>入 {formatCompactNumber(agentUsage?.inputTokens ?? 0)} / 出 {formatCompactNumber(agentUsage?.outputTokens ?? 0)}</span>
               </div>
               <div>
                 <small>自主调用次数</small>
-                <strong>{loading ? '—' : formatCompactNumber(agentUsage?.successfulCalls ?? 0)}</strong>
+                <strong>{formatCompactNumber(agentUsage?.successfulCalls ?? 0)}</strong>
                 <span>{agentUsage?.lastCalledAt ? `最近 ${formatTime(agentUsage.lastCalledAt)}` : '暂无调用记录'}</span>
               </div>
               <div>
                 <small>累计估算 AFP</small>
-                <strong>{loading ? '—' : formatAfpValue(agentUsage?.totalEstimatedAfp ?? 0)}</strong>
+                <strong>{formatAfpValue(agentUsage?.totalEstimatedAfp ?? 0)}</strong>
                 <span>按官方公式自动折算</span>
               </div>
             </div>

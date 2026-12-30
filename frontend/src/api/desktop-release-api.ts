@@ -27,7 +27,7 @@ export interface DesktopReleaseInfo {
  * 严格与应用构建版本（package.json / VITE_APP_VERSION）分离：
  * 严禁使用 VITE_APP_VERSION 推断正式版安装包版本，避免开发候选版本在发布接口异常时被误显示为可下载正式版。
  */
-export const VERIFIED_PUBLISHED_DESKTOP_VERSION = '2.1.2'
+export const VERIFIED_PUBLISHED_DESKTOP_VERSION = '2.1.3'
 const VERIFIED_TAG = `desktop-v${VERIFIED_PUBLISHED_DESKTOP_VERSION}`
 const VERIFIED_INSTALLER = `AI.Sales.Agent_${VERIFIED_PUBLISHED_DESKTOP_VERSION}_x64-setup.exe`
 const VERIFIED_GITHUB_URL = `https://github.com/RootinTu/AI-Sales-Agent-SaaS/releases/download/${VERIFIED_TAG}/${VERIFIED_INSTALLER}`
@@ -35,9 +35,9 @@ const VERIFIED_GITHUB_URL = `https://github.com/RootinTu/AI-Sales-Agent-SaaS/rel
 const VERIFIED_FALLBACK_NOTES = [
   `AI Sales Agent ${VERIFIED_PUBLISHED_DESKTOP_VERSION}（已验证历史正式版）。`,
   '',
-  '- 销售预测支持团队及个人目标、跨时区周期筛选与一致性报表导出。',
-  '- 效果分析可追溯从建议、审批到客户回复的完整转化漏斗。',
-  '- 客户导入支持 Excel / CSV 预检、双层查重、无损国际电话/时间精度及逐行更新。',
+  '- 修复 Windows 桌面端关闭主窗口后隐藏 desktop-guard 窗口残留导致的后台进程无法退出问题。',
+  '- 修复智能客服（Telegram / 飞书）默认桌面窗口高度下消息滚动引起的顶部裁切问题。',
+  '- 修复效果分析趋势图纵轴刻度重复问题，并优化设置子页面切换自动回顶。',
 ].join('\n')
 
 export const FALLBACK_DESKTOP_RELEASE: DesktopReleaseInfo = {
